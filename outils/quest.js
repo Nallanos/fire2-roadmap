@@ -28,7 +28,7 @@ function xpDe(t) { return t.demo ? 50 : Math.round(t.minutes / 6); }
 /* ---------- état ---------- */
 
 const vide = () => ({
-  v: VERSION, preuves: {}, essais: {}, predictions: {}, mots: {}, jetons: {}, indices: {}, cartes: {},
+  v: VERSION, preuves: {}, essais: {}, predictions: {}, mots: {}, jetons: {}, indices: {}, cartes: {}, temps: {},
   courante: null, seances: 0, depuisExport: 0, reglages: { calme: false, temps: 90 },
 });
 
@@ -67,6 +67,15 @@ const alaMain = id => Boolean(etat.preuves[id]?.main);
 const manquants = t => (t.deps || []).filter(d => parId.has(d) && !prouvee(d));
 const ouverte = t => !prouvee(t.id) && manquants(t).length === 0;
 const xpActuel = () => taches.reduce((n, t) => n + (prouvee(t.id) && !alaMain(t.id) ? xpDe(t) : 0), 0);
+/* Temps réel noté par le joueur, en minutes. Le rapport sur le prévu sert à corriger ce qui reste, rien d'autre. */
+const TEMPS = [60, 120, 180, 240, 360];
+function rythme() {
+  const l = taches.filter(t => etat.temps[t.id]), somme = (x, f) => x.reduce((n, t) => n + f(t), 0);
+  if (l.length < 3) return null;
+  const rapport = somme(l, t => etat.temps[t.id]) / somme(l, t => t.minutes);
+  const reste = somme(taches.filter(t => !prouvee(t.id)), t => t.minutes) / 60;
+  return { n: l.length, rapport, reste: Math.round(reste), corrige: Math.round(reste * rapport) };
+}
 const etapeFinie = e => e.taches.filter(t => t.demo).every(t => prouvee(t.id));
 
 function palier(xp) {
@@ -196,6 +205,7 @@ function carnetMarkdown() {
     for (const t of faites) {
       const p = etat.preuves[t.id];
       l.push(`### ${t.id} ${t.titre}`, '', p.main ? `Validée à la main le ${p.le.slice(0, 10)} : ${p.main}` : `Prouvée le ${p.le.slice(0, 10)}.`, '');
+      if (etat.temps[t.id]) l.push(`Temps réel : ${duree(etat.temps[t.id])}, prévu ${duree(t.minutes)}.`, '');
       if (etat.predictions[t.id]) l.push(`Prédiction : ${etat.predictions[t.id].v}`, '');
       if (p.mesures) l.push(`Mesures : ${p.mesures.map(m => `${m.v} ${t.preuve.mesure.unite}`).join(', ')}`, '');
       if (etat.mots[t.id]) l.push(`Note : ${etat.mots[t.id]}`, '');
@@ -288,9 +298,20 @@ function rendreVue() {
   if (ui.vue === 'notions') v.innerHTML = vueNotions();
 }
 
+function phraseRythme() {
+  const r = rythme();
+  if (!r) return '';
+  return `<p class="chapo rythme">Sur les ${r.n} tâches dont tu as noté le temps, le réel vaut <b>${fmt(Math.round(r.rapport * 10) / 10)} fois</b> le prévu. ${r.reste ? `À ce rythme, il reste environ ${r.corrige} h, pour ${r.reste} h prévues.` : ''}${r.rapport > 1.5 && !etapeFinie(D.etapes[3]) ? ' Au-delà de 1,5 fois, revois la suite avant l’étape 4 : garde ce qui mène au prochain point d’arrêt, laisse les étapes à la carte.' : ''}</p>`;
+}
+
+function choixTemps(t) {
+  return `<div class="temps-reel" role="group" aria-label="Temps réel passé"><span>Temps réel, à peu près</span>${TEMPS.map(m => `<button type="button" data-act="temps-reel" data-id="${t.id}" data-min="${m}" aria-pressed="${etat.temps[t.id] === m}">${duree(m)}</button>`).join('')}</div>`;
+}
+
 function vuePlan() {
   return `<div class="page"><h2>Le plan</h2>
   <p class="chapo">${D.etapes.length} étapes, ${taches.length} tâches, environ ${Math.round(taches.reduce((n, t) => n + t.minutes, 0) / 60)} heures de travail. L’ordre est conseillé, jamais imposé : une preuve compte même si tu arrives par un autre chemin.</p>
+  ${phraseRythme()}
   ${D.etapes.map(e => {
     const f = e.taches.filter(t => prouvee(t.id)).length;
     return `<section class="plan-etape" id="plan-${e.id}"><header><h3>${e.id}. ${echap(e.titre)}</h3><p>${riche(e.pourquoi)}</p>
@@ -450,6 +471,7 @@ function recu(t, p) {
   const m = t.preuve.mesure && p.mesures?.length ? ` Mesuré : <b>${p.mesures[p.mesures.length - 1].v} ${echap(t.preuve.mesure.unite)}</b>.` : '';
   return `<div class="recu"><p>${p.main ? `Validée à la main le ${dateLisible(p.le)}, sans XP : ${echap(p.main)}` : `Prouvée le ${dateLisible(p.le)}, ${p.xp} XP.`}${m}</p>
     ${t.demo && !p.main ? `<button type="button" class="bouton" data-act="scene" data-id="${t.etape}">${icone('suite')}Regarder la machine tourner</button>` : ''}
+    ${choixTemps(t)}
     <button type="button" class="lien" data-act="annuler" data-id="${t.id}">Retirer cette preuve</button></div>`;
 }
 
@@ -519,7 +541,7 @@ function celebrer(t, premiere) {
   boite.className = 'succes';
   boite.innerHTML = `<h2>${premiere ? (t.demo ? `${echap(e.capacite)}` : 'Allumé.') : 'Preuve rejouée.'}</h2>
     <p>${riche(premiere ? t.apres || t.but : 'La nouvelle sortie remplace l’ancienne dans le carnet.')}</p>
-    ${premiere ? `<p class="gain">+${xpDe(t)} XP</p>` : ''}
+    ${premiere ? `<p class="gain">+${xpDe(t)} XP</p>${choixTemps(t)}` : ''}
     ${suite && suite.id !== t.id ? `<button type="button" class="bouton principal" data-act="prendre" data-id="${suite.id}">${icone('suite')}Ensuite : ${suite.id} ${riche(suite.titre)}</button>` : ''}`;
   p.prepend(boite);
   p.scrollTop = 0;
@@ -562,6 +584,13 @@ const actions = {
     ouvrirSeance();
     $('span', b).textContent = ok ? 'Copié' : 'Sélectionne et copie';
     setTimeout(() => { const s = $('span', b); if (s) s.textContent = 'Copier'; }, 1800);
+  },
+  'temps-reel': b => {
+    const { id, min } = b.dataset, m = Number(min);
+    if (etat.temps[id] === m) delete etat.temps[id]; else etat.temps[id] = m;
+    sauver();
+    document.querySelectorAll(`[data-act="temps-reel"][data-id="${id}"]`).forEach(x => x.setAttribute('aria-pressed', String(etat.temps[id] === Number(x.dataset.min))));
+    if (ui.vue === 'plan') garder(rendreVue);
   },
   trousse: () => telecharger('f2.sh', D.trousse, 'text/x-shellscript'),
   'carte-voir': b => { ui.points['c' + b.dataset.id] = true; rendrePanneau(); },

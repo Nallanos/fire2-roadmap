@@ -117,6 +117,15 @@ textarea::placeholder, input::placeholder { color: #8fb0ab; opacity: 1; }
 .temps { display: flex; align-items: center; gap: 4px; }
 .temps span { margin-right: 6px; color: var(--doux); }
 .temps button { background: none; border: 1px solid var(--trait); padding: 6px 13px; border-radius: var(--rayon); }
+.temps-reel { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: .9rem; }
+.temps-reel span { flex: 1 0 100%; color: var(--doux); }
+.temps-reel button { background: none; border: 1px solid var(--trait); padding: 4px 11px; border-radius: 5px; }
+.temps-reel button[aria-pressed=true] { background: var(--leve); border-color: var(--texte); font-weight: 650; }
+.succes .temps-reel span { color: inherit; }
+.succes .temps-reel button { border-color: #6b5a1a; color: inherit; }
+.succes .temps-reel button[aria-pressed=true] { background: #1d2a1f; border-color: #1d2a1f; color: #fff; }
+.succes ~ .fiche .temps-reel { display: none; }
+.rythme { margin-top: -16px; color: var(--texte); }
 .temps button[aria-pressed=true] { background: var(--leve); border-color: var(--trait-fort); font-weight: 650; }
 .choix { list-style: none; padding: 0; display: grid; gap: 6px; }
 .choix button { width: 100%; text-align: left; background: var(--plan); border: 1px solid transparent; border-radius: var(--rayon); padding: 10px 13px; line-height: 1.35; }

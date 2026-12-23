@@ -155,6 +155,25 @@ await essai('export, effacement, import : la partie revient à l’identique', a
   egal(await xp(page), xpDe(t1) + xpDe(t2), 'XP après import');
 });
 
+await essai('temps réel : facultatif, sans effet sur les XP, il corrige le reste à faire', async page => {
+  for (const t of taches.slice(0, 3)) {
+    await prendre(page, t.id);
+    await prouver(page, t);
+    await page.click(`.succes [data-act=temps-reel][data-min="240"]`);
+  }
+  egal(await xp(page), taches.slice(0, 3).reduce((n, t) => n + xpDe(t), 0), 'XP');
+  await page.click('nav [data-vue=plan]');
+  const rapport = Math.round(7200 / taches.slice(0, 3).reduce((n, t) => n + t.minutes, 0)) / 10;
+  vrai((await page.textContent('.rythme')).includes(`${rapport.toLocaleString('fr-FR')} fois`), 'le rapport réel sur prévu manque');
+});
+
+await essai('la trousse f2.sh s’enregistre depuis le jeu, à l’identique', async page => {
+  await page.click('.remise summary');
+  const { nom, texte } = await telecharge(page, () => page.click('.reprise [data-act=trousse]'));
+  egal(nom, 'f2.sh', 'nom');
+  egal(texte, readFileSync(join(ICI, 'f2.sh'), 'utf8'), 'contenu');
+});
+
 await essai('quatre cents jours de pause : rien ne baisse, aucun reproche', async page => {
   await prendre(page, t1.id);
   await prouver(page, t1);
