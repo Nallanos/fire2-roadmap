@@ -1,0 +1,1274 @@
+{
+  "id": "9",
+  "titre": "Une image de dev et des tailles",
+  "court": "Image",
+  "scene": "requete",
+  "pourquoi": "Le champ `image` est lu par l'API puis jeté : `worker/sandbox.go:27` ne le passe pas au gestionnaire, et le pool ne garde qu'un volume de base. Un sandbox refuse aussi tout ce qui dépasse 1 vCPU (cœur de processeur virtuel) et 256 Mio (`monitoring.go:69`), et l'image n'a ni git ni node d'après la recherche (non vérifié sur l'image réellement déployée). Avec le réseau de l'étape 7, c'est ce qui sépare « la VM répond » de « un agent de dev travaille ».",
+  "capacite": "fire2 démarre un sandbox de 2 vCPU et 1 Gio sur une image de dev nommée, le place sur un worker qui le tient, et refuse clairement ce qu'aucun worker ne peut héberger.",
+  "arret": "Après 9.7, des sandboxes démarrent sur une image outillée choisie par son nom, encore limités à 1 vCPU et 256 Mio.",
+  "taches": [
+    {
+      "id": "9.1",
+      "titre": "Lister les outils qui manquent dans l'image",
+      "minutes": 60,
+      "piece": "v.image",
+      "but": "`rootfs/check-image.sh IMAGE [LISTE]` lit une image ext4 sans la monter, dit pour chaque outil de `rootfs/images/dev/tools.txt` s'il est présent, et sort en erreur s'il en manque un.",
+      "pourquoi": "Rien ne dit aujourd'hui ce que contient l'image : elle vient de `FIRECRACKER_ROOTFS_URL`, une variable d'environnement hors du dépôt, et la recherche déduit seulement qu'elle n'a ni git, ni node. Une liste vérifiable donne le test rouge de la tâche suivante et reste ensuite comme garde.",
+      "pas": [
+        "Crée `rootfs/images/dev/tools.txt` : une ligne par outil, `nom chemin [chemin…]`, pour git, curl, python3, pip3, node, npm, gcc, make, rg, jq, gh et le bundle de certificats (`ca-certificates /etc/ssl/certs/ca-certificates.crt`).",
+        "Donne plusieurs chemins aux outils qui changent d'endroit selon l'installation (`node /usr/local/bin/node /usr/bin/node`) : l'outil compte comme présent si l'un des chemins existe.",
+        "Écris `rootfs/check-image.sh` sur le modèle des contrôles de `install-agent.sh` : `debugfs -R \"stat CHEMIN\"` puis un `grep` sur `Type:`, sans root ni montage ; une ligne `present NOM CHEMIN` ou `absent NOM` par outil.",
+        "Termine par `manquants=N` et sors avec le code 1 si N n'est pas zéro ; une liste introuvable ou une image illisible sort avec le code 2.",
+        "Lance-le sur `dist/rootfs.ext4` : la liste des absents est le cahier des charges de la tâche suivante."
+      ],
+      "ou": [
+        {
+          "nom": "rootfs/install-agent.sh:75",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/rootfs/install-agent.sh#L75",
+          "note": "la façon d'interroger l'image avec `debugfs -R stat` puis `grep Type:`"
+        },
+        {
+          "nom": "rootfs/install-agent.sh:119",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/rootfs/install-agent.sh#L119",
+          "note": "lire la destination d'un lien symbolique avec debugfs"
+        },
+        {
+          "nom": "ansible/group_vars/workers.yml:23",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/group_vars/workers.yml#L23",
+          "note": "l'image de production vient d'une variable d'environnement, pas du dépôt"
+        }
+      ],
+      "deps": [
+        "etape:7"
+      ],
+      "notions": [
+        "rootfs",
+        "debugfs"
+      ],
+      "prediction": "Parie avant de lancer : sur ton image actuelle, combien des 12 outils de la liste manquent, et lesquels de curl, python3 et ca-certificates sont déjà là ?",
+      "apres": "L'écart entre l'image et la liste d'outils est écrit, et le script sort en erreur tant qu'il en manque un.",
+      "preuve": {
+        "commandes": "echo \"== image actuelle\"\nrootfs/check-image.sh dist/rootfs.ext4 rootfs/images/dev/tools.txt\necho \"== contre-épreuve : un outil inventé\"\nt=$(mktemp)\nprintf 'agent /usr/local/bin/fire2-agent\\nfantome /usr/bin/fire2-fantome\\n' >\"$t\"\nrootfs/check-image.sh dist/rootfs.ext4 \"$t\"; code=$?\n[ \"$code\" -eq 1 ] && echo \"sortie_en_erreur_si_manque=oui\"\nrm -f \"$t\"",
+        "avant": "`dist/rootfs.ext4` existe (`make rootfs ROOTFS_BASE=<ta base>`, voir le README) et e2fsprogs est installé.",
+        "attendu": "La première partie liste les 12 outils, présents ou absents, puis `manquants=N`. La seconde montre l'agent présent, l'outil inventé absent, `manquants=1` et le code de sortie non nul.",
+        "controles": [
+          {
+            "libelle": "L'agent de fire2 est vu dans l'image",
+            "motif": "^present[ \\t]+agent[ \\t]+/usr/local/bin/fire2-agent",
+            "aide": "debugfs ne lit pas l'image : vérifie le chemin du fichier image et que `Type:` est cherché sur la sortie de `stat`."
+          },
+          {
+            "libelle": "L'outil inventé est signalé absent",
+            "motif": "^absent[ \\t]+fantome",
+            "aide": "Le script déclare présent un chemin qui n'existe pas : `debugfs` répond « File not found » avec un code de succès, regarde `Type:`."
+          },
+          {
+            "libelle": "Un manque donne un code de sortie non nul",
+            "motif": "^sortie_en_erreur_si_manque=oui",
+            "aide": "Le script doit sortir avec le code 1 quand `manquants` n'est pas zéro."
+          },
+          {
+            "libelle": "Les 12 outils et les 2 de la contre-épreuve sont examinés",
+            "compte": "^(present|absent)[ \\t]+[a-z0-9.-]+",
+            "min": 14,
+            "aide": "La liste `tools.txt` est incomplète ou le script s'arrête au premier absent."
+          },
+          {
+            "libelle": "Aucune erreur de debugfs ou de shell n'est affichée",
+            "absent": "No such file|command not found|Segmentation"
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi contrôler l'image avec debugfs plutôt qu'en démarrant une VM pour lancer `git --version` ?",
+        "points": [
+          "Sans root ni KVM : le contrôle tourne sur n'importe quelle machine, et plus tard en CI.",
+          "Il prend quelques secondes et échoue avant tout déploiement.",
+          "Il ne voit pas ce qui casse à l'exécution (bibliothèque manquante, PATH) : la tâche 9.3 le vérifie dans une VM.",
+          "Un lien symbolique cassé a un `Type: symlink` : dis ce que ton script en fait."
+        ]
+      },
+      "indices": [
+        "Lis les lignes 75 et 119 de `rootfs/install-agent.sh` : elles montrent comment interroger l'image sans la monter.",
+        "debugfs lit un système de fichiers ext4 comme un fichier ordinaire ; sa commande `stat` imprime une ligne `Type:` (regular, symlink, directory).",
+        "Que doit répondre le script pour un outil dont un seul des deux chemins existe, et pour un chemin qui est un lien cassé ?"
+      ],
+      "exemple_sortie": "fire2-quest 9.1 ACDEF\n== image actuelle\npresent git /usr/bin/git\npresent curl /usr/bin/curl\npresent python3 /usr/bin/python3\nabsent pip3\nabsent node\nabsent npm\nabsent gcc\nabsent make\nabsent rg\nabsent jq\nabsent gh\npresent ca-certificates /etc/ssl/certs/ca-certificates.crt\nmanquants=7\n== contre-épreuve : un outil inventé\npresent agent /usr/local/bin/fire2-agent\nabsent fantome\nmanquants=1\nsortie_en_erreur_si_manque=oui",
+      "exemple_rate": "fire2-quest 9.1 ACDEF\n== image actuelle\nbash: rootfs/check-image.sh: No such file or directory\n== contre-épreuve : un outil inventé\nbash: rootfs/check-image.sh: No such file or directory"
+    },
+    {
+      "id": "9.2",
+      "titre": "Écrire la recette de l'image dev et la construire",
+      "minutes": 120,
+      "piece": "v.image",
+      "but": "`make image NAME=dev` construit `dist/images/dev.ext4` depuis une recette du dépôt : Ubuntu 24.04 avec git, python3, node, build-essential, ripgrep, jq et gh, l'agent de fire2 dedans, un disque de 8 Gio et un sha256 à côté.",
+      "pourquoi": "Sans recette dans le dépôt, l'image n'existe que chez celui qui l'a construite, et la base de Firecracker que le README suggère est reconstruite chaque semaine (recherche 62 §4.3) : deux constructions donnent deux images. La recette, ses versions épinglées et le sha256 rendent l'image refaisable et vérifiable.",
+      "pas": [
+        "Écris `rootfs/images/dev/Dockerfile` : `FROM ubuntu:24.04` épinglé par digest (relève-le avec `docker buildx imagetools inspect ubuntu:24.04`), puis `apt-get install --no-install-recommends` des paquets de `tools.txt`, plus `systemd` (`install-agent.sh` écrit sous `/etc/systemd/system`, non essayé sans) et `iproute2`, et `rm -rf /var/lib/apt/lists/*` à la fin.",
+        "Installe Node par le tarball officiel : `ARG NODE_VERSION` et `ARG NODE_SHA256` (lus sur nodejs.org, version LTS en cours), `sha256sum -c`, extraction sous `/usr/local`, que le `PATH` fixe de l'agent contient.",
+        "Réécris dans la recette ce que `docker export` ne garde pas : `/etc/hosts` avec `127.0.0.1 localhost`, et `/etc/resolv.conf` seulement si l'étape 7 n'a pas confié son écriture à l'agent (relis ce qu'elle a décidé). Ajoute `echo dev > /etc/fire2-image` : 9.7 s'en sert pour voir, depuis la VM, sur quelle image elle a démarré.",
+        "Écris `rootfs/build-image.sh NOM [TAILLE_MIB]` (8192 par défaut) : `docker build`, `docker create`, puis `docker export \"$cid\" | sudo tar -x -C \"$dir\"`, `truncate -s` du fichier et `sudo mke2fs -t ext4 -d \"$dir\" -L rootfs \"$fichier\"` (les fichiers restent à root), `sudo chown` du fichier final, puis `rootfs/install-agent.sh` dessus. `fakeroot` à la place de `sudo` seulement si tu n'as pas sudo (non essayé ici).",
+        "Écris `dist/images/NOM.ext4.sha256` depuis le dossier `dist/images` (nom de fichier relatif, pour que `sha256sum -c` marche sur place) et `dist/images/NOM.manifest` : digest d'Ubuntu, version de Node, commit de fire2, taille.",
+        "Ajoute la cible `image: agent` au `Makefile`, à côté de `rootfs`, et vérifie avec `rootfs/check-image.sh` que `manquants=0`."
+      ],
+      "ou": [
+        {
+          "nom": "rootfs/install-agent.sh:67",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/rootfs/install-agent.sh#L67",
+          "note": "copie de la base avec `cp --sparse=always`, puis écritures par debugfs"
+        },
+        {
+          "nom": "rootfs/install-agent.sh:136",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/rootfs/install-agent.sh#L136",
+          "note": "le `e2fsck -fn` final que l'image doit passer"
+        },
+        {
+          "nom": "Makefile:126",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/Makefile#L126",
+          "note": "la cible `rootfs` à côté de laquelle poser `image`"
+        },
+        {
+          "nom": "cmd/agent/init.go:90",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/agent/init.go#L90",
+          "note": "le PATH fixe de l'agent : `/usr/local/bin` y est"
+        },
+        {
+          "nom": "cmd/agent/init.go:69",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/agent/init.go#L69",
+          "note": "`/tmp` est un tmpfs, donc de la RAM de l'invité : clone et cache npm vont dans `/home/user`"
+        }
+      ],
+      "deps": [
+        "9.1"
+      ],
+      "notions": [
+        "oci",
+        "rootfs",
+        "debugfs",
+        "creux"
+      ],
+      "prediction": "Avant de construire : combien de Mio le fichier `dev.ext4`, annoncé à 8192 Mio, occupe-t-il vraiment sur ton disque (`du -m`) ?",
+      "apres": "L'image dev est refaisable depuis le dépôt, vérifiée par un sha256, sans clé SSH d'hôte et avec un `/etc/hosts` qui connaît `localhost`.",
+      "preuve": {
+        "commandes": "make image NAME=dev 2>&1 | tail -n 2\necho \"== contenu\"\nrootfs/check-image.sh dist/images/dev.ext4 rootfs/images/dev/tools.txt | tail -n 4\necho \"== somme\"\n( cd dist/images && sha256sum -c dev.ext4.sha256 )\necho \"== système de fichiers\"\ne2fsck -fn dist/images/dev.ext4 >/dev/null 2>&1 && echo \"fsck_propre=oui\"\necho \"== ce qui ne doit pas être là, ce qui doit y être\"\na=$(debugfs -R \"stat /etc/ssh/ssh_host_ed25519_key\" dist/images/dev.ext4 2>/dev/null | grep -c 'Type:')\nh=$(debugfs -R \"cat /etc/hosts\" dist/images/dev.ext4 2>/dev/null | grep -Ec '^127\\.0\\.0\\.1[[:space:]]+localhost')\n[ \"$a\" = 0 ] && [ \"$h\" -ge 1 ] && echo \"image_saine=oui\"\necho \"occupe_mib=$(du -m dist/images/dev.ext4 | cut -f1)\"",
+        "avant": "Docker (ou podman) tourne sur ta machine, `make agent` marche, et `rootfs/images/dev/tools.txt` existe (tâche 9.1).",
+        "attendu": "Aucun outil ne manque, le sha256 est confirmé, le système de fichiers est propre, la clé d'hôte SSH est absente et `/etc/hosts` nomme `localhost`. Le fichier occupe bien moins que ses 8 Gio annoncés.",
+        "controles": [
+          {
+            "libelle": "Aucun outil ne manque dans l'image construite",
+            "motif": "^manquants=0$",
+            "aide": "Un outil de `tools.txt` n'est pas installé par le Dockerfile, ou installé ailleurs que dans les chemins listés."
+          },
+          {
+            "libelle": "Le sha256 écrit correspond au fichier",
+            "motif": "^dev\\.ext4: OK$",
+            "aide": "Le fichier `.sha256` a été écrit avec un chemin absolu, ou avant la fin de `install-agent.sh`."
+          },
+          {
+            "libelle": "Le système de fichiers est propre",
+            "motif": "^fsck_propre=oui$",
+            "aide": "`e2fsck -fn` trouve des erreurs : `mke2fs -d` ou `install-agent.sh` a été interrompu."
+          },
+          {
+            "libelle": "Pas de clé d'hôte SSH, `/etc/hosts` connaît localhost",
+            "motif": "^image_saine=oui$",
+            "aide": "`/etc/hosts` est vide après l'export (la recette ne le réécrit pas), ou une clé d'hôte SSH est restée : `install-agent.sh` n'a pas été lancé sur ce fichier."
+          },
+          {
+            "libelle": "Le fichier est creux (il occupe moins de 6 Gio)",
+            "motif": "^occupe_mib=(\\d+)$",
+            "min": 300,
+            "max": 6000,
+            "aide": "Une copie sans `--sparse` remplit le fichier de zéros : garde `cp --sparse=always` et `mke2fs` sur un fichier créé par `truncate`."
+          }
+        ]
+      },
+      "question": {
+        "q": "L'image est notée avec un sha256, mais deux constructions ne donneront pas le même fichier à l'octet. À quoi sert alors le sha256, et que compare-t-on pour dire que deux images sont les mêmes ?",
+        "points": [
+          "Le sha256 identifie le fichier déployé : Ansible le vérifie, `fire2-thinpool-import-base` s'en sert pour répondre `unchanged`.",
+          "La recette (digest d'Ubuntu, version et somme de Node) permet de refaire une image et d'en comparer le contenu fichier par fichier.",
+          "L'identité à l'octet n'est pas visée : `install-agent.sh` écrit avec debugfs, donc les dates des inodes changent (déduction de la recherche 62 §4.3, non essayée)."
+        ]
+      },
+      "indices": [
+        "Lis l'en-tête de `rootfs/install-agent.sh` : il dit ce qu'il attend de la base et ce qu'il y ajoute ; ta recette fournit le reste.",
+        "`docker export` rend l'arbre de fichiers d'un conteneur sans noyau, sans init et avec `/etc/hosts` vide ; `mke2fs -d` copie un dossier dans un fichier ext4 sans le monter.",
+        "Qui possède les fichiers du dossier exporté, toi ou root, et que devient `sudo` si c'est toi ?"
+      ],
+      "exemple_sortie": "fire2-quest 9.2 ACDEF\nrootfs/build-image.sh: dist/images/dev.ext4 (8192 MiB)\ndist/images/dev.ext4.sha256 écrit\n== contenu\npresent jq /usr/bin/jq\npresent gh /usr/bin/gh\npresent ca-certificates /etc/ssl/certs/ca-certificates.crt\nmanquants=0\n== somme\ndev.ext4: OK\n== système de fichiers\nfsck_propre=oui\n== ce qui ne doit pas être là, ce qui doit y être\nimage_saine=oui\noccupe_mib=3187",
+      "exemple_rate": "fire2-quest 9.2 ACDEF\nrootfs/build-image.sh: dist/images/dev.ext4 (8192 MiB)\n== contenu\nabsent gh\nabsent jq\npresent ca-certificates /etc/ssl/certs/ca-certificates.crt\nmanquants=2\n== somme\ndev.ext4: FAILED\nsha256sum: WARNING: 1 computed checksum did NOT match\n== système de fichiers\nfsck_propre=oui\n== ce qui ne doit pas être là, ce qui doit y être\noccupe_mib=8192"
+    },
+    {
+      "id": "9.3",
+      "titre": "Démarrer un sandbox sur l'image dev",
+      "minutes": 90,
+      "piece": "v.image",
+      "but": "Le worker d'essai importe `dev.ext4` comme volume de base : un sandbox y trouve ses outils, voit un disque de plus de 7 Gio, et le pool ne consomme que ce que l'image contient vraiment.",
+      "pourquoi": "`BASE_SECTORS` vient de la taille du fichier importé (`fire2-thinpool-import-base:32`) et rien ne redimensionne ensuite : le disque de la VM a la taille de l'image. Reste à voir que la VM le voit, que l'import ne remplit pas le pool de 20 Gio avec des zéros, et que les outils tournent dans la VM, pas seulement dans le fichier.",
+      "pas": [
+        "Copie `dist/images/dev.ext4` sur la machine du worker d'essai dans `/opt/fire2/firecracker/images/rootfs.ext4` (par Ansible avec `FIRECRACKER_ROOTFS_URL` et `FIRECRACKER_ROOTFS_SHA256`, ou à la main).",
+        "Lance `/usr/local/sbin/fire2-thinpool-import-base` : il répond `imported` ; relancé, il répond `unchanged`.",
+        "Lis `dmsetup status fire2-pool` avant et après l'import : le champ des blocs de données utilisés (`utilisés/total`, blocs de 64 Kio) dit ce que l'import a consommé.",
+        "Crée un sandbox, lance la boucle d'outils et `df` dedans ; si un outil manque alors que `check-image.sh` le voyait (PATH, lien cassé, bibliothèque), corrige la recette de 9.2.",
+        "Teste la limite du disque avec `fallocate` : il réserve des blocs sans les écrire, donc le pool ne bouge pas.",
+        "Décide si 8 Gio par image reste raisonnable pour un pool de 20 Gio, et écris ta décision dans le commentaire de `thinpool_data_size` (`ansible/roles/fire2_worker/defaults/main.yml`)."
+      ],
+      "ou": [
+        {
+          "nom": "ansible/roles/fire2_worker/files/fire2-thinpool-import-base:32",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/files/fire2-thinpool-import-base#L32",
+          "note": "les secteurs de la base viennent de la taille du fichier"
+        },
+        {
+          "nom": "ansible/roles/fire2_worker/files/fire2-thinpool-import-base:48",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/files/fire2-thinpool-import-base#L48",
+          "note": "`dd conv=sparse` saute les blocs de zéros"
+        },
+        {
+          "nom": "ansible/roles/fire2_worker/templates/thinpool.conf.j2:10",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/templates/thinpool.conf.j2#L10",
+          "note": "`BASE_IMAGE` : le seul fichier importé aujourd'hui"
+        },
+        {
+          "nom": "ansible/roles/fire2_worker/files/fire2-thinpool-up:63",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/files/fire2-thinpool-up#L63",
+          "note": "`error_if_no_space` : un pool plein fait échouer les écritures de la VM"
+        }
+      ],
+      "deps": [
+        "9.2"
+      ],
+      "notions": [
+        "thin",
+        "creux",
+        "rootfs"
+      ],
+      "prediction": "Le fichier d'image fait 8 Gio. Combien de Gio du pool l'import consomme-t-il : environ 8, environ ce que contiennent les fichiers de l'image, ou presque rien ?",
+      "apres": "Un sandbox démarre sur l'image dev avec ses outils et un disque de 8 Gio, et le pool n'a payé que le contenu de l'image.",
+      "preuve": {
+        "commandes": "id=$(f2 new)\necho \"== outils dans la VM\"\nf2 run \"$id\" 'for t in git curl node npm python3 pip3 cc make rg jq gh; do command -v $t >/dev/null && echo \"outil_ok=$t\" || echo \"outil_absent=$t\"; done'\necho \"== disque vu par la VM\"\nf2 run \"$id\" 'df -BM --output=size,avail / | tail -n 1 | tr -d M | { read s a; echo \"disque_mib=$s libre_mib=$a\"; }'\necho \"== limite du disque\"\nf2 run \"$id\" 'l=$(df -BM --output=avail / | tail -n 1 | tr -dc 0-9); fallocate -l $((l-512))M /home/user/dans_la_limite && echo \"alloue_dans_la_limite=oui\"; fallocate -l $((l+1024))M /home/user/hors_limite 2>&1 | grep -qi \"no space\" && echo \"hors_limite_refuse=oui\"; rm -f /home/user/dans_la_limite /home/user/hors_limite'\necho \"== pool\"\nf2h 'dmsetup status fire2-pool'\necho \"== import répété\"\nf2h '/usr/local/sbin/fire2-thinpool-import-base'\nf2 clean",
+        "avant": "Le worker d'essai tourne, `f2h` marche, et `dist/images/dev.ext4` est copié dans `/opt/fire2/firecracker/images/rootfs.ext4` puis importé. Les sandboxes de ce worker démarrent sur cette image. Le pool est neuf, sans autre sandbox : lis `dmsetup status fire2-pool` juste avant l'import, les bornes du contrôle du pool valent pour cet état.",
+        "attendu": "Les 11 outils répondent dans la VM, `df` voit au moins 7 Gio, `fallocate` accepte ce qui tient et refuse ce qui dépasse, le pool a consommé bien moins que 8 Gio, et un second import répond `unchanged`.",
+        "controles": [
+          {
+            "libelle": "Les 11 outils répondent dans la VM",
+            "compte": "^outil_ok=",
+            "min": 11,
+            "max": 11,
+            "aide": "Un outil est introuvable dans le PATH de l'agent (`/usr/local/bin:/usr/bin`, sans shell de connexion) ou l'image importée est l'ancienne."
+          },
+          {
+            "libelle": "La VM voit un disque d'au moins 7 Gio",
+            "motif": "disque_mib=(\\d+)",
+            "min": 7000,
+            "aide": "Le disque garde la taille de l'ancienne image : l'import a répondu `unchanged` ou le fichier copié est l'ancien."
+          },
+          {
+            "libelle": "`fallocate` accepte ce qui tient et refuse ce qui dépasse",
+            "compte": "^(alloue_dans_la_limite|hors_limite_refuse)=oui$",
+            "min": 2,
+            "aide": "Le système de fichiers n'occupe pas tout le disque, ou `fallocate` n'est pas dans l'image (util-linux)."
+          },
+          {
+            "libelle": "Le pool a consommé entre 0,6 et 7 Gio de blocs",
+            "motif": "thin-pool \\d+ \\d+/\\d+ (\\d+)/\\d+",
+            "min": 10000,
+            "max": 112000,
+            "aide": "Lu en blocs de 64 Kio : au-dessus de 112000, l'import a écrit des zéros (`dd` sans `conv=sparse`) ; sous 10000, l'image n'a pas été importée."
+          },
+          {
+            "libelle": "Un second import ne change rien",
+            "motif": "^unchanged$",
+            "aide": "Le script compare le sha256 de `rootfs.ext4` à `BASE_SHA256` de `base.env` : relance-le une fois puis refais la preuve."
+          }
+        ]
+      },
+      "question": {
+        "q": "Le fichier d'image fait 8 Gio et le pool 20 Gio. Que se passe-t-il quand dix sandboxes écrivent chacun 3 Gio, et où le vois-tu ?",
+        "points": [
+          "Le disque de chaque VM est une promesse de 8 Gio : le pool est sur-alloué, il ne réserve rien à l'avance.",
+          "À 30 Gio écrits pour 20 Gio de pool, `error_if_no_space` fait échouer les écritures de la VM tout de suite, sans mise en attente.",
+          "Le signe est dans `dmsetup status` (blocs utilisés sur total) ; le garde-fou d'espace du pool est le travail de l'étape 12.",
+          "La taille choisie pour l'image décide du pire cas, pas de la consommation moyenne."
+        ]
+      },
+      "indices": [
+        "Lis `fire2-thinpool-import-base` du début : la taille de la base vient de `stat -c %s` du fichier, et `dd` y écrit avec `conv=sparse`.",
+        "Un volume dm-thin alloue ses blocs à la première écriture ; `dmsetup status` d'un pool donne `blocs utilisés/total` pour les métadonnées puis pour les données.",
+        "Si `df` dans la VM montre l'ancienne taille, quel fichier le worker a-t-il vraiment importé, et dans quel ordre as-tu copié, importé, créé le sandbox ?"
+      ],
+      "exemple_sortie": "fire2-quest 9.3 ACDEF\n== outils dans la VM\noutil_ok=git\noutil_ok=curl\noutil_ok=node\noutil_ok=npm\noutil_ok=python3\noutil_ok=pip3\noutil_ok=cc\noutil_ok=make\noutil_ok=rg\noutil_ok=jq\noutil_ok=gh\nexit=0\n== disque vu par la VM\ndisque_mib=8061 libre_mib=4712\nexit=0\n== limite du disque\nalloue_dans_la_limite=oui\nhors_limite_refuse=oui\nexit=0\n== pool\n0 41943040 thin-pool 14 187/65536 41377/327680 - rw discard_passdown error_if_no_space\n== import répété\nunchanged\nsuppression http=204",
+      "exemple_rate": "fire2-quest 9.3 ACDEF\n== outils dans la VM\noutil_ok=curl\noutil_absent=git\noutil_absent=node\noutil_absent=npm\noutil_ok=python3\noutil_absent=pip3\noutil_absent=cc\noutil_absent=make\noutil_absent=rg\noutil_absent=jq\noutil_absent=gh\nexit=0\n== disque vu par la VM\ndisque_mib=247 libre_mib=121\nexit=0\n== limite du disque\nexit=0\n== pool\n0 41943040 thin-pool 14 120/65536 4377/327680 - rw discard_passdown error_if_no_space\n== import répété\nimported\nsuppression http=204"
+    },
+    {
+      "id": "9.4",
+      "titre": "Nommer les images dans le pool (Go)",
+      "minutes": 75,
+      "piece": "o.modeles",
+      "but": "Le pool lit un volume de base par image nommée (`base-NOM.env`), `thin.Pool.CreateVolume(sandboxID, image)` snapshote la bonne base, et une image inconnue rend `ErrUnknownImage`.",
+      "pourquoi": "Le pool ne connaît qu'une base : `loadBase` lit un seul `base.env` (`internal/packages/thin/pool.go:80`) et `CreateVolume` n'a pas de paramètre d'image. Le champ `image` de l'API ne peut rien choisir tant que le pool ne sait pas en garder deux.",
+      "pas": [
+        "Écris d'abord trois tests rouges dans `internal/packages/thin/pool_test.go`, sur le modèle de `TestLoadPoolAndBase` : `TestLoadBaseByName` (lit `base-dev.env` et `base-minimal.env`, refuse `../x`, le vide et les majuscules), `TestImagesListsTheImported` (la liste triée des noms importés) et `TestCreateVolumeUnknownImage` (`errors.Is(err, ErrUnknownImage)` ; `loadBase` passe avant l'ouverture du contrôleur device-mapper, donc pas besoin de root).",
+        "Change le code : `loadBase(image)`, `Images()`, `ErrUnknownImage`, `CreateVolume(sandboxID, image)` avec une regex de nom comme `validSandboxID`.",
+        "Suis les appelants : `vm.go:309` passe une nouvelle constante `DefaultImage = \"dev\"` de `sandboxmgr` (la tâche 9.7 la garde comme repli quand le champ est vide), `pool_test.go:121` et `:140` et `jailer_e2e_test.go:603` passent `\"dev\"`.",
+        "Si `TestPoolCreateRemove` (`pool_test.go:109`, qui lit un vrai pool par `FIRE2_TEST_THINPOOL_CONF`) a un `base.env` dans son modèle de configuration, écris `base-dev.env` à la place. Sans cette variable le test est sauté, et la preuve ne l'exige pas."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/thin/pool.go:80",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/thin/pool.go#L80",
+          "note": "`loadBase` : lit `base.env`, un seul volume de base"
+        },
+        {
+          "nom": "internal/packages/thin/pool.go:116",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/thin/pool.go#L116",
+          "note": "`CreateVolume` charge la base avant d'ouvrir le contrôleur : le test d'image inconnue n'a pas besoin de root"
+        },
+        {
+          "nom": "internal/packages/thin/pool.go:43",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/thin/pool.go#L43",
+          "note": "`validSandboxID` : le modèle d'une regex de nom sûre"
+        },
+        {
+          "nom": "internal/packages/thin/pool_test.go:121",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/thin/pool_test.go#L121",
+          "note": "appel à `CreateVolume(id)` à mettre à jour (aussi :140)"
+        },
+        {
+          "nom": "internal/packages/sandboxmgr/jailer_e2e_test.go:603",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/jailer_e2e_test.go#L603",
+          "note": "autre appel à `CreateVolume(id)`"
+        },
+        {
+          "nom": "internal/packages/sandboxmgr/vm.go:309",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/vm.go#L309",
+          "note": "l'appel à `CreateVolume` du chemin de création"
+        }
+      ],
+      "deps": [
+        "9.3"
+      ],
+      "notions": [
+        "thin",
+        "rootfs"
+      ],
+      "apres": "Le pool sait garder plusieurs images et `CreateVolume` snapshote celle qu'on lui nomme ; tout appelant, tests e2e compris, compile.",
+      "preuve": {
+        "commandes": "go test -count=1 -v -run 'TestLoadBaseByName|TestImagesListsTheImported|TestCreateVolumeUnknownImage' ./internal/packages/thin 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== les appelants compilent, tests e2e compris\"\ngo vet -tags jailer_e2e ./internal/packages/thin ./internal/packages/sandboxmgr >/dev/null 2>&1 && echo \"compile_e2e=oui\"",
+        "attendu": "Trois tests réussis, le paquet `thin` passe, et le paquet `sandboxmgr` compile avec ses tests e2e.",
+        "controles": [
+          {
+            "libelle": "Les trois tests de nommage et d'image inconnue réussissent",
+            "compte": "^--- PASS: Test(LoadBaseByName|ImagesListsTheImported|CreateVolumeUnknownImage)\\b",
+            "min": 3,
+            "aide": "Un test manque ou ne passe pas : relis les noms exacts des trois tests."
+          },
+          {
+            "libelle": "Le paquet thin compile et passe",
+            "motif": "^ok[ \\t]+github/nallanos/fire2/internal/packages/thin[ \\t]",
+            "aide": "`CreateVolume` change de signature : tous ses appels (`pool_test.go`, `vm.go`) doivent suivre."
+          },
+          {
+            "libelle": "Les tests e2e de sandboxmgr compilent encore",
+            "motif": "^compile_e2e=oui$",
+            "aide": "`jailer_e2e_test.go:603` appelle `CreateVolume` : passe-lui un nom d'image. Relance `go vet -tags jailer_e2e ./internal/packages/sandboxmgr` sans redirection pour lire l'erreur."
+          },
+          {
+            "libelle": "Aucun test échoué ni sauté",
+            "absent": "^--- (FAIL|SKIP)|^FAIL"
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi `CreateVolume` valide-t-il le nom de l'image avant d'ouvrir le contrôleur device-mapper ?",
+        "points": [
+          "Le nom finit dans un chemin (`base-NOM.env`) : sans regex, `../x` sortirait du dossier du pool.",
+          "Le refus ne demande ni root ni pool : un test ordinaire le couvre.",
+          "Une erreur typée (`ErrUnknownImage`) laisse l'appelant la distinguer d'un pool en panne : 9.7 en fait un `InvalidArgument`."
+        ]
+      },
+      "indices": [
+        "Lis `pool.go` de la ligne 80 à la ligne 140 : où le nom d'une image entre, et qui lit `BASE_SECTORS`.",
+        "`validSandboxID` (ligne 43) montre comment refuser un nom qui sortirait du dossier du pool.",
+        "Que doit répondre `CreateVolume` quand `base-NOM.env` n'existe pas, et comment un test peut-il le vérifier sans root ?"
+      ],
+      "exemple_sortie": "fire2-quest 9.4 ACDEF\n--- PASS: TestLoadBaseByName (0.00s)\n--- PASS: TestImagesListsTheImported (0.00s)\n--- PASS: TestCreateVolumeUnknownImage (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/thin\t0.014s\n== les appelants compilent, tests e2e compris\ncompile_e2e=oui",
+      "exemple_rate": "fire2-quest 9.4 ACDEF\n--- PASS: TestLoadBaseByName (0.00s)\n--- FAIL: TestCreateVolumeUnknownImage (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/thin\t0.011s\n== les appelants compilent, tests e2e compris"
+    },
+    {
+      "id": "9.5",
+      "titre": "Importer chaque image sous son nom",
+      "minutes": 90,
+      "piece": "o.modeles",
+      "but": "`fire2-thinpool-import-base NOM FICHIER` importe une image dans `base-NOM.env` avec son propre ID de base, Ansible importe la liste `firecracker_images`, et le worker d'essai garde `minimal` et `dev`.",
+      "pourquoi": "Le script d'import écrit un seul `base.env` et tire l'ID de base du précédent (ligne 36) : une seconde image prendrait les mêmes IDs. Un worker déployé avec le code de 9.4 avant cet import répondrait `ErrUnknownImage` à toute création.",
+      "pas": [
+        "Donne un nom à l'import : `fire2-thinpool-import-base NOM FICHIER` écrit `base-NOM.env`. L'ID de la base se tire parmi ceux qu'aucun autre `base-*.env` n'utilise, et le périphérique temporaire d'import (ligne 14) ne doit pas être partagé entre deux imports.",
+        "Au premier import nommé, renomme l'ancien `base.env` en `base-dev.env` si celui-ci n'existe pas encore : la tâche 9.3 y a mis l'image dev, et les volumes déjà créés gardent leur base.",
+        "Côté Ansible, remplace `firecracker_rootfs_url` par une liste `firecracker_images` (`name`, `url`, `sha256`, le sha256 est obligatoire) qui télécharge `NOM.ext4` et appelle le script pour chaque image.",
+        "Copie sur le worker d'essai `dist/rootfs.ext4` sous `/opt/fire2/firecracker/images/minimal.ext4` et `dist/images/dev.ext4` sous `/opt/fire2/firecracker/images/dev.ext4`, installe le script à jour, puis importe les deux.",
+        "Déploie le worker de 9.4 seulement après ces imports : sans `base-dev.env`, il refuse toute création."
+      ],
+      "ou": [
+        {
+          "nom": "ansible/roles/fire2_worker/files/fire2-thinpool-import-base:36",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/files/fire2-thinpool-import-base#L36",
+          "note": "le calcul de l'ID de base, valable pour une seule image"
+        },
+        {
+          "nom": "ansible/roles/fire2_worker/files/fire2-thinpool-import-base:13",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/files/fire2-thinpool-import-base#L13",
+          "note": "le fichier d'état `base.env`, unique"
+        },
+        {
+          "nom": "ansible/roles/fire2_worker/tasks/thinpool.yml:66",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/tasks/thinpool.yml#L66",
+          "note": "la tâche Ansible d'import, à mettre en boucle"
+        },
+        {
+          "nom": "ansible/roles/fire2_worker/templates/thinpool.conf.j2:10",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/templates/thinpool.conf.j2#L10",
+          "note": "`BASE_IMAGE` : le seul fichier importé aujourd'hui"
+        }
+      ],
+      "deps": [
+        "9.4"
+      ],
+      "notions": [
+        "thin",
+        "rootfs"
+      ],
+      "apres": "Le pool du worker d'essai garde `minimal` et `dev`, chacune avec son ID de base.",
+      "preuve": {
+        "commandes": "f2h 'd=/var/lib/fire2/thinpool; for n in minimal dev; do /usr/local/sbin/fire2-thinpool-import-base $n /opt/fire2/firecracker/images/$n.ext4; done; n=$(ls $d | grep -c \"^base-.*\\.env$\"); u=$(cat $d/base-*.env | grep -h BASE_THIN_ID | sort -u | wc -l); echo \"images_dans_le_pool=$n\"; [ \"$n\" = \"$u\" ] && echo \"ids_distincts=oui\"'",
+        "avant": "Sur le worker d'essai, `/opt/fire2/firecracker/images/` contient `minimal.ext4` (copie de `dist/rootfs.ext4`) et `dev.ext4` (copie de `dist/images/dev.ext4`), et le script d'import à jour est installé dans `/usr/local/sbin`.",
+        "attendu": "Chaque import répond `imported`, ou `unchanged` si `dev` est déjà l'image de 9.3. Le pool garde ensuite deux fichiers `base-*.env` avec deux IDs de base différents.",
+        "controles": [
+          {
+            "libelle": "Les deux imports répondent",
+            "compte": "^(imported|unchanged)$",
+            "min": 2,
+            "aide": "Le script d'import échoue : lis son message sur la sortie d'erreur (ligne `fire2-thinpool-import-base:`)."
+          },
+          {
+            "libelle": "Le pool garde au moins deux images",
+            "motif": "images_dans_le_pool=(\\d+)",
+            "min": 2,
+            "aide": "Le second import a écrasé le premier : l'état doit vivre dans `base-NOM.env`."
+          },
+          {
+            "libelle": "Chaque image a son propre ID de base",
+            "motif": "^ids_distincts=oui$",
+            "aide": "Deux images ont reçu le même `BASE_THIN_ID` : le tirage doit éviter les IDs déjà pris."
+          },
+          {
+            "libelle": "Aucune erreur du script d'import",
+            "absent": "fire2-thinpool-import-base:|No such file"
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi l'ID de la base d'une image ne peut-il pas être choisi comme avant, à partir du seul ID précédent ?",
+        "points": [
+          "La formule actuelle cycle sur `BASE_THIN_ID` de l'unique base : deux images partageraient les mêmes IDs.",
+          "Le script d'import fait `delete` sur l'ID choisi avant de le créer (restes d'un import interrompu) : sur un ID déjà tenu par l'autre image, il détruirait cette base.",
+          "Les IDs de base vivent sous `FIRST_SANDBOX_ID` (1000) et `RemoveVolume` refuse tout ID en dessous : une base ne se supprime jamais par erreur côté worker."
+        ]
+      },
+      "indices": [
+        "Lis `fire2-thinpool-import-base` en entier : ce qui ne vaut que pour une image (`STATE`, l'ID de base, le périphérique d'import).",
+        "Un volume dm-thin est identifié par un ID de 24 bits dans le pool ; une base et ses snapshots partagent des blocs tant que personne n'écrit.",
+        "Que se passe-t-il si l'ancien `base.env` reste à côté de `base-dev.env`, et si deux imports tournent en même temps ?"
+      ],
+      "exemple_sortie": "fire2-quest 9.5 ACDEF\nimported\nunchanged\nimages_dans_le_pool=2\nids_distincts=oui",
+      "exemple_rate": "fire2-quest 9.5 ACDEF\nimported\nunchanged\nimages_dans_le_pool=1"
+    },
+    {
+      "id": "9.6",
+      "titre": "Valider le nom de l'image dans l'API",
+      "minutes": 75,
+      "piece": "o.modeles",
+      "but": "`POST /api/sandboxes` met `dev` quand `image` est vide, refuse un nom inconnu en `400` avant tout travail, et la base ne garde plus de nom Docker.",
+      "pourquoi": "L'API remplit le champ avec `node:20-alpine` ou `python:3.12-alpine` (`http.go:622`), des noms Docker qu'aucun worker ne comprend, et accepte n'importe quel texte. Un nom inconnu partirait dans la file et le client recevrait un 502 sans cause.",
+      "pas": [
+        "Écris le test rouge `TestResolveImage` dans `orchestrator` : vide donne `dev`, `minimal` passe, `node:20-alpine` est refusé.",
+        "Ajoute `KnownImages` (`dev`, `minimal`) dans `internal/packages/sandbox/model.go`. `createSandbox` (`http.go:147`) met `dev` quand le champ est vide et répond `400 unknown image \"x\" (known: dev, minimal)` sinon. Supprime `defaultImageForRuntime` (`http.go:622`) : `runtime` ne choisit plus l'image.",
+        "Corrige les deux tests d'intégration qui envoient `node:20-alpine` : `internal/app/app_integration_test.go:352` (le helper `createSandbox`, appelé par plusieurs tests) et `create_sandbox_integration_test.go:138` : mets `dev`.",
+        "Écris la migration `015_image_names.sql` (le prochain numéro libre au commit 3ab2f45) : `UPDATE sandboxes SET image = 'dev' WHERE image NOT IN ('dev', 'minimal')`. Un job de création rejoué relit `image` dans la ligne (`create_sandbox_worker.go:277`) et échouerait sur un ancien nom Docker.",
+        "Mets à jour les descriptions de l'outil MCP (`cmd/mcp/tools.go:17` et `:21` disent que `runtime` ne change pas d'image), déploie l'API d'essai et joue la preuve. Le worker ignore encore le champ : la tâche 9.7 le branche."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/orchestrator/http.go:622",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L622",
+          "note": "`defaultImageForRuntime` : des noms Docker que personne ne lit"
+        },
+        {
+          "nom": "internal/packages/orchestrator/http.go:147",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L147",
+          "note": "le défaut du champ `image`"
+        },
+        {
+          "nom": "internal/packages/orchestrator/create_sandbox_worker.go:277",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/create_sandbox_worker.go#L277",
+          "note": "le job de création relit `image` dans la ligne en base"
+        },
+        {
+          "nom": "internal/app/app_integration_test.go:352",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/app_integration_test.go#L352",
+          "note": "le helper `createSandbox` envoie `node:20-alpine`"
+        },
+        {
+          "nom": "internal/app/create_sandbox_integration_test.go:138",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/create_sandbox_integration_test.go#L138",
+          "note": "un autre payload avec `node:20-alpine`"
+        },
+        {
+          "nom": "cmd/mcp/tools.go:17",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/tools.go#L17",
+          "note": "la description MCP de `runtime` et `image`"
+        }
+      ],
+      "deps": [
+        "9.5"
+      ],
+      "notions": [
+        "rootfs"
+      ],
+      "apres": "Le nom de l'image est validé dès l'API, `dev` est le défaut, et un nom inconnu est refusé avant d'écrire une ligne.",
+      "preuve": {
+        "commandes": "echo \"== tests\"\ngo test -count=1 -v -run 'TestResolveImage' ./internal/packages/orchestrator 2>&1 | grep -E '^(--- |ok|FAIL)'\ngo test -tags integration -count=1 -run 'TestCreateSandbox|TestSandboxAPIFlow|TestEndToEnd' ./internal/app 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== nom enregistré\"\nfor x in dev minimal defaut; do\n  body='{\"runtime\":\"node\",\"ttl\":600,\"image\":\"'$x'\"}'\n  [ \"$x\" = defaut ] && body='{\"runtime\":\"node\",\"ttl\":600}'\n  id=$(f2 new \"$body\")\n  e=$(f2 api GET \"/api/sandboxes/$id\" | sed -n 's/.*\"image\":\"\\([^\"]*\\)\".*/\\1/p')\n  echo \"image=$x enregistree=$e\"\n  f2 rm \"$id\" >/dev/null\ndone\necho \"== image inconnue\"\nf2 api POST /api/sandboxes '{\"runtime\":\"node\",\"ttl\":600,\"image\":\"nexiste-pas\"}' | tail -n 3",
+        "avant": "Docker tourne (les tests d'intégration lancent un Postgres), l'API d'essai tourne avec le code de cette tâche et la migration 015, et le worker d'essai a importé `dev` et `minimal` (tâche 9.5).",
+        "attendu": "Le test `TestResolveImage` et les tests d'intégration passent, la base enregistre `dev`, `minimal`, puis `dev` pour le défaut, et le nom inconnu rend un `400` qui liste les noms connus.",
+        "controles": [
+          {
+            "libelle": "Le test de résolution du nom réussit",
+            "motif": "^--- PASS: TestResolveImage\\b",
+            "aide": "Le test manque ou `defaultImageForRuntime` rend encore un nom Docker."
+          },
+          {
+            "libelle": "Les tests existants passent avec les noms `dev`/`minimal`",
+            "compte": "^ok[ \\t]+github/nallanos/fire2/internal/(packages/orchestrator|app)[ \\t]",
+            "min": 2,
+            "aide": "Un test d'intégration envoie encore `node:20-alpine` : lis la ligne `--- FAIL` ou `FAIL` qui précède."
+          },
+          {
+            "libelle": "La base enregistre le nom demandé, `dev` par défaut",
+            "compte": "^image=(dev enregistree=dev|minimal enregistree=minimal|defaut enregistree=dev)$",
+            "min": 3,
+            "aide": "La ligne en base garde un nom Docker : `defaultImageForRuntime` est encore là, ou la migration 015 n'a pas tourné."
+          },
+          {
+            "libelle": "Une image inconnue est refusée en 400",
+            "motif": "^http=400$",
+            "aide": "Le nom inconnu part dans la file puis échoue en 502 : valide le nom dans `createSandbox`."
+          },
+          {
+            "libelle": "Le message liste les noms connus",
+            "motif": "unknown image[^\\n]*known[^\\n]*dev",
+            "aide": "Le message doit dire quels noms sont permis, sans devoir lire le code."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi valider le nom de l'image dans l'API plutôt que laisser le worker répondre « image inconnue » ?",
+        "points": [
+          "La création est asynchrone : l'erreur du worker arrive après l'insertion, dans un job River, et le client reçoit un 502 sans cause.",
+          "L'API refuse avant d'écrire une ligne ou d'enfiler un job : rien à nettoyer.",
+          "La liste vit dans le code de l'orchestrateur : un worker qui n'a pas importé l'image est un problème d'installation, que le worker signale à part (`InvalidArgument`).",
+          "Savoir quelle image chaque worker a vraiment est à ajouter à `GET /api/workers` de l'étape 16 : non fait ici."
+        ]
+      },
+      "indices": [
+        "Où l'API fixe-t-elle `image` aujourd'hui, et où le job de création la relit-il ? Suis le champ du corps de la requête jusqu'à la ligne en base.",
+        "Le job de création relit la ligne en base à chaque tentative : un ancien nom Docker y reste tant que personne ne l'a migré.",
+        "Que doit répondre l'API pour un nom inconnu, avant d'écrire une ligne ou d'enfiler un job ?"
+      ],
+      "exemple_sortie": "fire2-quest 9.6 ACDEF\n== tests\n--- PASS: TestResolveImage (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.021s\nok  \tgithub/nallanos/fire2/internal/app\t41.220s\n== nom enregistré\nimage=dev enregistree=dev\nimage=minimal enregistree=minimal\nimage=defaut enregistree=dev\n== image inconnue\nunknown image \"nexiste-pas\" (known: dev, minimal)\n\nhttp=400",
+      "exemple_rate": "fire2-quest 9.6 ACDEF\n== tests\n--- FAIL: TestResolveImage (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/orchestrator\t0.011s\n--- FAIL: TestCreateSandbox_HappyPath (1.20s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/app\t12.300s\n== nom enregistré\nimage=dev enregistree=node:20-alpine\nimage=minimal enregistree=node:20-alpine\nimage=defaut enregistree=node:20-alpine\n== image inconnue\nfailed to create sandbox\n\nhttp=502"
+    },
+    {
+      "id": "9.7",
+      "titre": "Faire démarrer la VM sur l'image demandée",
+      "minutes": 75,
+      "piece": "o.modeles",
+      "but": "Le worker démarre la VM sur l'image demandée : `minimal` donne l'image minimale, `dev` ou sans champ l'image dev, et une image absente du pool est refusée en `InvalidArgument`.",
+      "pourquoi": "Le champ `image` traverse l'API, la base et le gRPC, puis s'arrête : `worker/sandbox.go:27` ne le passe pas à `sandboxmgr`, et tous les sandboxes démarrent sur la même base.",
+      "pas": [
+        "Écris les tests rouges : `TestCreatePassesTheImageToTheVM` dans `sandboxmgr` (le `harness` de `manager_test.go:105` garde les `CreateInput` reçus par `newVM`), `TestCreateSandboxForwardsTheImage` dans `worker` (fais retenir le dernier `CreateInput` à `countingManager`, `grpc_client_test.go:38`) et `TestCreateSandboxUnknownImageIsInvalidArgument` (le gestionnaire rend `ErrUnknownImage`, le client gRPC voit `codes.InvalidArgument`).",
+        "Ajoute `Image` à `sandboxmgr.CreateInput` (`state.go:57`), copié depuis `CreateSandboxInput.Image` en `worker/sandbox.go:27`. `vm.go:309` passe `in.Image` à `CreateVolume`, et `DefaultImage` quand il est vide : les tests e2e et les appelants sans image gardent leur comportement.",
+        "Fais de `ErrUnknownImage` un `codes.InvalidArgument` dans `sandboxError` (`grpc_client.go:92`).",
+        "Déploie le worker d'essai (9.5 a déjà importé `minimal` et `dev`) et joue la preuve : les trois sandboxes se créent l'un après l'autre."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/worker/sandbox.go:27",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/sandbox.go#L27",
+          "note": "le champ `Image` est lu par gRPC puis jeté ici"
+        },
+        {
+          "nom": "internal/packages/sandboxmgr/state.go:57",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/state.go#L57",
+          "note": "`CreateInput`, sans champ `Image`"
+        },
+        {
+          "nom": "internal/packages/sandboxmgr/vm.go:309",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/vm.go#L309",
+          "note": "l'appel à `CreateVolume`, qui reçoit `DefaultImage`"
+        },
+        {
+          "nom": "internal/packages/worker/grpc_client.go:92",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/grpc_client.go#L92",
+          "note": "`sandboxError` : les erreurs du gestionnaire deviennent des codes gRPC"
+        }
+      ],
+      "deps": [
+        "9.6"
+      ],
+      "notions": [
+        "rootfs"
+      ],
+      "apres": "Le champ `image` choisit enfin le disque de la VM, et un worker qui n'a pas l'image répond `InvalidArgument`.",
+      "preuve": {
+        "commandes": "echo \"== tests\"\ngo test -count=1 -v -run 'TestCreatePassesTheImageToTheVM|TestCreateSandboxForwardsTheImage|TestCreateSandboxUnknownImageIsInvalidArgument' ./internal/packages/sandboxmgr ./internal/packages/worker 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== image vue depuis la VM\"\nfor x in dev minimal defaut; do\n  body='{\"runtime\":\"node\",\"ttl\":600,\"image\":\"'$x'\"}'\n  [ \"$x\" = defaut ] && body='{\"runtime\":\"node\",\"ttl\":600}'\n  id=$(f2 new \"$body\")\n  v=$(f2 run \"$id\" 'cat /etc/fire2-image 2>/dev/null || echo absent' | head -n 1)\n  echo \"image=$x vue=$v\"\n  f2 rm \"$id\" >/dev/null\ndone",
+        "avant": "Le worker d'essai a importé `minimal` et `dev` (9.5), tourne avec le code de cette tâche et peut héberger un sandbox. L'image `dev` vient de la recette de 9.2 (qui écrit `/etc/fire2-image`) ; l'ancienne image `minimal` n'a pas ce fichier.",
+        "attendu": "Les trois tests réussissent, puis l'image dev et le défaut répondent `dev` depuis la VM, l'image minimale répond `absent`.",
+        "controles": [
+          {
+            "libelle": "Les trois tests réussissent",
+            "compte": "^--- PASS: Test(CreatePassesTheImageToTheVM|CreateSandboxForwardsTheImage|CreateSandboxUnknownImageIsInvalidArgument)\\b",
+            "min": 3,
+            "aide": "Un test manque : relis les noms exacts."
+          },
+          {
+            "libelle": "Les deux paquets passent",
+            "compte": "^ok[ \\t]+github/nallanos/fire2/internal/packages/(sandboxmgr|worker)[ \\t]",
+            "min": 2,
+            "aide": "Une doublure de test (`CreateInput`, `countingManager`) n'a pas suivi le nouveau champ."
+          },
+          {
+            "libelle": "Chaque image démarre sur son disque",
+            "compte": "^image=(dev vue=dev|minimal vue=absent|defaut vue=dev)$",
+            "min": 3,
+            "aide": "Le worker ignore encore le champ (`CreateInput.Image` n'arrive pas à `CreateVolume`), ou `dev.ext4` a été construite sans `/etc/fire2-image`."
+          },
+          {
+            "libelle": "Aucun échec ni test sauté",
+            "absent": "^--- (FAIL|SKIP)|^FAIL"
+          }
+        ]
+      },
+      "question": {
+        "q": "L'API valide déjà le nom de l'image. Pourquoi le worker répond-il encore `InvalidArgument` pour une image absente de son pool ?",
+        "points": [
+          "L'API connaît la liste du code ; elle ignore ce que chaque worker a importé. Un worker mal installé est un problème d'installation, pas une panne.",
+          "`InvalidArgument` dit au client que la demande ne passera pas sur ce worker ; une panne se dirait `Unavailable` ou `Internal`.",
+          "Savoir quelle image chaque worker a vraiment est à ajouter à `GET /api/workers` de l'étape 16 : non fait ici."
+        ]
+      },
+      "indices": [
+        "Suis `Image` de `CreateSandboxInput` jusqu'à `CreateVolume` : quels sont les endroits où le champ est copié ou perdu ?",
+        "Un `CreateInput` sans image doit garder le comportement actuel : d'où vient le repli ?",
+        "Que doit faire le worker d'une image absente de son pool, et quel code gRPC dit au client que sa demande est invalide plutôt que le worker en panne ?"
+      ],
+      "exemple_sortie": "fire2-quest 9.7 ACDEF\n== tests\n--- PASS: TestCreatePassesTheImageToTheVM (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.311s\n--- PASS: TestCreateSandboxForwardsTheImage (0.00s)\n--- PASS: TestCreateSandboxUnknownImageIsInvalidArgument (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.045s\n== image vue depuis la VM\nimage=dev vue=dev\nimage=minimal vue=absent\nimage=defaut vue=dev",
+      "exemple_rate": "fire2-quest 9.7 ACDEF\n== tests\n--- FAIL: TestCreatePassesTheImageToTheVM (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.311s\n== image vue depuis la VM\nimage=dev vue=dev\nimage=minimal vue=dev\nimage=defaut vue=dev"
+    },
+    {
+      "id": "9.8",
+      "titre": "Démarrer des invités de 2 vCPU et 2 Gio",
+      "minutes": 105,
+      "piece": "v.noyau",
+      "but": "Un test `jailer_e2e` démarre des VM de 1x256, 2x1024 et 2x2048 (vCPU x Mio), vérifie que le noyau invité voit les bons cœurs et la bonne mémoire, et mesure de combien le cgroup dépasse la mémoire de l'invité sous charge.",
+      "pourquoi": "Aucune mesure ne couvre un invité de plus de 256 Mio : `docs/ARCHITECTURE.md` écrit « Not verified: guests larger than 256 MiB (the margin may need to grow with the guest's size) ». La limite `memory.max` est un mur dur, invité plus 64 Mio (`jailer.go:98`) : trop courte, elle tue la VM pendant un `npm install` ; trop large, elle gâche la RAM du worker.",
+      "pas": [
+        "Dans `jailer_e2e_test.go`, ajoute `TestJailerBootAndMeasureSizes` : il lit `FIRE2_E2E_SIZES` (liste `VCPUxMIO`, par exemple `1x256 2x1024 2x2048`) et crée chaque VM avec `Manager.Create`, qui ne passe pas par `CheckSandboxSize` (appelé seulement par l'API en `http.go:117` et par le gRPC du worker en `grpc_client.go:49`) : la borne reste en place.",
+        "Pour chaque taille, attends l'agent (`e2eExec`), lance `nproc` et lis `MemTotal` dans la VM, et logue `invite vcpu=2 mem=1024 voit_cpu=2 voit_mem_mib=NNN`.",
+        "Charge l'invité sur le modèle de `TestJailerMeasureLimits` (`jailer_e2e_test.go:762`) mais proportionnellement : un seul tmpfs (`/dev/shm`) rempli à 45 % de la mémoire invitée (les deux tmpfs de `cmd/agent/init.go:68` valent chacun 50 % de la RAM, remplis tous deux ils tueraient l'invité), 200 Mio écrits sur le disque avec `fsync`, `memory.current` échantillonné toutes les 10 ms.",
+        "Logue `marge vcpu=2 mem=1024 pic_mib=N depasse_mib=N limite_mib=N oom_kill=N` (`depasse_mib` est le pic moins la mémoire de l'invité, `oom_kill` se lit dans `memory.events`), puis vérifie que l'agent répond encore.",
+        "Arrête le worker d'essai pendant la mesure (ses VM survivent, `KillMode=process`) : son audit de 30 s détruirait les VM du test, qui partagent son dossier de sandboxes. Relance-le ensuite.",
+        "Reporte les chiffres dans le tableau « Measured limits » de `docs/ARCHITECTURE.md` et écris sous le tableau la règle de marge retenue : 64 Mio fixes si chaque `depasse_mib` reste au moins 16 Mio sous la marge, sinon une marge qui croît avec l'invité."
+      ],
+      "ou": [
+        {
+          "nom": "docs/ARCHITECTURE.md:76",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L76",
+          "note": "la phrase « Not verified: guests larger than 256 MiB »"
+        },
+        {
+          "nom": "internal/packages/sandboxmgr/jailer.go:98",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/jailer.go#L98",
+          "note": "`memory.max` = invité + marge, `memory.swap.max=0`"
+        },
+        {
+          "nom": "internal/packages/sandboxmgr/jailer.go:50",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/jailer.go#L50",
+          "note": "`defaultMemMarginMiB = 64`"
+        },
+        {
+          "nom": "internal/packages/sandboxmgr/jailer_e2e_test.go:762",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/jailer_e2e_test.go#L762",
+          "note": "`TestJailerMeasureLimits`, le modèle de la charge et de l'échantillonnage"
+        },
+        {
+          "nom": "internal/packages/sandboxmgr/jailer_e2e_test.go:56",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/jailer_e2e_test.go#L56",
+          "note": "`e2eCreate` : 256 Mio en dur, les vCPU lus dans `FIRE2_E2E_VCPU`"
+        },
+        {
+          "nom": "cmd/agent/init.go:68",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/agent/init.go#L68",
+          "note": "`/dev/shm` est un tmpfs sans `size=` : la moitié de la RAM"
+        }
+      ],
+      "deps": [],
+      "notions": [
+        "cgroup",
+        "vcpu"
+      ],
+      "prediction": "Pour un invité de 1 Gio, de combien le pic de `memory.current` dépasse-t-il la mémoire de l'invité : moins de 34 Mio (la mesure à 256 Mio), à peu près autant, ou beaucoup plus ? Écris ton pari avant de mesurer.",
+      "apres": "Tu sais si le noyau invité sait démarrer à 2 vCPU et 2 Gio, et de combien le cgroup dépasse la mémoire de l'invité à trois tailles.",
+      "preuve": {
+        "commandes": "echo \"== arrêt du worker d'essai\"\nf2h 'systemctl stop fire2-worker'\necho \"== mesure\"\nf2h \"cd ${FIRE2_SRC:?exporte FIRE2_SRC, le chemin du clone sur la machine KVM} && set -a && . /opt/fire2/worker.env && set +a && export PATH=\\$PATH:/usr/local/go/bin && FIRE2_E2E_SIZES='1x256 2x1024 2x2048' go test -count=1 -tags jailer_e2e -run TestJailerBootAndMeasureSizes -v ./internal/packages/sandboxmgr 2>&1 | grep -E 'invite vcpu=|marge vcpu=|^(--- |ok|FAIL)|^go: |panic:|build failed'\"\necho \"== relance du worker\"\nf2h 'systemctl start fire2-worker'",
+        "avant": "Le worker d'essai n'héberge aucun sandbox à garder : l'orchestrateur le déclare perdu après deux minutes de silence par défaut. Fais `export FIRE2_SRC=/chemin/du/clone` avant de coller : le chemin de ton clone de fire2 sur la machine KVM (`$PWD` si `FIRE2_HOTE=local`). Go est installé sur cette machine (`/usr/local/go/bin` supposé ; non vérifié ici) et `/opt/fire2/worker.env` (lignes `CLE=valeur`) est le fichier d'environnement du worker : vérifie que `bash -c '. /opt/fire2/worker.env'` passe.",
+        "attendu": "Pour chaque taille une ligne `invite` (le noyau voit les cœurs et presque toute la mémoire) et une ligne `marge` sans `oom_kill`, puis la réussite du test.",
+        "controles": [
+          {
+            "libelle": "À 1 Gio, le noyau voit 2 cœurs et presque 1 Gio",
+            "motif": "invite vcpu=2 mem=1024 voit_cpu=2 voit_mem_mib=(\\d+)",
+            "min": 800,
+            "max": 1024,
+            "aide": "Le noyau invité n'a pas SMP, ou la ligne de commande du noyau limite la mémoire."
+          },
+          {
+            "libelle": "Les trois tailles ont une mesure de marge sans OOM",
+            "compte": "marge vcpu=\\d+ mem=\\d+ pic_mib=\\d+ depasse_mib=-?\\d+ limite_mib=\\d+ oom_kill=0\\b",
+            "min": 3,
+            "aide": "Une taille n'a pas été mesurée, ou le cgroup a tué la VM (`oom_kill` non nul) : la marge de 64 Mio ne suffit pas."
+          },
+          {
+            "libelle": "Le test réussit",
+            "motif": "^--- PASS: TestJailerBootAndMeasureSizes",
+            "aide": "Le test échoue avant la fin : l'agent ne répond plus après la charge, ou la VM n'a pas démarré."
+          },
+          {
+            "libelle": "Ni échec, ni test sauté, ni OOM",
+            "absent": "--- FAIL|^FAIL|SKIP|oom_kill=[1-9]"
+          }
+        ],
+        "mesure": {
+          "cle": "depasse_1024",
+          "nom": "Dépassement du cgroup, invité de 1 Gio sous charge",
+          "unite": "MiB",
+          "motif": "marge vcpu=2 mem=1024 pic_mib=\\d+ depasse_mib=(-?\\d+)"
+        }
+      },
+      "question": {
+        "q": "Pourquoi remplir la RAM de l'invité avant de mesurer la marge, et pourquoi un invité au repos ne la mesure pas ?",
+        "points": [
+          "Sans balloon, la mémoire que l'invité a touchée reste résidente côté hôte : le pic compte ce que l'invité a touché, pas ce qu'il utilise.",
+          "Au repos, un invité de 256 Mio occupe 180 Mio côté hôte : bien sous la limite de 320, rien n'est mesuré.",
+          "Le cache de pages du disque racine est facturé au cgroup ; récupérable, mais `memory.max` reste un mur dur pour le reste.",
+          "Le pire cas décide de la marge, pas la moyenne."
+        ]
+      },
+      "indices": [
+        "Lis `TestJailerMeasureLimits` (`jailer_e2e_test.go:762`) et la table « Measured limits » de `docs/ARCHITECTURE.md` : le protocole est déjà écrit pour 256 Mio.",
+        "`memory.current`, `memory.max` et `memory.events` sont des fichiers du cgroup v2 de la VM ; `oom_kill` y compte les processus tués par la limite.",
+        "Si le pic dépasse la limite à 2 Gio mais pas à 1 Gio, la marge est-elle une constante, ou une fonction de la taille de l'invité ?"
+      ],
+      "exemple_sortie": "fire2-quest 9.8 ACDEF\n== arrêt du worker d'essai\n== mesure\n    jailer_e2e_test.go:931: invite vcpu=1 mem=256 voit_cpu=1 voit_mem_mib=221\n    jailer_e2e_test.go:947: marge vcpu=1 mem=256 pic_mib=290 depasse_mib=34 limite_mib=320 oom_kill=0\n    jailer_e2e_test.go:931: invite vcpu=2 mem=1024 voit_cpu=2 voit_mem_mib=978\n    jailer_e2e_test.go:947: marge vcpu=2 mem=1024 pic_mib=1071 depasse_mib=47 limite_mib=1088 oom_kill=0\n    jailer_e2e_test.go:931: invite vcpu=2 mem=2048 voit_cpu=2 voit_mem_mib=1999\n    jailer_e2e_test.go:947: marge vcpu=2 mem=2048 pic_mib=2099 depasse_mib=51 limite_mib=2112 oom_kill=0\n--- PASS: TestJailerBootAndMeasureSizes (118.40s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t118.9s\n== relance du worker",
+      "exemple_rate": "fire2-quest 9.8 ACDEF\n== arrêt du worker d'essai\n== mesure\n    jailer_e2e_test.go:931: invite vcpu=1 mem=256 voit_cpu=1 voit_mem_mib=221\n    jailer_e2e_test.go:947: marge vcpu=1 mem=256 pic_mib=290 depasse_mib=34 limite_mib=320 oom_kill=0\n    jailer_e2e_test.go:931: invite vcpu=2 mem=1024 voit_cpu=1 voit_mem_mib=978\n    jailer_e2e_test.go:947: marge vcpu=2 mem=1024 pic_mib=1088 depasse_mib=64 limite_mib=1088 oom_kill=3\n--- FAIL: TestJailerBootAndMeasureSizes (61.20s)\nFAIL\n== relance du worker"
+    },
+    {
+      "id": "9.9",
+      "titre": "Écrire le paquet capacity, lever la borne",
+      "minutes": 75,
+      "piece": "v.taille",
+      "but": "Un paquet `internal/packages/capacity` donne l'empreinte d'un sandbox et dit s'il tient dans un budget, et la borne de 1 vCPU et 256 Mio est remplacée par une borne haute prise sur les mesures de 9.8.",
+      "pourquoi": "`CheckSandboxSize` interdit tout sandbox plus grand qu'un slot, avec ce commentaire : « Lift this check together with the capacity model, not before » (`monitoring.go:68`). La formule d'empreinte naît ici, testée seule ; le `Manager` ne l'applique qu'en 9.10, donc ne déploie pas le worker entre les deux : il accepterait des invités trop gros pour lui.",
+      "pas": [
+        "Écris les tests rouges dans le nouveau `internal/packages/capacity/capacity_test.go` : `TestFootprint` (vCPU, mémoire invitée plus la marge de 9.8) et `TestFits` (table : empreintes déjà là plus la demande contre le budget moins `memReserveMiB`, avec un worker de 1 Gio qui refuse un invité de 1 Gio et un worker de 8 Gio qui accepte 2 Gio plus 1 Gio).",
+        "Écris le paquet : `Size{Vcpu, MemMiB}`, `Footprint`, `Fits(cpuBudget, memBudgetMiB int, hosted []Size, want Size) bool`, avec la réserve de 384 Mio déplacée depuis `monitoring.go:57`. Une seule copie de la formule, que le worker et l'orchestrateur appellent.",
+        "Remplace la borne : `CheckSandboxSize` (`monitoring.go:69`) refuse seulement au-dessus de `MaxSandboxVcpu` et `MaxSandboxMemMiB`, égaux à la plus grande taille mesurée en 9.8. Mets à jour `TestCheckSandboxSize` (`capacity_test.go:49`) et `TestGRPCRefusesASandboxLargerThanASlot` (renommé `TestGRPCRefusesASandboxOutOfBounds`, `grpc_client_test.go:128`).",
+        "Dans `create_sandbox_integration_test.go:157`, renomme `TestCreateSandbox_LargerThanASlot_400` en `TestCreateSandbox_OutOfBounds_400` et garde des demandes au-dessus des nouvelles bornes : `MaxSandboxMemMiB + 1`, `MaxSandboxVcpu + 1`, et 64 vCPU avec 65536 Mio. Les cas d'avant (`4096`, `SandboxVcpu + 1`) ne sont plus des 400.",
+        "Corrige les textes qui disent « maximum 1 vCPU / 256 » : `README.md:91`, `cmd/mcp/tools.go:19` et `:20`, et `docs/ARCHITECTURE.md` s'il y parle de la borne d'un slot."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/worker/monitoring.go:69",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/monitoring.go#L69",
+          "note": "`CheckSandboxSize`, avec le commentaire « Lift this check together with the capacity model »"
+        },
+        {
+          "nom": "internal/packages/worker/monitoring.go:82",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/monitoring.go#L82",
+          "note": "`computeCapacity` : la capacité compte des slots de 256 Mio plus 64"
+        },
+        {
+          "nom": "internal/packages/worker/capacity_test.go:49",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/capacity_test.go#L49",
+          "note": "`TestCheckSandboxSize`, à réécrire"
+        },
+        {
+          "nom": "internal/app/create_sandbox_integration_test.go:157",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/create_sandbox_integration_test.go#L157",
+          "note": "le test de refus de taille à renommer et à rebâtir sur les nouvelles bornes"
+        }
+      ],
+      "deps": [
+        "9.8"
+      ],
+      "notions": [
+        "empreinte",
+        "cgroup"
+      ],
+      "apres": "La formule d'empreinte vit en un seul endroit, et l'API accepte des tailles jusqu'à la borne mesurée.",
+      "preuve": {
+        "commandes": "go test -count=1 -v -run 'TestFootprint|TestFits|TestCheckSandboxSize|TestGRPCRefusesASandboxOutOfBounds' ./internal/packages/capacity ./internal/packages/worker 2>&1 | grep -E '^(--- |ok|FAIL)'\ngo test -tags integration -count=1 -v -run 'TestCreateSandbox_OutOfBounds_400' ./internal/app 2>&1 | grep -E '^(--- |ok|FAIL)'",
+        "avant": "Docker tourne (les tests de `internal/app` lancent un Postgres).",
+        "attendu": "Cinq tests réussissent dans les trois paquets, sans échec ni test sauté.",
+        "controles": [
+          {
+            "libelle": "Les cinq tests nommés réussissent",
+            "compte": "^--- PASS: (TestFootprint|TestFits|TestCheckSandboxSize|TestGRPCRefusesASandboxOutOfBounds|TestCreateSandbox_OutOfBounds_400)[ \\t(]",
+            "min": 5,
+            "aide": "Un test manque : relis les noms exacts, ou un `-run` ne trouve rien."
+          },
+          {
+            "libelle": "Les trois paquets compilent et passent",
+            "compte": "^ok[ \\t]+github/nallanos/fire2/internal/(packages/capacity|packages/worker|app)[ \\t]",
+            "min": 3,
+            "aide": "Un appelant des constantes de borne n'a pas suivi."
+          },
+          {
+            "libelle": "Aucun échec, aucun test sauté",
+            "absent": "^--- (FAIL|SKIP)|^FAIL"
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi une seule copie de la formule d'empreinte, dans un paquet que le worker et l'orchestrateur appellent ?",
+        "points": [
+          "Deux copies finissent par diverger : le worker accepterait ce que l'API refuse, ou l'inverse.",
+          "Le refus de 9.12 (aucun worker assez grand) et le refus du worker doivent dire la même chose.",
+          "La marge vient de la mesure de 9.8 : la changer se fait à un endroit."
+        ]
+      },
+      "indices": [
+        "Lis le commentaire de `CheckSandboxSize` et `computeCapacity` : la formule `(mémoire moins réserve) / (invité plus 64)` est déjà là, pour une seule taille.",
+        "Une empreinte est une paire (cœurs, Mio) : la demande tient si la somme des deux dimensions tient, pas seulement l'une.",
+        "Quelle valeur de `MaxSandboxVcpu` et `MaxSandboxMemMiB` ta mesure de 9.8 autorise-t-elle ?"
+      ],
+      "exemple_sortie": "fire2-quest 9.9 ACDEF\n--- PASS: TestFootprint (0.00s)\n--- PASS: TestFits (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/capacity\t0.004s\n--- PASS: TestCheckSandboxSize (0.00s)\n--- PASS: TestGRPCRefusesASandboxOutOfBounds (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.031s\n--- PASS: TestCreateSandbox_OutOfBounds_400 (1.90s)\nok  \tgithub/nallanos/fire2/internal/app\t3.300s",
+      "exemple_rate": "fire2-quest 9.9 ACDEF\n--- PASS: TestFootprint (0.00s)\n--- FAIL: TestFits (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/capacity\t0.004s\n--- PASS: TestCheckSandboxSize (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.031s\n--- FAIL: TestCreateSandbox_OutOfBounds_400 (1.90s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/app\t3.300s"
+    },
+    {
+      "id": "9.10",
+      "titre": "Compter le budget dans le Manager",
+      "minutes": 90,
+      "piece": "v.taille",
+      "but": "Le `Manager` du worker connaît son budget en cœurs et en mémoire, refuse en `ErrAtCapacity` un sandbox qui ne tient pas, et garde la taille des VM adoptées après un redémarrage.",
+      "pourquoi": "Le worker compte des sandboxes (`hosted >= m.capacity`, `manager.go:149`), pas des Mio : un invité de 1 Gio compterait pour un slot de 320 Mio, et un worker de 1 Gio sans swap finirait sous le tueur OOM (Out Of Memory) du noyau. Une VM adoptée par `attach` (`vm.go:211`) n'a aucune taille : un worker redémarré la compterait pour zéro.",
+      "pas": [
+        "Écris d'abord `TestCreateRefusesASandboxThatDoesNotFit` avec le `harness` de `manager_test.go:105` : budget de 1 Gio, un invité de 1 Gio refusé en `ErrAtCapacity`, un invité de 256 Mio accepté.",
+        "Donne son budget au `Manager` : `SetBudget(cpu, memMiB)` appelé avec `SetCapacity` (`monitoring.go:219`). `Create` (`manager.go:134`) appelle `capacity.Fits` avec les tailles des VM hébergées et répond `ErrAtCapacity` si non. Sans `SetBudget`, `Create` garde le compte de sandboxes actuel : les tests existants ne changent pas.",
+        "Garde la taille des VM adoptées : `attach` (`vm.go:211`) crée un `CreateInput{ID}` sans taille. Relis la taille dans `vm.json` (`ReadVMConfig`, `runtime/client.go:258`). Test : `TestRecoveredSandboxesKeepTheirSize`, sur le modèle de `TestRecoveredSandboxesAreTracked`.",
+        "Vérifie que les doublures de `SandboxManager` des tests du worker compilent avec la nouvelle méthode."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/sandboxmgr/manager.go:149",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/manager.go#L149",
+          "note": "`hosted >= m.capacity` : un compte de sandboxes"
+        },
+        {
+          "nom": "internal/packages/sandboxmgr/vm.go:211",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/vm.go#L211",
+          "note": "`attach` crée un `CreateInput` sans taille"
+        },
+        {
+          "nom": "internal/packages/runtime/client.go:258",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/client.go#L258",
+          "note": "`ReadVMConfig` relit `vcpu_count` et `mem_size_mib` de `vm.json`"
+        },
+        {
+          "nom": "internal/packages/worker/monitoring.go:219",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/monitoring.go#L219",
+          "note": "où le worker pose sa capacité"
+        }
+      ],
+      "deps": [
+        "9.9"
+      ],
+      "notions": [
+        "empreinte",
+        "cgroup"
+      ],
+      "apres": "Le worker compte ce que chaque sandbox coûte en cœurs et en mémoire, et refuse celui qui dépasse son budget, même après un redémarrage.",
+      "preuve": {
+        "commandes": "go test -count=1 -v -run 'TestCreateRefusesASandboxThatDoesNotFit|TestRecoveredSandboxesKeepTheirSize' ./internal/packages/sandboxmgr ./internal/packages/worker 2>&1 | grep -E '^(--- |ok|FAIL)'",
+        "attendu": "Les deux tests réussissent, et les deux paquets compilent (celui du worker n'a aucun test à lancer ici, ses doublures doivent seulement compiler).",
+        "controles": [
+          {
+            "libelle": "Les deux tests nommés réussissent",
+            "compte": "^--- PASS: (TestCreateRefusesASandboxThatDoesNotFit|TestRecoveredSandboxesKeepTheirSize)[ \\t(]",
+            "min": 2,
+            "aide": "Un test manque : relis les noms exacts."
+          },
+          {
+            "libelle": "Les deux paquets compilent et passent",
+            "compte": "^ok[ \\t]+github/nallanos/fire2/internal/packages/(worker|sandboxmgr)[ \\t]",
+            "min": 2,
+            "aide": "Une doublure de `SandboxManager` n'a pas la nouvelle méthode."
+          },
+          {
+            "libelle": "Aucun échec, aucun test sauté",
+            "absent": "^--- (FAIL|SKIP)|^FAIL"
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi garder `capacity` (un nombre de sandboxes) à côté du budget en cœurs et en mémoire, et que ferait-on si on le retirait ?",
+        "points": [
+          "Le nombre de slots de la taille par défaut est un plafond simple pour le heartbeat, la base et le tableau de bord : tout l'existant le lit (`AssignWorker`, `WORKER_MAX_SANDBOXES`).",
+          "Les sommes d'empreintes décident ce qui tient vraiment : elles seules voient un sandbox de 2 Gio.",
+          "Des sandboxes plus petits que le slot de référence rendent le compte plus strict que la somme : accepté, et écrit.",
+          "Retirer `capacity` obligerait à réécrire la suite de dérive (`SimWorker.SetCapacity`) et les réapeurs d'un coup."
+        ]
+      },
+      "indices": [
+        "Une empreinte est une paire (cœurs, Mio) : la demande tient si la somme des deux dimensions tient, pas seulement l'une.",
+        "Que compte le worker pour une VM qu'il vient d'adopter après un redémarrage, et d'où peut-il lire sa taille ?",
+        "Qui appelle `SetCapacity` aujourd'hui, et que doit-il appeler en plus ?"
+      ],
+      "exemple_sortie": "fire2-quest 9.10 ACDEF\n--- PASS: TestCreateRefusesASandboxThatDoesNotFit (0.01s)\n--- PASS: TestRecoveredSandboxesKeepTheirSize (0.02s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.412s\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.031s [no tests to run]",
+      "exemple_rate": "fire2-quest 9.10 ACDEF\n--- PASS: TestCreateRefusesASandboxThatDoesNotFit (0.01s)\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr [build failed]"
+    },
+    {
+      "id": "9.11",
+      "titre": "Placer un sandbox selon sa taille",
+      "minutes": 105,
+      "piece": "o.place",
+      "but": "`AssignWorker` additionne les empreintes des sandboxes déjà sur le worker et refuse celui où la demande ne tient pas ; le planificateur retombe alors sur un autre worker, et un sandbox de 2 Gio finit sur le gros worker, jamais sur le petit.",
+      "pourquoi": "`AssignWorker` lit seulement `capacity` (`repository_postgres.go:191`) et compte des sandboxes (`count(*) … < $3`, ligne 203) : avec des tailles variables, un worker à 3 sandboxes de 2 Gio passerait pour moins plein qu'un worker à 4 sandboxes de 256 Mio.",
+      "pas": [
+        "Écris d'abord deux scénarios rouges dans `test/divergence/scenarios_capacity_test.go` : `TestE3_BigSandboxGoesToTheWorkerThatFitsIt` (un worker `small` de 2 vCPU et `memBudgetFor(1)`, un `big` de 8 vCPU et 8192 Mio ; trois sandboxes de 2 vCPU et 2048 Mio, le quatrième est refusé en 503) et `TestE4_SizesAreSummedNotCounted` (un worker de 4096 Mio : deux sandboxes de 1024 Mio passent, un de 2048 Mio est refusé en 503, un troisième de 1024 Mio passe). Calcule les nombres du journal au lieu de les écrire : compte les sandboxes par worker (`SELECT worker_id, count(*) FROM sandboxes WHERE worker_id IS NOT NULL GROUP BY worker_id`), lis le code HTTP de chaque réponse, puis `t.Logf(\"E3: placed big=%d small=%d refused=%d\", big, small, code4)` et `t.Logf(\"E4: 1024,1024 ok; 2048 refused=%d; 1024 ok=%d\", c3, c4)` (ajoute `t.Fatalf` si les nombres, ou les deux premiers codes de E4, ne valent pas 3, 0, 503 et 201, 201).",
+        "Ajoute les deux aides que ces scénarios demandent : l'option `WithBudget(cpu, memMiB)` à côté de `WithCapacity` (`simworker.go:82`, budgets posés en `:124`) et `TryCreateSized(vcpu, memMiB)` à côté de `TryCreate` (`cluster.go:217`, qui n'envoie que `runtime` et `ttl`).",
+        "Dans `AssignWorker` (`repository_postgres.go:177`), lis `cpu_budget` et `mem_budget` avec `capacity` sous le verrou de la ligne du worker (ligne 191), lis la taille des sandboxes déjà là (mêmes statuts que le `count(*)`) et celle du sandbox à placer, appelle `capacity.Fits` ; si non, rends `ErrWorkerFull`. La formule reste en Go : pas de copie en SQL.",
+        "Laisse le tirage pondéré du planificateur tel quel : `stepAssign` (`create_sandbox_worker.go:191`) retire déjà un worker qui répond `ErrWorkerFull` et en tire un autre. Écris dans `docs/ARCHITECTURE.md` la politique retenue : répartir (le moins chargé d'abord, comportement actuel, recommandé tant qu'il y a peu de workers) ou remplir le plus petit worker qui convient (garde les gros workers libres, à choisir si des demandes de 2 Gio sont refusées alors qu'un gros worker est vide).",
+        "Ajoute un cas de taille au test de `AssignWorker` (`internal/packages/sandbox/repository_test.go:170` utilise déjà `ErrWorkerFull`) et rejoue toute la suite de dérive une fois."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/sandbox/repository_postgres.go:191",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_postgres.go#L191",
+          "note": "`SELECT capacity … FOR UPDATE` : le verrou de la ligne du worker"
+        },
+        {
+          "nom": "internal/packages/sandbox/repository_postgres.go:203",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_postgres.go#L203",
+          "note": "le `count(*)` des sandboxes déjà placées"
+        },
+        {
+          "nom": "internal/packages/orchestrator/create_sandbox_worker.go:191",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/create_sandbox_worker.go#L191",
+          "note": "`stepAssign` : la boucle qui retire un worker plein"
+        },
+        {
+          "nom": "internal/packages/orchestrator/scheduler.go:180",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/scheduler.go#L180",
+          "note": "`hasCapacity` ne regarde que la charge, pas la taille demandée"
+        },
+        {
+          "nom": "test/divergence/simworker.go:33",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/test/divergence/simworker.go#L33",
+          "note": "`memBudgetFor` : le budget mémoire d'un SimWorker pour n sandboxes"
+        },
+        {
+          "nom": "test/divergence/cluster.go:217",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/test/divergence/cluster.go#L217",
+          "note": "`TryCreate` : ne demande aucune taille"
+        }
+      ],
+      "deps": [
+        "9.10"
+      ],
+      "notions": [
+        "empreinte"
+      ],
+      "apres": "Une demande de taille grande n'atterrit que sur un worker qui la tient, et la base garde la somme des tailles, pas leur nombre.",
+      "preuve": {
+        "commandes": "go test -tags integration -count=1 -v -run 'TestE3_|TestE4_' ./test/divergence/ 2>&1 | grep -E 'E3:|E4:|^(--- |ok|FAIL)'",
+        "avant": "Docker tourne (la suite de dérive lance un Postgres par scénario).",
+        "attendu": "Les deux scénarios réussissent et leurs lignes de journal disent où chaque sandbox a atterri.",
+        "controles": [
+          {
+            "libelle": "Les trois sandboxes de 2 Gio vont sur le gros worker, le quatrième est refusé",
+            "motif": "E3: placed big=3 small=0 refused=503",
+            "aide": "Un sandbox de 2 Gio a atterri sur `small`, ou le quatrième n'est pas refusé : `AssignWorker` ne somme pas les tailles."
+          },
+          {
+            "libelle": "Les tailles s'additionnent, elles ne se comptent pas",
+            "motif": "E4: 1024,1024 ok; 2048 refused=503; 1024 ok=201",
+            "aide": "Le worker accepte un sandbox de 2 Gio qui ne tient pas, ou refuse le dernier de 1 Gio qui tient."
+          },
+          {
+            "libelle": "Les deux scénarios réussissent",
+            "compte": "^--- PASS: TestE[34]_",
+            "min": 2
+          },
+          {
+            "libelle": "Le paquet de dérive passe",
+            "motif": "^ok[ \\t]+github/nallanos/fire2/test/divergence[ \\t]"
+          },
+          {
+            "libelle": "Aucun échec",
+            "absent": "^--- FAIL|^FAIL"
+          }
+        ]
+      },
+      "question": {
+        "q": "Le planificateur tire un worker au hasard, pondéré par sa charge, puis la base peut le refuser. Pourquoi ne pas filtrer les workers trop petits avant le tirage ?",
+        "points": [
+          "Le planificateur ne voit que la charge instantanée du worker (`GetWorkerInfo`), pas la somme des tailles des sandboxes déjà assignées mais pas encore démarrées.",
+          "La base est la seule à voir toutes les assignations concurrentes, sous le verrou de la ligne du worker : elle tranche, le planificateur propose.",
+          "Le coût d'un refus est un tour de boucle dans `stepAssign`, pas une erreur visible.",
+          "Un filtre sur les budgets bruts (cœurs, Mio) éviterait des tours inutiles : à ajouter si des mesures les montrent."
+        ]
+      },
+      "indices": [
+        "Relis le commentaire d'`AssignWorker` : il explique pourquoi la ligne du worker est verrouillée avant de compter.",
+        "Une transaction qui lit des tailles sous un verrou voit toutes les assignations validées avant lui ; le `count(*)` ne sait compter que des lignes.",
+        "Dans `stepAssign`, que devient le worker qui répond `ErrWorkerFull`, et que rend `ChooseLeastUsedWorker` quand il n'en reste aucun ?"
+      ],
+      "exemple_sortie": "fire2-quest 9.11 ACDEF\n    scenarios_capacity_test.go:131: E3: placed big=3 small=0 refused=503\n--- PASS: TestE3_BigSandboxGoesToTheWorkerThatFitsIt (4.12s)\n    scenarios_capacity_test.go:168: E4: 1024,1024 ok; 2048 refused=503; 1024 ok=201\n--- PASS: TestE4_SizesAreSummedNotCounted (3.87s)\nok  \tgithub/nallanos/fire2/test/divergence\t8.35s",
+      "exemple_rate": "fire2-quest 9.11 ACDEF\n    scenarios_capacity_test.go:131: E3: placed big=2 small=1 refused=503\n--- FAIL: TestE3_BigSandboxGoesToTheWorkerThatFitsIt (4.12s)\n    scenarios_capacity_test.go:168: E4: 1024,1024 ok; 2048 refused=201; 1024 ok=503\n--- FAIL: TestE4_SizesAreSummedNotCounted (3.87s)\nFAIL\nFAIL\tgithub/nallanos/fire2/test/divergence\t8.35s"
+    },
+    {
+      "id": "9.12",
+      "titre": "Refuser clairement ce qu'aucun worker ne tient",
+      "minutes": 90,
+      "piece": "o.place",
+      "but": "Une demande qui ne tiendra sur aucun worker, même vide, reçoit un `422` qui dit ce que le plus grand worker offre ; un worker assez grand mais plein reste un `503` avec `Retry-After`.",
+      "pourquoi": "Depuis 9.9, un sandbox de 2 Gio peut être demandé à un parc de workers de 1 Gio : il entre dans la file, `stepAssign` retire chaque worker, et le client reçoit « no worker capacity available » avec `Retry-After: 30` (`http.go:236`). Il réessaiera pour rien : sa demande ne tiendra jamais. Les deux cas appellent deux réponses.",
+      "pas": [
+        "Écris les tests rouges dans `internal/app/create_sandbox_integration_test.go` : ajoute `TestCreateSandbox_TooLargeForEveryWorker_422` (le worker de 2 vCPU et 952 Mio est déjà dans `TestCreateSandbox_OutOfBounds_400` ; la demande est de 2 vCPU et 2048 Mio, dans la borne de 9.9 ; attend un 422 et aucune ligne en base ; logue le corps lu, `t.Logf(\"refus: %s\", strings.TrimSpace(string(body)))`, et vérifie avec `strings.Contains` qu'il contient `largest worker offers 2 vCPU / 504 MiB`) et `TestCreateSandbox_FullWorkerIsNotTooSmall_503` (un worker de 4 Gio dont les sandboxes déjà là remplissent le budget : le 503 garde son `Retry-After`). Le test 400 de 9.9 reste.",
+        "Ajoute `capacity.Largest(cpuBudget, memBudgetMiB) Size` (la plus grande taille qu'un worker vide héberge : sa mémoire moins la réserve et la marge), avec `TestLargest` dans le paquet `capacity`.",
+        "Dans `createSandbox` (`http.go:141`, juste après la liste des workers), garde les workers qui ne sont pas `inactive` : si `capacity.Fits(w.Budget.Cpu_budget, w.Budget.Mem_budget, nil, demande)` est faux pour tous, réponds `422` avec `no worker is large enough: asked 2 vCPU / 2048 MiB, largest worker offers 2 vCPU / 504 MiB` (504 = 952 moins 384 moins 64, si 9.8 garde 64 Mio de marge).",
+        "Décide du cas où seul un worker `inactive` serait assez grand : recommandé, un 503, parce qu'il peut revenir ; écris-le dans le test.",
+        "Documente les deux codes à côté de `README.md:91` : 422 ne sert à rien de réessayer, 503 invite à réessayer après `Retry-After`."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/orchestrator/http.go:141",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L141",
+          "note": "le refus rapide quand aucun worker n'est enregistré, modèle du refus de taille"
+        },
+        {
+          "nom": "internal/packages/orchestrator/http.go:236",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L236",
+          "note": "le 503 « no worker capacity available » avec `Retry-After`"
+        },
+        {
+          "nom": "internal/packages/worker/monitoring.go:69",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/monitoring.go#L69",
+          "note": "`CheckSandboxSize` : la borne absolue, qui reste un `400`"
+        },
+        {
+          "nom": "internal/app/create_sandbox_integration_test.go:157",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/create_sandbox_integration_test.go#L157",
+          "note": "le test de bornes de 9.9, à garder, avec le même montage de worker"
+        }
+      ],
+      "deps": [
+        "9.11"
+      ],
+      "notions": [
+        "empreinte"
+      ],
+      "apres": "Le client sait si sa demande est trop grande pour le parc (ne réessaie pas) ou si le parc est plein (réessaie), et le message dit quelle taille aurait passé.",
+      "preuve": {
+        "commandes": "go test -tags integration -count=1 -v -run 'TestCreateSandbox_TooLargeForEveryWorker_422|TestCreateSandbox_FullWorkerIsNotTooSmall_503|TestLargest' ./internal/app ./internal/packages/capacity 2>&1 | grep -E 'largest worker|^(--- |ok|FAIL)'",
+        "avant": "Docker tourne (les tests de `internal/app` lancent un Postgres).",
+        "attendu": "Les trois tests réussissent, et le journal du test de refus montre le message avec la taille demandée et celle que le plus grand worker offre.",
+        "controles": [
+          {
+            "libelle": "Le refus de taille nomme la demande et le plus grand worker",
+            "motif": "no worker is large enough: asked \\d+ vCPU / \\d+ MiB, largest worker offers \\d+ vCPU / \\d+ MiB",
+            "aide": "Le test ne journalise pas le corps de la réponse, ou le message n'a pas ce format."
+          },
+          {
+            "libelle": "Les trois tests réussissent",
+            "compte": "^--- PASS: (TestCreateSandbox_TooLargeForEveryWorker_422|TestCreateSandbox_FullWorkerIsNotTooSmall_503|TestLargest)[ \\t(]",
+            "min": 3,
+            "aide": "Le 503 d'un worker plein et le 422 d'un parc trop petit doivent rester deux réponses distinctes."
+          },
+          {
+            "libelle": "Les deux paquets passent",
+            "compte": "^ok[ \\t]+github/nallanos/fire2/internal/(app|packages/capacity)[ \\t]",
+            "min": 2
+          },
+          {
+            "libelle": "Aucun échec, aucun test sauté",
+            "absent": "^--- (FAIL|SKIP)|^FAIL"
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi un `422` et pas un `400`, et pourquoi le plafond se calcule-t-il sur le budget d'un worker vide et pas sur ce qu'il lui reste ?",
+        "points": [
+          "Le `400` de `CheckSandboxSize` dit que la demande est hors de la borne absolue de l'API ; le `422` dit qu'elle est valable mais qu'aucun worker de ce parc ne peut la tenir.",
+          "Sur ce qu'il reste, un parc seulement occupé répondrait 422 à une demande qui passera dans une minute : le client abandonnerait pour rien.",
+          "Un worker `inactive` peut revenir : l'écarter du plafond transforme une panne en refus définitif.",
+          "Le message donne la taille qui aurait passé : le client peut corriger sans lire le code."
+        ]
+      },
+      "indices": [
+        "Regarde comment `createSandbox` refuse déjà quand aucun worker n'est enregistré (`http.go:141`) : le refus de taille est de la même famille, avec une cause de plus à dire.",
+        "Une taille tient dans un worker vide si ses sommes sont sous le budget moins la réserve : c'est `Fits` avec une liste vide de sandboxes déjà là.",
+        "Quel statut HTTP dit « ne réessaie pas tel quel » et lequel dit « réessaie plus tard » ?"
+      ],
+      "exemple_sortie": "fire2-quest 9.12 ACDEF\n    create_sandbox_integration_test.go:182: refus: no worker is large enough: asked 2 vCPU / 2048 MiB, largest worker offers 2 vCPU / 504 MiB\n--- PASS: TestCreateSandbox_TooLargeForEveryWorker_422 (1.9s)\n--- PASS: TestCreateSandbox_FullWorkerIsNotTooSmall_503 (2.3s)\nok  \tgithub/nallanos/fire2/internal/app\t4.4s\n--- PASS: TestLargest (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/capacity\t0.004s",
+      "exemple_rate": "fire2-quest 9.12 ACDEF\n--- FAIL: TestCreateSandbox_TooLargeForEveryWorker_422 (1.9s)\n    create_sandbox_integration_test.go:180: expected 422, got 503\n--- PASS: TestCreateSandbox_FullWorkerIsNotTooSmall_503 (2.3s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/app\t4.4s"
+    },
+    {
+      "id": "9.13",
+      "titre": "Démo : cloner et tester Express en 2 vCPU",
+      "minutes": 75,
+      "piece": "v.taille",
+      "but": "Dans un sandbox neuf de 2 vCPU et 1 Gio sur l'image dev, `git clone` d'Express v5.3.0, `npm install` et `npm test` passent, aucun processus n'est tué par le cgroup, et après `f2 clean` rien ne reste sur l'hôte.",
+      "pourquoi": "C'est le scénario d'acceptation de la recherche (60 §7.2), sans le push : il ne passe que si l'image, la taille, le placement et le réseau tiennent ensemble. L'énoncé de l'étape parle de `npm ci` ; Express v5.3.0 n'a pas de `package-lock.json` (son `.npmrc` pose `package-lock=false`), donc `npm ci` y échoue et la démo utilise `npm install`.",
+      "pas": [
+        "Prépare le worker d'essai : réseau de l'étape 7, image dev importée, budget d'au moins 2 vCPU et 1472 Mio de mémoire (1024 plus 64 de marge plus 384 de réserve). Le budget est celui de la machine (`MemTotal` et nombre de cœurs), ou `WORKER_CPU_BUDGET` et `WORKER_MEM_BUDGET` de `worker.env` ; retire `WORKER_MAX_SANDBOXES` s'il y est, il plafonne le nombre de sandboxes. `export F2_DELAI=230` pour que `f2 run` attende une commande longue (plafond d'exec de 4 minutes, `client.go:82`).",
+        "Lance les commandes de la preuve ; si `npm install` finit par `Killed`, lis `memory.events` et `memory.peak` du cgroup côté hôte avant de toucher aux tailles.",
+        "Écris `docs/mesures/etape9-express.md` : durée du clone, de `npm install` (la mesure ci-dessous) et de `npm test`, `memory.peak` du cgroup, version de npm (le `.npmrc` d'Express pose `min-release-age=7`, un réglage de npm récent ; non vérifié ici : un npm plus ancien le signale sans échouer).",
+        "Rejoue deux fois et compare les durées : une seule exécution ne donne aucune variance.",
+        "Note dans le fichier de mesure la plus petite taille qui a passé, pas seulement celle que tu as choisie."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/runtime/client.go:82",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/client.go#L82",
+          "note": "le plafond d'exec de 4 minutes côté worker"
+        },
+        {
+          "nom": "internal/packages/sandboxmgr/jailer.go:75",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/jailer.go#L75",
+          "note": "`FIRE2_JAILER_CGROUP` : le cgroup parent des VM, `fire2` par défaut"
+        },
+        {
+          "nom": "cmd/agent/init.go:69",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/agent/init.go#L69",
+          "note": "`/tmp` est de la RAM : le clone va dans `/home/user`, sur le disque"
+        }
+      ],
+      "deps": [
+        "9.7",
+        "9.12"
+      ],
+      "notions": [
+        "cgroup",
+        "empreinte"
+      ],
+      "prediction": "Combien de secondes pour `npm install` d'Express (28 dépendances et 16 de dev) sur 2 vCPU : moins de 20, entre 20 et 60, ou plus ?",
+      "demo": "Un sandbox de 2 vCPU et 1 Gio, sur l'image dev et avec Internet, clone Express v5.3.0, installe ses dépendances et passe `npm test` ; la VM voit 2 cœurs et 1 Gio, le cgroup ne tue rien, et l'hôte ne garde aucun reste.",
+      "apres": "Un sandbox de 2 vCPU et 1 Gio fait le travail d'un agent de dev sur un vrai dépôt, sans que l'image, la taille ou la marge de mémoire s'en mêle.",
+      "preuve": {
+        "commandes": "export F2_DELAI=230\nf2 inv avant >/dev/null\nid=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"network\":\"internet\",\"vcpu_count\":2,\"mem_size_mib\":1024,\"ttl\":900}')\necho \"== la VM\"\nf2 run \"$id\" 'm=$(( $(grep MemTotal /proc/meminfo | tr -dc 0-9) / 1024 )); [ \"$(nproc)\" = 2 ] && [ \"$m\" -ge 900 ] && [ \"$m\" -le 1024 ] && echo \"invite_2cpu_1gio=oui\"; node --version'\necho \"== clone\"\nf2 run \"$id\" 'cd /home/user && git clone --quiet --depth 1 --branch v5.3.0 https://github.com/expressjs/express express && [ \"$(git -C express rev-parse HEAD)\" = cf6722bf89a86905281d9160b6482e08166b5ef0 ] && echo \"clone_ok=oui\"'\necho \"== npm install\"\nf2 ms f2 run \"$id\" 'cd /home/user/express && npm install --no-audit --no-fund >/home/user/install.log 2>&1; c=$?; echo \"install_exit=$c\"; tail -n 1 /home/user/install.log'\necho \"== npm test\"\nf2 run \"$id\" 'cd /home/user/express && npm test >/home/user/test.log 2>&1; c=$?; echo \"tests_exit=$c\"; grep -E \"^ +[0-9]+ passing\" /home/user/test.log'\necho \"== côté hôte\"\nf2h \"grep oom_kill /sys/fs/cgroup/fire2/$id/memory.events\"\nf2 clean\nsleep 5\nf2 inv apres | tail -n 1",
+        "avant": "Le worker d'essai a le réseau (étape 7), les images de 9.7, un budget d'au moins 2 vCPU et 1472 Mio, et le cgroup parent par défaut `fire2` (sinon adapte le chemin de `memory.events`).",
+        "attendu": "La VM voit 2 cœurs et 1 Gio, le clone vaut le commit attendu, `npm install` et `npm test` sortent à 0 avec plusieurs centaines de tests passés, `oom_kill` reste à 0, et l'hôte ne garde aucun reste (`residu=0`).",
+        "controles": [
+          {
+            "libelle": "La VM a 2 cœurs et à peu près 1 Gio",
+            "motif": "^invite_2cpu_1gio=oui$",
+            "aide": "Le sandbox a la taille par défaut : la taille demandée est perdue en route (API, base, gRPC ou worker)."
+          },
+          {
+            "libelle": "Clone, installation et tests sortent à zéro",
+            "compte": "^(clone_ok=oui|install_exit=0|tests_exit=0)$",
+            "min": 3,
+            "max": 3,
+            "aide": "Une étape échoue : sans réseau le clone s'arrête, sans mémoire `npm install` finit par `Killed`."
+          },
+          {
+            "libelle": "Les tests d'Express passent en nombre",
+            "motif": "^ +(\\d+) passing",
+            "min": 500,
+            "aide": "Mocha n'a pas terminé ou n'a lancé qu'une partie des tests : lis la fin de `test.log` dans la VM."
+          },
+          {
+            "libelle": "Le cgroup n'a tué aucun processus",
+            "motif": "^oom_kill 0$",
+            "aide": "`oom_kill` non nul : la marge de mémoire du cgroup est trop courte pour cette charge, reprends la décision de 9.8."
+          },
+          {
+            "libelle": "L'hôte ne garde aucun reste",
+            "motif": "^residu=0$",
+            "aide": "Une VM, un volume ou un netns est resté après `f2 clean` : lis `f2 inv apres` en entier."
+          }
+        ],
+        "mesure": {
+          "cle": "npm_install_ms",
+          "nom": "npm install d'Express, 2 vCPU et 1 Gio",
+          "unite": "ms",
+          "motif": "^ms=(\\d+)$"
+        }
+      },
+      "question": {
+        "q": "Express passe en 2 vCPU et 1 Gio. Qu'est-ce qui te dit que 1 Gio est la bonne taille, et pas seulement une taille qui a suffi une fois ?",
+        "points": [
+          "Le pic `memory.peak` du cgroup comparé à `memory.max` donne la marge réelle de ce scénario.",
+          "`oom_kill` à zéro ne dit rien d'un dépôt plus gros : note la plus petite taille qui passe, pas celle que tu as choisie.",
+          "Une exécution ne donne aucune variance : rejoue et compare les durées.",
+          "Le cache de pages de l'invité grossit jusqu'à la mémoire libre : le pic côté hôte monte même si les processus de l'agent n'en demandent pas autant."
+        ]
+      },
+      "indices": [
+        "Si `npm install` finit par `Killed`, lis `memory.events` du cgroup de la VM côté hôte : `oom_kill` y compte les processus tués par la limite.",
+        "`npm ci` exige un `package-lock.json` ; le `.npmrc` d'Express pose `package-lock=false`.",
+        "Si la VM ne voit qu'un cœur ou 256 Mio, à quel endroit la taille demandée se perd-elle : API, ligne en base, gRPC, `CreateInput` ou configuration de la VM ?"
+      ],
+      "exemple_sortie": "fire2-quest 9.13 ACDEF\n== la VM\ninvite_2cpu_1gio=oui\nv22.12.0\nexit=0\n== clone\nclone_ok=oui\nexit=0\n== npm install\ninstall_exit=0\nadded 87 packages in 19s\nexit=0\nms=24310\n== npm test\ntests_exit=0\n  1203 passing (9s)\nexit=0\n== côté hôte\noom_kill 0\nsuppression http=204\nresidu=0",
+      "exemple_rate": "fire2-quest 9.13 ACDEF\n== la VM\nv22.12.0\nexit=0\n== clone\nclone_ok=oui\nexit=0\n== npm install\ninstall_exit=137\nKilled\nexit=0\nms=61020\n== npm test\ntests_exit=1\nexit=0\n== côté hôte\noom_kill 4\nsuppression http=204\nresidu=0"
+    }
+  ],
+  "notions": {
+    "rootfs": {
+      "titre": "Image disque racine (rootfs)",
+      "texte": "Le fichier ext4 qui devient le disque `/` de la VM. fire2 en importe un par image dans le pool dm-thin, et chaque sandbox démarre sur un snapshot de ce volume."
+    },
+    "debugfs": {
+      "titre": "debugfs",
+      "texte": "Outil de e2fsprogs qui lit et écrit un fichier ext4 sans le monter et sans être root. `debugfs -R \"stat /usr/bin/git\" image.ext4` dit si le chemin existe et de quel type il est.",
+      "lien": "https://man7.org/linux/man-pages/man8/debugfs.8.html"
+    },
+    "oci": {
+      "titre": "Image OCI (conteneur)",
+      "texte": "Le format des images Docker. `docker export` en tire l'arbre de fichiers seul, sans noyau et sans init, avec un `/etc/hosts` et un `/etc/resolv.conf` vides."
+    },
+    "creux": {
+      "titre": "Fichier creux",
+      "texte": "Un fichier dont les zones de zéros n'occupent pas de place sur le disque. `ls -l` donne la taille annoncée, `du` la taille réellement occupée."
+    },
+    "thin": {
+      "titre": "Volume dm-thin",
+      "texte": "Disque virtuel du noyau dont les blocs ne sont alloués qu'à la première écriture. Un snapshot partage les blocs de sa base jusqu'à ce que la VM les modifie.",
+      "lien": "https://docs.kernel.org/admin-guide/device-mapper/thin-provisioning.html"
+    },
+    "cgroup": {
+      "titre": "cgroup (groupe de contrôle)",
+      "texte": "Mécanisme du noyau qui limite un groupe de processus. fire2 pose `memory.max` à la mémoire de l'invité plus une marge : au-delà, le noyau tue des processus de la VM.",
+      "lien": "https://docs.kernel.org/admin-guide/cgroup-v2.html"
+    },
+    "vcpu": {
+      "titre": "vCPU",
+      "texte": "Un cœur de processeur virtuel : un thread de l'hôte qui exécute le code de l'invité. Firecracker en démarre autant que `vcpu_count`."
+    },
+    "empreinte": {
+      "titre": "Empreinte d'un sandbox",
+      "texte": "Ce qu'un sandbox coûte à la machine : ses vCPU, et sa mémoire invitée plus la marge du cgroup. La capacité d'un worker se compte en empreintes, pas en nombre de sandboxes."
+    }
+  }
+}

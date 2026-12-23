@@ -1,0 +1,1079 @@
+{
+  "id": "21",
+  "titre": "Parler le SDK d'E2B",
+  "court": "SDK",
+  "scene": "sdk",
+  "pourquoi": "Aujourd'hui un programme écrit pour le SDK d'E2B (la bibliothèque que ses clients importent en js ou en Python) ne peut pas parler à fire2. L'API de fire2 s'appelle `POST /api/sandboxes` avec un jeton Bearer (`http.go:52`, `auth_http.go:129`), alors que le SDK appelle `POST /v2/sandboxes` avec `X-API-Key`, puis parle à un second serveur, `envd`, pour les commandes et les fichiers. L'étape vient après les clés d'API (étape 3), les fichiers (étape 10) et les aperçus (étape 18), dont elle réutilise le tunnel pour atteindre `envd`. Elle est à la carte : Claude Code et Codex n'utilisent pas ce SDK, elle sert à ceux qui construisent un harnais pour agents et veulent essayer fire2 sans le réécrire.",
+  "capacite": "fire2 fait tourner, avec deux adresses et une clé pour seul changement, un programme écrit pour le SDK E2B 2.68.0 en js (créer, lister, prolonger et tuer une sandbox, lancer des commandes, lire et écrire des fichiers) ; le SDK Python tient l'exemple de démarrage seulement, avec la liste publique de ce qui n'est pas couvert.",
+  "arret": "Après la tâche 21.9, le vrai SDK js crée une sandbox fire2, y lance des commandes et la tue ; les tâches 21.10 et 21.11 le testent en CI, publient ce qui manque et jouent l'exemple de démarrage. Si 21.3 décide `translate`, l'étape s'arrête après 21.3.",
+  "taches": [
+    {
+      "id": "21.1",
+      "titre": "Voir le SDK appeler l'API",
+      "minutes": 60,
+      "piece": "c.sdk",
+      "but": "Un dossier `test/e2bsdk/` épingle le SDK js 2.68.0, un faux serveur note la requête de `Sandbox.create()`, et le SDK refuse d'en envoyer une sans clé.",
+      "pourquoi": "Sans ce relevé, l'adaptateur se construit sur ce que la doc d'E2B raconte et non sur ce que le SDK envoie.",
+      "pas": [
+        "Crée `test/e2bsdk/`, lance `npm init -y` dedans, mets `\"type\": \"module\"` dans son `package.json` puis `npm install --save-exact e2b@2.68.0`. La ligne `dependencies` doit dire `2.68.0` sans `^`. Ajoute `test/e2bsdk/node_modules/` à `.gitignore`. Le SDK demande Node 22.19 ou plus (champ `engines` de son `package.json`).",
+        "Écris `test/e2bsdk/faux-serveur.mjs` : `demarrer()` ouvre un serveur HTTP sur `127.0.0.1` (port libre) et rend `{url, journal, arreter}`. Il note chaque requête (méthode, chemin, présence de `X-API-Key`) et répond `404` à tout.",
+        "Écris `test/e2bsdk/releve.mjs` : il pointe `E2B_API_URL` et `E2B_SANDBOX_URL` vers le faux serveur, pose `E2B_API_KEY`, appelle `Sandbox.create()` dans un `try` (le faux serveur ne donne aucune réponse valable, seule la requête reçue compte), puis refait l'appel sans `E2B_API_KEY`.",
+        "Fais-lui imprimer `sdk=<version lue dans node_modules/e2b/package.json>`, une ligne `route api <MÉTHODE> <chemin>` par route vue, `cle_sur_chaque_appel_api=oui|non`, `appels_sans_cle=N` (les requêtes reçues pendant l'appel sans clé) et `essai_sans_cle=erreur:<nom de la classe d'erreur attrapée>`.",
+        "Commite `package.json` et le lockfile : la tâche 21.2 repart de ce dossier."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/orchestrator/http.go:52",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L52",
+          "note": "les routes natives de fire2 : cinq, sans version dans l'URL"
+        },
+        {
+          "nom": "e2b js-sdk/src/connectionConfig.ts:572",
+          "url": "https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/packages/js-sdk/src/connectionConfig.ts#L572",
+          "note": "comment le SDK choisit l'adresse du plan de données quand `E2B_SANDBOX_URL` est posée"
+        },
+        {
+          "nom": "e2b js-sdk/src/api/index.ts:111",
+          "url": "https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/packages/js-sdk/src/api/index.ts#L111",
+          "note": "le SDK lève une erreur avant tout appel quand la clé manque"
+        }
+      ],
+      "deps": [
+        "etape:10",
+        "etape:18"
+      ],
+      "notions": [
+        "sdk_e2b",
+        "epingler",
+        "plans"
+      ],
+      "prediction": "Quand `Sandbox.create()` tourne sans `E2B_API_KEY`, combien de requêtes le SDK envoie-t-il au serveur : 0, 1 ou 2 ?",
+      "apres": "Le SDK 2.68.0 est épinglé, sa requête de création est relevée avec la clé, et sans clé il n'envoie rien.",
+      "preuve": {
+        "commandes": "echo \"== SDK épinglé\"\nnpm ci --silent --prefix test/e2bsdk 2>&1 | tail -3\n[ \"$(jq -r '.dependencies.e2b' test/e2bsdk/package.json)\" = \"2.68.0\" ] && echo \"epingle=oui\" || echo \"epingle=non\"\necho \"== première requête\"\nnode test/e2bsdk/releve.mjs",
+        "avant": "Node 22.19 ou plus et npm (accès à npm pour `npm ci`). Rien d'autre : le relevé n'utilise ni VM ni orchestrateur.",
+        "attendu": "La ligne `dependencies` est épinglée, le SDK installé est le 2.68.0, la création passe par `POST /v2/sandboxes` avec la clé, et sans clé le SDK lève une erreur sans rien envoyer.",
+        "controles": [
+          {
+            "libelle": "Le SDK installé est la version épinglée",
+            "compte": "^(epingle=oui|sdk=2\\.68\\.0)$",
+            "min": 2,
+            "aide": "Le `package.json` garde un `^` ou `npm ci` a installé une autre version : relance `npm install --save-exact e2b@2.68.0`."
+          },
+          {
+            "libelle": "La création passe par POST /v2/sandboxes",
+            "motif": "^route api POST /v2/sandboxes$",
+            "aide": "Aucune requête n'est arrivée : vérifie `E2B_API_URL` dans `releve.mjs` et lis l'erreur du `try`."
+          },
+          {
+            "libelle": "La clé est sur l'appel API",
+            "motif": "^cle_sur_chaque_appel_api=oui$",
+            "aide": "Classe les requêtes d'après l'en-tête `X-API-Key`, sans respecter la casse."
+          },
+          {
+            "libelle": "Sans clé le SDK lève une erreur et n'envoie rien",
+            "compte": "^(appels_sans_cle=0|essai_sans_cle=erreur:\\w*Error)$",
+            "min": 2,
+            "aide": "`appels_sans_cle` compte les requêtes reçues, il ne vaut pas 0 d'office : sans l'erreur du SDK la ligne `essai_sans_cle` ne se remplit pas."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi le SDK refuse-t-il d'envoyer une requête sans clé, et qu'est-ce que ça change pour l'adaptateur ?",
+        "points": [
+          "Le SDK lève `AuthenticationError` avant tout appel réseau : une fausse clé, elle, part au serveur, qui doit répondre `401`.",
+          "L'adaptateur ne verra donc jamais le SDK sans clé, mais d'autres clients (curl) peuvent l'appeler sans : il refuse aussi ce cas.",
+          "La clé n'est que sur le plan de contrôle : le plan de données, relevé en 21.2, a un autre mécanisme."
+        ]
+      },
+      "indices": [
+        "Où regarder : `packages/js-sdk/src/api/index.ts` vers la ligne 111, et `connectionConfig.ts` vers la ligne 572.",
+        "La notion : le SDK a deux adresses, `E2B_API_URL` pour la vie de la sandbox et `E2B_SANDBOX_URL` pour ce qui tourne dedans.",
+        "Une question qui débloque : à quel endroit le SDK vérifie-t-il la présence de la clé, avant ou après avoir ouvert une connexion ?"
+      ],
+      "exemple_sortie": "== SDK épinglé\nepingle=oui\n== première requête\nsdk=2.68.0\nroute api POST /v2/sandboxes\ncle_sur_chaque_appel_api=oui\nappels_sans_cle=0\nessai_sans_cle=erreur:AuthenticationError",
+      "exemple_rate": "== SDK épinglé\nepingle=non\n== première requête\nsdk=2.69.1\nroute api POST /sandboxes\ncle_sur_chaque_appel_api=non\nappels_sans_cle=1\nessai_sans_cle=aucune_erreur"
+    },
+    {
+      "id": "21.2",
+      "titre": "Relever les neuf appels et leurs routes",
+      "minutes": 75,
+      "piece": "c.sdk",
+      "but": "`releve.mjs` rejoue neuf appels du SDK contre un faux serveur qui parle Connect, et les routes réellement appelées sont écrites dans `test/e2bsdk/routes.txt`.",
+      "pourquoi": "Le relevé fixe le périmètre de l'adaptateur, et sert de référence le jour où le SDK changera.",
+      "pas": [
+        "Complète `faux-serveur.mjs` : il note aussi la présence de `E2b-Sandbox-Id` et `E2b-Sandbox-Port`, et répond `201` à `POST /v2/sandboxes` (`templateID`, `sandboxID`, `clientID`, `envdVersion`), `204` aux `DELETE` et au `timeout`, `[]` à `GET /v2/sandboxes`, `404` à tout le reste.",
+        "Fais répondre `POST /process.Process/Start` par un flux Connect : chaque message est une enveloppe de 5 octets d'en-tête (un octet de drapeau, la longueur sur 4 octets, big-endian, octet de poids fort d'abord) suivie du JSON. Envoie `{\"event\":{\"start\":{\"pid\":1}}}`, `{\"event\":{\"data\":{\"stdout\":\"<base64>\"}}}`, `{\"event\":{\"end\":{\"exitCode\":0,\"exited\":true,\"status\":\"exited\"}}}` avec le drapeau 0, puis `{}` avec le drapeau 2. Réponds `POST /files` par un tableau `[{\"path\":…,\"name\":…,\"type\":\"file\"}]` et `GET /files` par du texte.",
+        "Dans `releve.mjs`, rejoue neuf appels : `Sandbox.create()`, `commands.run('echo hello')`, `files.write`, `files.read`, `files.list`, `getInfo()`, `setTimeout(120000)`, `Sandbox.list().nextItems()` et `kill()`, chacun dans un `try`. Le SDK peut aussi sonder `GET /health` d'envd : classe cette route avec les autres.",
+        "Imprime `sdk=…`, une ligne `route api …` ou `route envd …` par route distincte (l'id de sandbox remplacé par `{id}`, lignes triées ; une requête est `envd` quand elle porte `E2b-Sandbox-Id`), puis `cle_sur_chaque_appel_api`, `id_et_port_sur_chaque_appel_envd`, `appels_sans_cle` et `essai_sans_cle` comme en 21.1.",
+        "Avec l'option `--ecrire`, le script écrit les lignes `route` dans `test/e2bsdk/routes.txt`. Lance-le avec, puis commite ce fichier : les tâches 21.5, 21.6 et 21.11 s'en servent."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/orchestrator/http.go:52",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L52",
+          "note": "les routes natives de fire2 : cinq, sans version dans l'URL"
+        },
+        {
+          "nom": "e2b js-sdk/src/connectionConfig.ts:572",
+          "url": "https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/packages/js-sdk/src/connectionConfig.ts#L572",
+          "note": "comment le SDK choisit l'adresse du plan de données quand `E2B_SANDBOX_URL` est posée"
+        },
+        {
+          "nom": "e2b js-sdk/src/sandbox/index.ts:162",
+          "url": "https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/packages/js-sdk/src/sandbox/index.ts#L162",
+          "note": "les en-têtes `E2b-Sandbox-Id` et `E2b-Sandbox-Port` ajoutés à chaque appel `envd`"
+        }
+      ],
+      "deps": [
+        "21.1"
+      ],
+      "notions": [
+        "sdk_e2b",
+        "plans",
+        "connect"
+      ],
+      "prediction": "Combien de routes différentes le SDK appelle-t-il pour créer une sandbox, lancer `echo`, écrire un fichier et tuer la sandbox : 2, 4 ou 8 ? Sur combien de serveurs ?",
+      "apres": "Les routes que le SDK 2.68.0 appelle sont relevées et gardées dans `routes.txt`, sur deux plans, avec la clé sur l'un seulement.",
+      "preuve": {
+        "commandes": "echo \"== SDK épinglé\"\nnpm ci --silent --prefix test/e2bsdk 2>&1 | tail -3\n[ \"$(jq -r '.dependencies.e2b' test/e2bsdk/package.json)\" = \"2.68.0\" ] && echo \"epingle=oui\" || echo \"epingle=non\"\necho \"== relevé\"\nS=$(mktemp)\nnode test/e2bsdk/releve.mjs | tee \"$S\"\ngrep '^route ' \"$S\" | diff -q - test/e2bsdk/routes.txt >/dev/null && echo \"routes_txt_a_jour=oui\" || echo \"routes_txt_a_jour=non\"",
+        "avant": "Comme en 21.1 : Node 22.19 ou plus, accès à npm. Aucune VM ni orchestrateur.",
+        "attendu": "La ligne `dependencies` est épinglée, le SDK installé est le 2.68.0, au moins neuf routes sont relevées (cinq sur l'API, quatre sur `envd`), la clé est sur chaque appel API, l'identifiant et le port sur chaque appel `envd`, un SDK sans clé n'envoie rien, et `routes.txt` est à jour.",
+        "controles": [
+          {
+            "libelle": "Le SDK installé est la version épinglée",
+            "compte": "^(epingle=oui|sdk=2\\.68\\.0)$",
+            "min": 2,
+            "aide": "Le `package.json` garde un `^` ou `npm ci` a installé une autre version : relance `npm install --save-exact e2b@2.68.0`."
+          },
+          {
+            "libelle": "Neuf routes sont relevées, sur l'API et sur envd",
+            "compte": "^route (api|envd) [A-Z]+ /",
+            "min": 9,
+            "aide": "Un des neuf appels n'a pas atteint le faux serveur : lis l'erreur de son `try`."
+          },
+          {
+            "libelle": "La création passe par l'API, la commande par envd",
+            "compte": "^route (api POST /v2/sandboxes|envd POST /process\\.Process/Start)$",
+            "min": 2,
+            "aide": "La création ou `Start` manque : vérifie `E2B_API_URL` et `E2B_SANDBOX_URL` dans `releve.mjs`."
+          },
+          {
+            "libelle": "La clé est sur l'API, l'identifiant et le port sur envd",
+            "compte": "^(cle_sur_chaque_appel_api|id_et_port_sur_chaque_appel_envd)=oui$",
+            "min": 2,
+            "aide": "Une requête n'a pas l'en-tête attendu : classe-les d'après `E2b-Sandbox-Id` et non d'après le chemin."
+          },
+          {
+            "libelle": "Le relevé commité est à jour",
+            "motif": "^routes_txt_a_jour=oui$",
+            "aide": "Relance avec `--ecrire` si `routes.txt` est périmé."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi l'adaptateur de fire2 devra-t-il répondre à deux sortes de requêtes, alors que le SDK n'a que deux adresses à configurer ?",
+        "points": [
+          "`E2B_API_URL` et `E2B_SANDBOX_URL` peuvent recevoir la même adresse, mais le trafic reste de deux sortes : la vie de la sandbox, et ce qui tourne dedans.",
+          "Les routes de l'API portent `X-API-Key` ; celles d'`envd` portent `E2b-Sandbox-Id`, `E2b-Sandbox-Port` et, plus tard, `X-Access-Token`.",
+          "La clé n'arrive jamais sur le plan de données : l'adaptateur doit y reconnaître l'appelant par un autre moyen."
+        ]
+      },
+      "indices": [
+        "Où regarder : `packages/js-sdk/src/connectionConfig.ts` vers la ligne 572, et la table 3 de `recherche/25-e2b-sdk-api.md`.",
+        "La notion : le SDK parle à deux serveurs. L'API pour la vie de la sandbox, `envd` (le démon dans la VM) pour les commandes et les fichiers.",
+        "Une question qui débloque : que se passe-t-il quand `E2B_API_KEY` manque, et à quel endroit le SDK refuse-t-il ?"
+      ],
+      "exemple_sortie": "== SDK épinglé\nepingle=oui\n== relevé\nsdk=2.68.0\nroute api DELETE /sandboxes/{id}\nroute api GET /sandboxes/{id}\nroute api GET /v2/sandboxes\nroute api POST /sandboxes/{id}/timeout\nroute api POST /v2/sandboxes\nroute envd GET /files\nroute envd POST /files\nroute envd POST /filesystem.Filesystem/ListDir\nroute envd POST /process.Process/Start\ncle_sur_chaque_appel_api=oui\nid_et_port_sur_chaque_appel_envd=oui\nappels_sans_cle=0\nessai_sans_cle=erreur:AuthenticationError\nroutes_txt_a_jour=oui",
+      "exemple_rate": "== SDK épinglé\nepingle=non\n== relevé\nsdk=2.69.1\nroute api POST /v2/sandboxes\nroute envd POST /process.Process/Start\ncle_sur_chaque_appel_api=non\nid_et_port_sur_chaque_appel_envd=oui\nappels_sans_cle=1\nessai_sans_cle=aucune_erreur\nroutes_txt_a_jour=non"
+    },
+    {
+      "id": "21.3",
+      "titre": "Essayer le vrai envd et trancher",
+      "minutes": 120,
+      "piece": "c.sdk",
+      "but": "Le binaire `envd` 0.14.0, vérifié par sa somme, tourne dans une sandbox, répond par le tunnel d'aperçu, écrit un fichier, et ses mesures au repos sont écrites dans `docs/decisions/e2b-envd.md` avec une décision : embarquer ou traduire.",
+      "pourquoi": "Le plan de données du SDK (commandes, fichiers) peut venir de deux endroits : le vrai `envd` publié par E2B, ou un traducteur écrit dans l'adaptateur vers les processus (étape 8) et les fichiers (étape 10) de fire2. La recherche penche pour `envd` mais ne l'a jamais lancé comme serveur. Les tâches 21.7 à 21.10 supposent `envd` : la réponse se prend avec une mesure, avant d'écrire une route.",
+      "pas": [
+        "Écris `rootfs/envd.lock` : trois lignes `version=0.14.0`, `url=https://storage.googleapis.com/e2b-artifact-binaries/envd/v0.14.0/envd` et `sha256=<somme>` (amd64 seulement). Prends la somme dans le fichier `.sha256` publié à côté du binaire et compare-la à celle de `recherche/25-e2b-sdk-api.md` section 6.2 avant de commiter.",
+        "Crée une sandbox `internet` (étape 7), télécharge `envd` dedans avec `curl` à l'adresse du lock, vérifie la somme avec `sha256sum -c`, rends-le exécutable, puis lance-le comme processus de fond (étape 8) avec `-isnotfc -no-cgroups -verbose -port 49983` sous `root`. `-isnotfc` saute la boucle MMDS et l'exportateur de journaux (aide du drapeau, `main.go:80`), `-no-cgroups` évite des limites que l'image n'a pas préparées pour `envd`. Non vérifié ici : les noms exacts des champs `id`, `user` et `command` de `POST …/processes`.",
+        "Joins-le par l'aperçu de l'étape 18 : `GET …/preview?port=49983` rend une adresse et un jeton ; envoie `GET /health` à `API_HOST` avec l'en-tête `Host` de cette adresse et `X-Fire2-Preview`. Attends `204` et note le délai depuis le lancement du processus. Refais la requête sans jeton : l'aperçu doit refuser.",
+        "Envoie un fichier par `POST /files?path=/tmp/t.txt` (corps brut, `Content-Type: application/octet-stream`, pris en charge par `envd` d'après `upload.go`) par le même chemin, puis relis-le avec `f2 run`.",
+        "Mesure vingt secondes au repos : la mémoire résidente (`VmRSS` dans `/proc/<pid>/status`) et le CPU (champs 14 et 15 de `/proc/<pid>/stat`, en ticks de 100 par seconde sous Linux x86). Avec `-isnotfc`, la boucle qui interroge MMDS (le service de métadonnées de Firecracker) ne tourne pas : vingt secondes montrent si autre chose tourne. Écris `docs/decisions/e2b-envd.md`, en anglais : un tableau `| Resident memory | … |`, `| Idle CPU | … |`, `| First /health | … |` avec tes mesures, puis ce que fire2 a déjà pour traduire (processus de fond, fichiers) et ce qui manque (PTY, `Stat`, `Move`, `WatchDir`, signal par pid).",
+        "Écris la décision, une ligne `Decision: envd` ou `Decision: translate`. Recommandation : `envd`, sauf si une mesure dépasse son seuil (mémoire 64 Mio, CPU 1 %, premier `/health` 2 s ; durcis-les si tu veux). Dans ce cas, arrête-toi ici : 21.7 à 21.10 ne s'appliquent plus. Il faudra une étape de traduction, à écrire à ce moment-là : des handlers Connect dans l'adaptateur pour `process.Process/Start`, `filesystem.*` et `/files`, appelant les routes des étapes 8 et 10, sans `/init`, avec un `envdVersion` bas (`0.6.1` ou `0.5.7` chez deux projets qui ont réécrit `envd`, recherche 25 section 6.2)."
+      ],
+      "ou": [
+        {
+          "nom": "e2b envd main.go:80",
+          "url": "https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/main.go#L80",
+          "note": "le drapeau `isnotfc` : ce qu'il coupe"
+        },
+        {
+          "nom": "e2b envd main.go:357",
+          "url": "https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/main.go#L357",
+          "note": "`envd` écoute sur `0.0.0.0` dans la VM"
+        },
+        {
+          "nom": "e2b envd internal/api/auth.go:27",
+          "url": "https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/internal/api/auth.go#L27",
+          "note": "les seules routes ouvertes sans jeton"
+        },
+        {
+          "nom": "rootfs/install-agent.sh:85",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/rootfs/install-agent.sh#L85",
+          "note": "où l'image reçoit un binaire : le même motif servira pour `envd` en 21.6"
+        }
+      ],
+      "deps": [
+        "21.2"
+      ],
+      "notions": [
+        "envd",
+        "rss",
+        "epingler",
+        "plans",
+        "mmds",
+        "pty",
+        "vsock"
+      ],
+      "prediction": "Quelle mémoire résidente pour `envd` au repos : 5 Mio, 20 Mio ou 80 Mio ? Sur une VM de 256 Mio, à partir de combien devient-ce gênant ?",
+      "apres": "`envd` 0.14.0 tourne dans une sandbox `network: internet` de fire2, joignable par le tunnel d'aperçu, et la décision d'embarquer ou de traduire est écrite avec ses mesures. Le binaire sera dans l'image dès 21.8 : 21.7 à 21.10 tournent en `network: off`.",
+      "preuve": {
+        "commandes": ". rootfs/envd.lock\nS=$(f2 new '{\"runtime\":\"node\",\"ttl\":900,\"network\":\"internet\"}')\necho \"== binaire épinglé\"\nR=$(f2 run $S \"curl -fsSL -o /tmp/envd $url && echo '$sha256  /tmp/envd' | sha256sum -c - && chmod +x /tmp/envd\")\necho \"sha_ok=$(grep -q ': OK$' <<<\"$R\" && echo oui || echo non)\"\necho \"envd_version=$(f2 run $S '/tmp/envd -version' | head -1)\"\necho \"== envd par l'aperçu\"\nt0=$(date +%s%N)\nf2 api POST \"/api/sandboxes/$S/processes\" '{\"id\":\"envd\",\"tag\":\"envd\",\"user\":\"root\",\"command\":[\"/tmp/envd\",\"-isnotfc\",\"-no-cgroups\",\"-verbose\",\"-port\",\"49983\"]}' >/dev/null\nL=$(f2 api GET \"/api/sandboxes/$S/preview?port=49983\" | grep -v '^http=' | jq -r '.url')\nH=$(sed -E 's#^[a-z]+://([^/]+)/.*#\\1#' <<<\"$L\"); T=$(sed -E 's/.*fire2_preview=//' <<<\"$L\")\nsante() { curl -s -o /dev/null -w '%{http_code}' -H \"Host: $H\" -H \"X-Fire2-Preview: $T\" \"http://$API_HOST/health\"; }\nfor i in $(seq 1 100); do [ \"$(sante)\" = 204 ] && break; sleep 0.05; done\nt1=$(date +%s%N)\necho \"health_http=$(sante)\"\necho \"ms_premier_health=$(( (t1 - t0) / 1000000 ))\"\necho \"sans_jeton_http=$(curl -s -o /dev/null -w '%{http_code}' -H \"Host: $H\" \"http://$API_HOST/health\")\"\nprintf salut | curl -s -o /dev/null -X POST -H \"Host: $H\" -H \"X-Fire2-Preview: $T\" -H 'Content-Type: application/octet-stream' --data-binary @- \"http://$API_HOST/files?path=/tmp/t.txt\"\necho \"fichier_ecrit=$(f2 run $S 'cat /tmp/t.txt' | head -1)\"\necho \"== mesures au repos\"\nP=$(f2 run $S 'for p in /proc/[0-9]*; do [ \"$(cat $p/comm 2>/dev/null)\" = envd ] && basename $p; done' | head -1)\necho \"envd_rss_kib=$(f2 run $S \"grep VmRSS /proc/$P/status\" | awk '/VmRSS/ {print $2}')\"\nC1=$(f2 run $S \"cut -d' ' -f14,15 /proc/$P/stat\" | head -1 | awk '{print $1+$2}'); sleep 20\nC2=$(f2 run $S \"cut -d' ' -f14,15 /proc/$P/stat\" | head -1 | awk '{print $1+$2}')\necho \"envd_cpu_pct=$(awk -v a=$C1 -v b=$C2 'BEGIN {printf \"%.1f\", (b-a)/20}')\"\necho \"== décision écrite\"\necho \"decision=$(sed -n 's/^Decision: //p' docs/decisions/e2b-envd.md | head -1)\"\necho \"lignes_de_mesure=$(grep -cE '^\\| (Resident memory|Idle CPU|First /health) \\| [0-9]' docs/decisions/e2b-envd.md)\"\nf2 clean",
+        "avant": "Un orchestrateur et un worker d'essai tournent avec le code des étapes 7, 8, 10 et 18 (réseau `internet`, processus de fond, aperçus avec `PREVIEW_DOMAIN` et `PREVIEW_SECRET` posés), `API_HOST` et `FIRE2_HOTE` sont posés et `source ../fire2-roadmap/outils/f2.sh` est fait. L'image contient `curl` (étape 4). Les trois lignes du tableau de `docs/decisions/e2b-envd.md` commencent par les libellés exacts de l'énoncé.",
+        "attendu": "Le binaire a la somme du lock et affiche sa version, `/health` répond `204` par l'aperçu et `401` sans jeton, le fichier envoyé est relu, la mémoire et le CPU au repos sont imprimés, et la page de décision contient une décision et ses trois lignes de mesure.",
+        "controles": [
+          {
+            "libelle": "Le binaire téléchargé a la somme épinglée et la bonne version",
+            "compte": "^(sha_ok=oui|envd_version=\\d+\\.\\d+\\.\\d+)$",
+            "min": 2,
+            "aide": "La somme du lock ne correspond pas au fichier téléchargé, ou la sandbox n'a pas Internet : lis `$R`."
+          },
+          {
+            "libelle": "envd répond par l'aperçu, et l'aperçu refuse sans jeton",
+            "compte": "^(health_http=204|sans_jeton_http=401)$",
+            "min": 2,
+            "aide": "`502` veut dire que rien n'écoute sur 49983 (envd n'a pas démarré : lis le journal du processus) ; `200` sans jeton veut dire que l'aperçu laisse passer."
+          },
+          {
+            "libelle": "Un fichier écrit par envd est relu dans la VM",
+            "motif": "^fichier_ecrit=salut$",
+            "aide": "Le `POST /files` n'a rien écrit : envd attend `application/octet-stream` ou un multipart dont la partie s'appelle `file`."
+          },
+          {
+            "libelle": "La mémoire résidente d'envd au repos est mesurée",
+            "motif": "^envd_rss_kib=(\\d+)$",
+            "max": 131072,
+            "aide": "Pas de processus `envd` trouvé, ou plus de 128 Mio : relis la mesure."
+          },
+          {
+            "libelle": "La décision est écrite (envd, ou translate : l'étape s'arrête), avec ses trois lignes de mesure",
+            "compte": "^(decision=(envd|translate)|lignes_de_mesure=3)$",
+            "min": 2,
+            "aide": "La page `docs/decisions/e2b-envd.md` n'a pas la ligne `Decision: …` ou un des trois libellés du tableau."
+          }
+        ],
+        "mesure": {
+          "cle": "envd_rss",
+          "nom": "Mémoire résidente d'envd au repos",
+          "unite": "Kio",
+          "motif": "^envd_rss_kib=(\\d+)"
+        }
+      },
+      "question": {
+        "q": "Quelle mesure te ferait traduire plutôt qu'embarquer `envd`, et pourquoi pas la seule taille du binaire ?",
+        "points": [
+          "La mémoire résidente et le CPU au repos se paient dans chaque sandbox ; la taille du binaire, une fois par image.",
+          "Le délai avant le premier `/health` s'ajoute à chaque création de sandbox.",
+          "Traduire coûte du code à maintenir (PTY, signaux, `Stat`, `Move`, `WatchDir`) que `envd` donne déjà, et chaque version du SDK peut en demander plus.",
+          "La sécurité compte aussi : `envd` écoute sur `0.0.0.0` dans la VM et tourne en root, donc le jeton de `/init` et le tunnel décident de qui l'atteint.",
+          "`translate` arrête l'étape : les tâches suivantes supposent `envd`."
+        ]
+      },
+      "indices": [
+        "Où regarder : `packages/envd/main.go` (les drapeaux, ligne 80) et `recherche/25-e2b-sdk-api.md` section 6.1 (ce que `envd` fait au démarrage).",
+        "La notion : `-isnotfc` retire la boucle MMDS et l'écouteur vsock, `envd` n'écoute plus qu'en TCP. Le tunnel de l'étape 18 le rend joignable sans vsock, par `127.0.0.1` dans la VM.",
+        "Une question qui débloque : si `envd` meurt, qui le relance, et que devient le jeton qu'il gardait en mémoire ?"
+      ],
+      "exemple_sortie": "== binaire épinglé\nsha_ok=oui\nenvd_version=0.14.0\n== envd par l'aperçu\nhealth_http=204\nms_premier_health=212\nsans_jeton_http=401\nfichier_ecrit=salut\n== mesures au repos\nenvd_rss_kib=14872\nenvd_cpu_pct=0.0\n== décision écrite\ndecision=envd\nlignes_de_mesure=3\nsuppression http=204",
+      "exemple_rate": "== binaire épinglé\nsha_ok=non\nenvd_version=\n== envd par l'aperçu\nhealth_http=502\nms_premier_health=5012\nsans_jeton_http=200\nfichier_ecrit=cat: /tmp/t.txt: No such file or directory\n== mesures au repos\nenvd_rss_kib=\nenvd_cpu_pct=0.0\n== décision écrite\ndecision=\nlignes_de_mesure=0\nsuppression http=204"
+    },
+    {
+      "id": "21.4",
+      "titre": "Écrire les identifiants, le jeton et les erreurs",
+      "minutes": 75,
+      "piece": "o.cles",
+      "but": "Le paquet `internal/packages/e2bcompat/` convertit un UUID en identifiant de 32 hexadécimaux, calcule le jeton d'accès par HMAC et écrit les erreurs au format du SDK : quatre tests le prouvent, sans serveur.",
+      "pourquoi": "L'API native génère un UUID avec tirets (`http.go:175`) ; le SDK et l'aperçu de l'étape 18 veulent `<port>-<32 hexadécimaux>`. Montrer dès maintenant l'identifiant sans tirets évite de migrer des identifiants plus tard.",
+      "pas": [
+        "Écris d'abord les tests dans `internal/packages/e2bcompat/`. `TestSandboxIDRoundTrip` : un UUID rend 32 hexadécimaux minuscules et le même UUID revient ; refus de 31 ou 33 caractères, d'une majuscule, d'un caractère non hexadécimal, d'un UUID avec tirets. `TestAccessToken` : même id et même secret, même jeton ; autre id ou autre secret, autre jeton. `TestErrorBody` : toute erreur est `{\"code\":N,\"message\":\"…\"}`. `TestEnvdVersionMatchesLock` : la constante `EnvdVersion` égale la ligne `version=` de `rootfs/envd.lock` (tâche 21.3). Lance-les : ils ne compilent pas encore.",
+        "Écris `ids.go` (`ToE2B`, `FromE2B`), `token.go` (`AccessToken(secret, id)` : HMAC-SHA256 de l'id à 32 hexadécimaux, le secret en clé, rendu en hexadécimal minuscule de 64 caractères), `errors.go` et `version.go` (`const EnvdVersion = \"0.14.0\"`).",
+        "Lance les quatre tests, puis la preuve."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/orchestrator/http.go:175",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L175",
+          "note": "où naît l'identifiant : `uuid.NewString()`"
+        },
+        {
+          "nom": "e2b spec/openapi.yml:1115",
+          "url": "https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/spec/openapi.yml#L1115",
+          "note": "le schéma `Sandbox` : les quatre champs obligatoires de la réponse de création"
+        }
+      ],
+      "deps": [
+        "21.3"
+      ],
+      "notions": [
+        "hmac",
+        "plans"
+      ],
+      "apres": "Un UUID de fire2 devient un identifiant E2B et revient, le jeton d'accès se recalcule sans rien stocker, et la version d'`envd` annoncée est celle du lock.",
+      "preuve": {
+        "commandes": "echo \"== tests\"\ngo test -count=1 -v -run '^(TestSandboxIDRoundTrip|TestAccessToken|TestErrorBody|TestEnvdVersionMatchesLock)$' ./internal/packages/e2bcompat/ 2>&1 | grep -E '^(--- |FAIL|ok|#)|\\.go:[0-9]+'\necho \"== version\"\nL=$(sed -n 's/^version=//p' rootfs/envd.lock)\nC=$(grep -oE 'EnvdVersion *= *\"[0-9.]+\"' internal/packages/e2bcompat/version.go | grep -oE '[0-9]+(\\.[0-9]+)+')\necho \"version_alignee=$([ -n \"$L\" ] && [ \"$L\" = \"$C\" ] && echo oui || echo non)\"",
+        "avant": "`rootfs/envd.lock` existe (tâche 21.3). Ni orchestrateur ni VM.",
+        "attendu": "Les quatre tests passent, le paquet se termine par `ok` et la constante `EnvdVersion` égale la version du lock.",
+        "controles": [
+          {
+            "libelle": "Les quatre tests passent",
+            "compte": "^--- PASS: Test(SandboxIDRoundTrip|AccessToken|ErrorBody|EnvdVersionMatchesLock)\\b",
+            "min": 4,
+            "aide": "Un test manque ou échoue : lance-le seul avec `go test -run`."
+          },
+          {
+            "libelle": "Le paquet compile et se termine par ok",
+            "motif": "^ok[ \\t]",
+            "aide": "Le paquet ne compile pas : lis les lignes `.go:N:` plus haut."
+          },
+          {
+            "libelle": "Aucun échec ni erreur de compilation",
+            "absent": "^(--- (FAIL|SKIP)|FAIL|#)",
+            "aide": "`FAIL` nomme le test ; `#` annonce une erreur de compilation."
+          },
+          {
+            "libelle": "La version d'envd annoncée est celle du lock",
+            "motif": "^version_alignee=oui$",
+            "aide": "Change `EnvdVersion` dans `version.go` ou la ligne `version=` du lock."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi le jeton d'accès est-il un HMAC de l'identifiant plutôt qu'une valeur aléatoire gardée en base ?",
+        "points": [
+          "L'adaptateur n'a pas de base : il recalcule le jeton à chaque requête, après n'importe quel redémarrage.",
+          "Il suffit de garder le secret : changer le secret révoque tous les jetons d'un coup.",
+          "Comparer deux jetons se fait avec `hmac.Equal`, en temps constant."
+        ]
+      },
+      "indices": [
+        "Où regarder : `http.go:175` (naissance de l'UUID) et le schéma `Sandbox` de `spec/openapi.yml` d'E2B pour les champs de la réponse.",
+        "La notion : un HMAC rend un jeton que l'adaptateur recalcule sans rien stocker, tant qu'il garde son secret.",
+        "Une question qui débloque : que se passe-t-il pour les sandboxes déjà créées si tu redémarres l'adaptateur avec le même secret ? avec un autre ?"
+      ],
+      "exemple_sortie": "== tests\n--- PASS: TestSandboxIDRoundTrip (0.00s)\n--- PASS: TestAccessToken (0.00s)\n--- PASS: TestErrorBody (0.00s)\n--- PASS: TestEnvdVersionMatchesLock (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/e2bcompat\t0.011s\n== version\nversion_alignee=oui",
+      "exemple_rate": "== tests\n# github/nallanos/fire2/internal/packages/e2bcompat [github/nallanos/fire2/internal/packages/e2bcompat.test]\ninternal/packages/e2bcompat/ids_test.go:12:9: undefined: ToE2B\nFAIL\tgithub/nallanos/fire2/internal/packages/e2bcompat [build failed]\n== version\nversion_alignee=non"
+    },
+    {
+      "id": "21.5",
+      "titre": "Créer et tuer avec une clé d'API",
+      "minutes": 105,
+      "piece": "o.cles",
+      "but": "Le SDK fait `Sandbox.create()` et `kill()` contre un nouveau binaire `cmd/fire2-e2b` : il reçoit la clé dans `X-API-KEY`, la transmet à l'API native, et rend un identifiant de 32 hexadécimaux et un jeton d'accès ; les champs de création que fire2 ne sait pas tenir sont refusés.",
+      "pourquoi": "L'API native ne connaît ni `POST /v2/sandboxes` ni l'en-tête du SDK, et exige un champ `runtime` (`http.go:113`). Le corps du SDK porte aussi `volumeMounts`, `network`, `iam`, `mcp`, `autoPause` et `autoResume` : les ignorer en silence donnerait une sandbox sans volume, sans que le programme le sache.",
+      "pas": [
+        "Écris d'abord les tests dans `internal/packages/e2bcompat/`, avec une fausse API native. `TestCreateBodyMapping` (en table) : `{\"templateID\":\"base\"}`, avec `timeout`, `envVars` vides ; `templateID` inconnu (`404`) ; `allow_internet_access` à `true` (devient `network: internet`) ; `cpuCount` et `memoryMB` deviennent `vcpu_count` et `mem_size_mib`, `400` au-dessus des bornes de l'API native (relis `monitoring.go:69`) ; `501` avec le nom du champ pour `metadata`, `volumeMounts`, `network`, `iam` et `mcp` non vides, `autoPause: true` et `autoResume.enabled: true`. `TestNativeStatusMapping` : `401`, `404`, `429` et `503` de l'API native gardent leur code. `TestKillAlreadyStopped` : l'API native répond `204` à une sandbox déjà arrêtée, E2B répond `404` (le SDK rend alors `false`) : rends `404`. `TestConfigRefusesShortSecret`. Lance-les : ils ne compilent pas encore.",
+        "Écris `native.go` : un client de l'API native qui prend l'URL de base et recopie `X-API-Key` de la requête entrante vers la requête native. Ne journalise jamais la valeur de la clé.",
+        "Écris `server.go`. `POST /v2/sandboxes` lit `templateID` (`base` et `dev` donnent `runtime: node` et `image: dev`), `timeout` (secondes, devient `ttl`), `envVars` et `allow_internet_access`, crée par `POST /api/sandboxes` et rend `201` avec `templateID`, `sandboxID`, `clientID: \"fire2\"`, `envdVersion` (`EnvdVersion`) et `envdAccessToken`. `DELETE /sandboxes/{id}` appelle `DELETE /api/sandboxes/{uuid}` : `202` natif devient `204`, `204` natif et `404` natif deviennent `404`. `GET /health` rend `200`. Sans `X-API-KEY` : `401`, sans appeler l'API native. Sans `allow_internet_access`, ne pose pas `network` : le défaut de fire2 est `off`, celui d'E2B est ouvert, la page de 21.11 le dira.",
+        "Écris `cmd/fire2-e2b/main.go` : `FIRE2_E2B_LISTEN` (défaut `127.0.0.1:3100`), `FIRE2_E2B_API_URL` (obligatoire) et `FIRE2_E2B_SECRET` (au moins 32 octets, sinon l'adaptateur refuse de démarrer : `TestConfigRefusesShortSecret`). Pas de `ReadTimeout` ni de `WriteTimeout` sur le serveur (les flux de 21.7 durent autant que la commande) : pose seulement `ReadHeaderTimeout`.",
+        "Lance l'adaptateur dans un second terminal : `FIRE2_E2B_API_URL=http://$API_HOST go run ./cmd/fire2-e2b`, avec `FIRE2_E2B_SECRET` exporté dans les deux terminaux (une valeur d'essai de 32 caractères ou plus, jamais celle d'une production). Puis lance la preuve."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/orchestrator/http.go:113",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L113",
+          "note": "le champ `runtime` est obligatoire"
+        },
+        {
+          "nom": "internal/packages/orchestrator/auth_http.go:129",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/auth_http.go#L129",
+          "note": "`bearerToken` : l'authentification native, que l'étape 3 complète avec `X-API-Key`"
+        },
+        {
+          "nom": "internal/packages/worker/monitoring.go:69",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/monitoring.go#L69",
+          "note": "`CheckSandboxSize` : les bornes de vcpu et de mémoire"
+        },
+        {
+          "nom": "e2b js-sdk/src/sandbox/sandboxApi.ts:2208",
+          "url": "https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/packages/js-sdk/src/sandbox/sandboxApi.ts#L2208",
+          "note": "le corps de création que le SDK envoie, champ par champ"
+        }
+      ],
+      "deps": [
+        "21.4"
+      ],
+      "notions": [
+        "cle_api",
+        "plans"
+      ],
+      "apres": "Le SDK crée et tue une sandbox fire2 avec une clé d'API, par un binaire séparé qui ne garde ni clé ni base.",
+      "preuve": {
+        "commandes": "A=${FIRE2_E2B_URL:-http://127.0.0.1:3100}; J='Content-Type: application/json'\nR=$(f2 api POST /api/keys '{\"name\":\"e2b-quest\"}' | grep -v '^http=')\nK=$(jq -r '.key // empty' <<<\"$R\"); KID=$(jq -r '.id // empty' <<<\"$R\")\ncode() { curl -s -o /dev/null -w '%{http_code}' \"$@\"; }\necho \"== refus\"\necho \"sans_cle=$(code -X POST -H \"$J\" \"$A/v2/sandboxes\" -d '{\"templateID\":\"base\"}')\"\necho \"mauvaise_cle=$(code -X POST -H \"$J\" -H 'X-API-KEY: pas-une-cle' \"$A/v2/sandboxes\" -d '{\"templateID\":\"base\"}')\"\necho \"volume_http=$(code -X POST -H \"$J\" -H \"X-API-KEY: $K\" \"$A/v2/sandboxes\" -d '{\"templateID\":\"base\",\"volumeMounts\":[{\"name\":\"v\",\"path\":\"/data\"}]}')\"\necho \"== création\"\nC=$(curl -s -X POST -H \"$J\" -H \"X-API-KEY: $K\" \"$A/v2/sandboxes\" -d '{\"templateID\":\"base\",\"timeout\":600}')\nID=$(jq -r '.sandboxID // empty' <<<\"$C\")\necho \"id_sans_tirets=$([[ $ID =~ ^[0-9a-f]{32}$ ]] && echo oui || echo non)\"\necho \"token_longueur=$(jq -r '.envdAccessToken // \"\" | length' <<<\"$C\")\"\nU=$(sed -E 's/^(.{8})(.{4})(.{4})(.{4})(.{12})$/\\1-\\2-\\3-\\4-\\5/' <<<\"$ID\")\necho \"statut_natif=$(f2 api GET \"/api/sandboxes/$U\" | grep -v '^http=' | jq -r '.status')\"\necho \"== tuer\"\necho \"kill_http=$(code -X DELETE -H \"X-API-KEY: $K\" \"$A/sandboxes/$ID\")\"\necho \"kill_deja_tuee_http=$(code -X DELETE -H \"X-API-KEY: $K\" \"$A/sandboxes/$ID\")\"\necho \"kill_inconnue_http=$(code -X DELETE -H \"X-API-KEY: $K\" \"$A/sandboxes/00000000000000000000000000000000\")\"\nf2 api DELETE \"/api/keys/$KID\" >/dev/null",
+        "avant": "Orchestrateur et worker d'essai tournent, `API_HOST` et `FIRE2_HOTE` sont posés, `f2.sh` est chargé. L'adaptateur tourne sur `127.0.0.1:3100` (ou `FIRE2_E2B_URL` le dit). `POST /api/keys` (étape 3) rend `id` et `key` : si l'étape 3 a choisi d'autres noms de champs, change les deux `jq`.",
+        "attendu": "Sans clé et avec une fausse clé l'adaptateur répond `401`, un volume demandé est refusé en `501`, la création rend un identifiant de 32 hexadécimaux et un jeton de 64 caractères, la sandbox existe côté natif sous son UUID avec le statut `running`, le `kill` rend `204`, et tuer une sandbox déjà tuée ou inconnue rend `404`.",
+        "controles": [
+          {
+            "libelle": "Une requête sans clé ou avec une fausse clé est refusée, un volume est refusé en 501",
+            "compte": "^(sans_cle|mauvaise_cle)=401$|^volume_http=501$",
+            "min": 3,
+            "aide": "L'adaptateur laisse passer : la clé doit être vérifiée par l'API native (un `401` natif reste un `401`), et un champ qu'il ne sait pas tenir donne `501`."
+          },
+          {
+            "libelle": "La création rend un identifiant sans tirets et un jeton de 64 caractères",
+            "compte": "^(id_sans_tirets=oui|token_longueur=64)$",
+            "min": 2,
+            "aide": "L'identifiant garde ses tirets, ou `envdAccessToken` manque : vérifie `ToE2B` et `AccessToken`."
+          },
+          {
+            "libelle": "La sandbox existe côté natif sous son UUID et tourne",
+            "motif": "^statut_natif=running$",
+            "aide": "L'API native ne la connaît pas sous cet UUID : vérifie `FromE2B` et que la création native a bien réussi."
+          },
+          {
+            "libelle": "Tuer rend 204 ; une sandbox déjà tuée ou inconnue rend 404",
+            "compte": "^(kill_http=204|kill_deja_tuee_http=404|kill_inconnue_http=404)$",
+            "min": 3,
+            "aide": "Le SDK lit `404` comme « déjà absente » (`kill` rend `false`) : ni l'inconnue ni la déjà tuée ne doivent répondre `204`."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi l'adaptateur transmet-il la clé à l'API native au lieu de la vérifier lui-même ?",
+        "points": [
+          "Les clés vivent dans la base de l'API (étape 3) : une seule vérité, et une révocation agit tout de suite.",
+          "L'adaptateur n'a pas de base : c'est un client de l'API publique, qu'on peut arrêter sans toucher à fire2.",
+          "Il ne doit jamais écrire la clé dans ses journaux ni la renvoyer.",
+          "Un `401` natif devient un `401` que le SDK sait lire (`AuthenticationError`) ; un autre code ne serait pas reconnu."
+        ]
+      },
+      "indices": [
+        "Où regarder : `http.go:113` (le champ `runtime` obligatoire), `sandboxApi.ts:2208` (le corps que le SDK envoie) et le schéma `Sandbox` de `spec/openapi.yml` d'E2B.",
+        "La notion : l'adaptateur est un client de l'API native. Il recopie la clé de l'appelant et laisse l'API native la juger, il ne la garde nulle part.",
+        "Une question qui débloque : que doit répondre l'adaptateur quand l'API native rend `401`, et que lit le SDK dans ce code ?"
+      ],
+      "exemple_sortie": "== refus\nsans_cle=401\nmauvaise_cle=401\nvolume_http=501\n== création\nid_sans_tirets=oui\ntoken_longueur=64\nstatut_natif=running\n== tuer\nkill_http=204\nkill_deja_tuee_http=404\nkill_inconnue_http=404",
+      "exemple_rate": "== refus\nsans_cle=201\nmauvaise_cle=401\nvolume_http=201\n== création\nid_sans_tirets=non\ntoken_longueur=0\nstatut_natif=\n== tuer\nkill_http=502\nkill_deja_tuee_http=204\nkill_inconnue_http=204"
+    },
+    {
+      "id": "21.6",
+      "titre": "Lister, relire et prolonger une sandbox",
+      "minutes": 120,
+      "piece": "c.sdk",
+      "but": "Le SDK liste ses sandboxes par pages, relit l'une d'elles, repousse sa fin et se reconnecte ; les appels que l'adaptateur ne couvre pas rendent `501` avec le nom de la fonction.",
+      "pourquoi": "`GET /api/sandboxes` rend tout d'un bloc, sans pagination ni filtre (`http.go:354`), alors que le SDK envoie `limit`, `nextToken` et `order` et lit la page suivante dans l'en-tête `x-next-token`. Le SDK relit aussi `endAt` avec `new Date(…)` : un champ absent donne une date invalide sans erreur claire. Un appel non couvert qui répondrait `404` passerait pour une sandbox absente (`pause()` lève alors `SandboxNotFoundError`) : il doit répondre `501` en le disant.",
+      "pas": [
+        "Écris d'abord les tests dans `internal/packages/e2bcompat/`, avec une fausse API native. `TestListPagination` : cinq sandboxes, `limit=2` rend deux éléments et `x-next-token`, le jeton rend les deux suivants puis le dernier sans en-tête, ordre stable, jeton altéré : `400`. `TestListRefusesMetadataFilter` : `501`. `TestListStateFilter` : `state=paused` rend `[]`. `TestSandboxDetailFields` : les douze champs obligatoires de `SandboxDetail` sont là, dates en RFC 3339. `TestSetTimeoutMapsToNative` : `{\"timeout\":120}` devient `POST …/timeout {\"ttl\":120}` et rend `204`. `TestConnectUnknownIs404`. `TestUnsupportedRoutesAre501` : `pause`, `snapshots`, `fork`, `metrics`, `network` et `paused-retention`, avec un message qui nomme la fonction.",
+        "`GET /v2/sandboxes` : appelle `GET /api/sandboxes`, trie par date de création puis identifiant (sens de `order`), découpe selon `limit` (100 par défaut, 1000 au plus) et encode le curseur (date et identifiant) en base64 dans `x-next-token`. Rends les champs de `ListedSandbox` (`openapi.yml:1314`) : `diskSizeMB` à `0` (fire2 ne l'expose pas), `clientID` constant, `endAt` et `expiresAt` égaux à `expires_at` (étape 2), `pausedRetentionSeconds` à `0`.",
+        "`GET /sandboxes/{id}` rend `SandboxDetail` pour une sandbox `running`, `404` sinon. `POST /sandboxes/{id}/timeout` appelle `POST /api/sandboxes/{uuid}/timeout` avec `ttl` et rend `204`. `POST /v2/sandboxes/{id}/connect` rend `200` avec le corps de la création (même jeton) et, si le corps porte `timeout`, repousse la fin ; `404` si la sandbox n'est pas `running` (fire2 n'a pas de reprise ici).",
+        "Dans `coverage.go`, écris la table des routes non couvertes (méthode, chemin, fonction du SDK, raison) et un handler unique qui répond `501` avec `{\"code\":501,\"message\":\"fire2 does not support pause; see docs/E2B.md\"}`. La table est aussi la source de la page de 21.11 : ne la copie pas ailleurs.",
+        "Écris `test/e2bsdk/cycle.mjs` (le vrai SDK, `E2B_API_URL` et `E2B_SANDBOX_URL` vers l'adaptateur) : crée trois sandboxes, parcourt `Sandbox.list({limit: 2})` page par page, appelle `setTimeout(1800000)` puis `getInfo()` sur l'une, tue les trois, tue un identifiant inconnu, appelle `pause()`. Imprime ces lignes, dans cet ordre : `cree=N`, `pages=N`, `limite_respectee=oui|non`, `trouvees=N`, `etat=<état lu par getInfo>`, `fin_avancee_ms=<nouvelle fin moins ancienne fin>`, `kill_inconnu=true|false`, `pause=<code HTTP lu dans l'erreur>`. Calcule-les d'après ce que le SDK a reçu."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/orchestrator/http.go:354",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L354",
+          "note": "`listSandboxes` : tout d'un bloc, sans pagination"
+        },
+        {
+          "nom": "e2b spec/openapi.yml:1314",
+          "url": "https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/spec/openapi.yml#L1314",
+          "note": "le schéma `ListedSandbox` : douze champs obligatoires"
+        },
+        {
+          "nom": "e2b js-sdk/src/paginator.ts:59",
+          "url": "https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/packages/js-sdk/src/paginator.ts#L59",
+          "note": "le SDK lit le jeton de la page suivante dans `x-next-token`"
+        },
+        {
+          "nom": "e2b js-sdk/src/sandbox/sandboxApi.ts:1644",
+          "url": "https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/packages/js-sdk/src/sandbox/sandboxApi.ts#L1644",
+          "note": "un `404` sur `kill` devient `false` : pourquoi `501` et pas `404` pour le reste"
+        }
+      ],
+      "deps": [
+        "21.5"
+      ],
+      "notions": [
+        "plans"
+      ],
+      "apres": "Le SDK liste par pages, relit, prolonge et se reconnecte à une sandbox fire2, et tout appel hors périmètre répond `501` avec son nom.",
+      "preuve": {
+        "commandes": "A=${FIRE2_E2B_URL:-http://127.0.0.1:3100}\nR=$(f2 api POST /api/keys '{\"name\":\"e2b-quest\"}' | grep -v '^http=')\nK=$(jq -r '.key // empty' <<<\"$R\"); KID=$(jq -r '.id // empty' <<<\"$R\")\necho \"== le SDK js, contre l'adaptateur\"\nE2B_API_URL=$A E2B_SANDBOX_URL=$A E2B_API_KEY=$K node test/e2bsdk/cycle.mjs\necho \"== un filtre non couvert\"\necho \"metadata_http=$(curl -s -o /dev/null -w '%{http_code}' -H \"X-API-KEY: $K\" \"$A/v2/sandboxes?metadata=a%3Db\")\"\nf2 api DELETE \"/api/keys/$KID\" >/dev/null",
+        "avant": "Orchestrateur, worker d'essai et adaptateur tournent comme à la tâche précédente, avec `expires_at` dans les réponses natives (étape 2). `node test/e2bsdk/cycle.mjs` tue ses trois sandboxes lui-même ; si tu l'interromps, supprime-les avec `f2 api DELETE`.",
+        "attendu": "Trois sandboxes sont créées et retrouvées en parcourant au moins deux pages de deux éléments au plus, la fin de l'une est repoussée d'au moins dix minutes, l'état relu est `running`, tuer un inconnu rend `false`, `pause()` rend `501` et un filtre `metadata` aussi.",
+        "controles": [
+          {
+            "libelle": "Trois sandboxes créées, toutes retrouvées en parcourant les pages",
+            "compte": "^(cree=3|trouvees=3)$",
+            "min": 2,
+            "aide": "Une sandbox manque dans la liste : la pagination saute un élément à la frontière d'une page."
+          },
+          {
+            "libelle": "La liste est découpée en au moins deux pages, sans dépasser limit",
+            "compte": "^(pages=([2-9]|[1-9]\\d+)|limite_respectee=oui)$",
+            "min": 2,
+            "aide": "Une seule page ou une page de plus de deux éléments : `limit` est ignoré."
+          },
+          {
+            "libelle": "setTimeout repousse la fin d'au moins dix minutes",
+            "motif": "^fin_avancee_ms=(\\d+)$",
+            "min": 600000,
+            "aide": "La fin n'a pas bougé : `timeout` est en secondes, `ttl` aussi ; relis la réponse native `expires_at`."
+          },
+          {
+            "libelle": "Tuer un inconnu rend false et pause rend 501",
+            "compte": "^(kill_inconnu=false|pause=501)$",
+            "min": 2,
+            "aide": "`pause=404` veut dire que la route n'est pas déclarée : le SDK croirait la sandbox absente."
+          },
+          {
+            "libelle": "Un filtre non couvert est refusé en 501",
+            "motif": "^metadata_http=501$",
+            "aide": "Un filtre ignoré en silence renverrait toutes les sandboxes : refuse-le avant tout appel natif."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi répondre `501` à `pause()` plutôt que `404`, ou faire semblant d'avoir mis en pause ?",
+        "points": [
+          "Le SDK lit `404` sur `pause` comme « sandbox absente » (`SandboxNotFoundError`) : le message serait faux.",
+          "Une pause simulée qui ne gèle rien ferait croire qu'un état est sauvegardé : fire2 a bien une pause native (étape 15), mais pas son équivalent E2B ici, et dire `501` est l'honnête.",
+          "Le `501` nomme la fonction : la page de 21.11 en est la liste lisible, générée de la même table."
+        ]
+      },
+      "indices": [
+        "Où regarder : `packages/js-sdk/src/paginator.ts` (comment le SDK lit `x-next-token`) et `http.go:354`.",
+        "La notion : un jeton de page est un curseur (où on s'est arrêté), pas un numéro de page : il reste juste quand des sandboxes apparaissent entre deux appels.",
+        "Une question qui débloque : que se passe-t-il à la page 2 si une sandbox de la page 1 est tuée entre les deux appels ?"
+      ],
+      "exemple_sortie": "== le SDK js, contre l'adaptateur\ncree=3\npages=2\nlimite_respectee=oui\ntrouvees=3\netat=running\nfin_avancee_ms=1187412\nkill_inconnu=false\npause=501\n== un filtre non couvert\nmetadata_http=501",
+      "exemple_rate": "== le SDK js, contre l'adaptateur\ncree=3\npages=1\nlimite_respectee=non\ntrouvees=2\netat=running\nfin_avancee_ms=0\nkill_inconnu=false\npause=404\n== un filtre non couvert\nmetadata_http=200"
+    },
+    {
+      "id": "21.7",
+      "titre": "Relayer le plan de données jusqu'à envd",
+      "minutes": 105,
+      "piece": "c.sdk",
+      "but": "Une requête qui porte `E2b-Sandbox-Id`, `E2b-Sandbox-Port: 49983` et un `X-Access-Token` valide traverse l'adaptateur, l'aperçu de l'étape 18, le worker et le tunnel jusqu'au port 49983 de la VM ; sans jeton, vers une route interne ou vers un autre port, elle est refusée avant.",
+      "pourquoi": "Le SDK n'envoie aucune clé sur le plan de données (relevé de 21.2) : le jeton d'accès rendu à la création est la seule preuve que l'appelant a créé la sandbox. `envd` expose aussi des routes réservées à l'hôte (`/init`, `/freeze`…) et tourne en root : un relais qui laisse tout passer les ouvrirait au premier venu. Le SDK distingue « sandbox absente » et « port fermé » par deux sous-chaînes dans un `502` : sans elles, les erreurs de commande mentent.",
+      "pas": [
+        "Écris d'abord `relay_test.go` avec un faux amont. `TestRelayRequiresAccessToken` : sans jeton, jeton faux, jeton d'une autre sandbox, identifiant mal formé : `401` en JSON `{code,message}`, amont jamais appelé ; `GET /health` passe sans jeton. `TestRelayRefusesInternalRoutes` : `/init`, `/freeze`, `/unfreeze`, `/collapse`, `/memory/reclaim`, `/fsfreeze`, `/fsthaw` : `404`. `TestRelayRefusesOtherPorts` : `E2b-Sandbox-Port: 3000` : `403`. `TestRelayRewritesHostAndToken` : l'amont voit `Host: 49983-<32 hexadécimaux>.<domaine>` et un `X-Fire2-Preview` que `preview.Verify(secret, uuid, 49983, jeton, now)` accepte. `TestRelayStatusMapping` : `404` ou `409` de l'amont devient un `502` dont le message est `The sandbox was not found` ; un `502` dont le corps contient `nothing listens on port` devient `The sandbox is running but port is not open` ; le reste passe tel quel (dont `503` et `Retry-After`). `TestRelayStreams` : un flux d'enveloppes toutes les 50 ms, la première lue avant la fin.",
+        "Écris `relay.go` : un `httputil.ReverseProxy` vers `FIRE2_E2B_API_URL`. Il retrouve l'UUID (`FromE2B`), compare le jeton avec `hmac.Equal` (`AccessToken` de 21.4), ne laisse passer que le port 49983, refuse les routes internes, réécrit `Host` avec `preview.HostLabel(49983, uuid)` et le domaine, et pose `X-Fire2-Preview` avec `preview.Mint([]byte(secret), uuid, 49983, time.Now().Add(10*time.Minute))` à chaque requête (le jeton d'aperçu est lié au port, 49983 seulement ; un HMAC coûte peu, donc pas de cache à invalider). `FlushInterval: -1`, aucun délai de réponse.",
+        "Lis `FIRE2_E2B_PREVIEW_DOMAIN` et `FIRE2_E2B_PREVIEW_SECRET` dans `main.go` : mêmes valeurs que `PREVIEW_DOMAIN` et `PREVIEW_SECRET` de l'API (`18.5`). Refuse de démarrer si le secret a moins de 32 octets. Écris dans un commentaire la conséquence : l'adaptateur sait signer l'aperçu de n'importe quelle sandbox, donc il tourne sur la même machine de confiance que l'API, jamais exposé tel quel.",
+        "Dans `server.go`, envoie au relais toute requête qui porte `E2b-Sandbox-Id` ; les autres vont aux routes de contrôle. Redémarre l'adaptateur avec les deux variables, puis lance la preuve : elle n'a pas besoin d'`envd` (il n'est pas encore dans l'image), et le message `port is not open` montre justement que le chemin entier a été parcouru."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/orchestrator/http.go:52",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L52",
+          "note": "les routes natives : l'adaptateur n'en ajoute aucune"
+        },
+        {
+          "nom": "e2b envd internal/api/auth.go:27",
+          "url": "https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/internal/api/auth.go#L27",
+          "note": "les routes ouvertes sans jeton chez `envd`"
+        },
+        {
+          "nom": "e2b js-sdk/src/errors.ts:122",
+          "url": "https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/packages/js-sdk/src/errors.ts#L122",
+          "note": "les classes d'erreur que le SDK tire des messages `502`"
+        }
+      ],
+      "deps": [
+        "21.3",
+        "21.6"
+      ],
+      "notions": [
+        "reverseproxy",
+        "hostheader",
+        "hmac",
+        "plans"
+      ],
+      "apres": "Le plan de données de l'adaptateur refuse ce qui n'a pas de jeton, de port ou de route permis, et rend au SDK les deux messages `502` qu'il sait lire.",
+      "preuve": {
+        "commandes": "A=${FIRE2_E2B_URL:-http://127.0.0.1:3100}\nR=$(f2 api POST /api/keys '{\"name\":\"e2b-quest\"}' | grep -v '^http=')\nK=$(jq -r '.key // empty' <<<\"$R\"); KID=$(jq -r '.id // empty' <<<\"$R\")\nJ='Content-Type: application/json'\nhm() { printf %s \"$1\" | openssl dgst -sha256 -hmac \"$FIRE2_E2B_SECRET\" -r | cut -d' ' -f1; }\necho \"== tests du relais\"\ngo test -count=1 -v -run '^(TestRelayRequiresAccessToken|TestRelayRefusesInternalRoutes|TestRelayRefusesOtherPorts|TestRelayRewritesHostAndToken|TestRelayStatusMapping|TestRelayStreams)$' ./internal/packages/e2bcompat/ 2>&1 | grep -E '^(--- |FAIL|ok|#)|\\.go:[0-9]+'\nC=$(curl -s -X POST -H \"$J\" -H \"X-API-KEY: $K\" \"$A/v2/sandboxes\" -d '{\"templateID\":\"base\"}')\nID=$(jq -r '.sandboxID // empty' <<<\"$C\"); TOK=$(jq -r '.envdAccessToken // empty' <<<\"$C\")\ncode() { curl -s -o /dev/null -w '%{http_code}' -H \"E2b-Sandbox-Id: $ID\" -H 'E2b-Sandbox-Port: 49983' \"$@\"; }\nAUTRE=$(hm 00000000000000000000000000000001)\necho \"== refus avant le tunnel\"\necho \"sans_jeton_http=$(code \"$A/files?path=/tmp/x\")\"\necho \"jeton_autre_sandbox_http=$(code -H \"X-Access-Token: $AUTRE\" \"$A/files?path=/tmp/x\")\"\necho \"route_interne_http=$(code -H \"X-Access-Token: $TOK\" -X POST \"$A/init\")\"\necho \"autre_port_http=$(curl -s -o /dev/null -w '%{http_code}' -H \"E2b-Sandbox-Id: $ID\" -H 'E2b-Sandbox-Port: 3000' -H \"X-Access-Token: $TOK\" \"$A/files?path=/tmp/x\")\"\necho \"== le chemin jusqu'à la VM\"\necho \"envd_absent=$(curl -s -H \"E2b-Sandbox-Id: $ID\" -H 'E2b-Sandbox-Port: 49983' -H \"X-Access-Token: $TOK\" \"$A/files?path=/tmp/x\" | jq -r '.message // empty')\"\necho \"statut_envd_absent=$(code -H \"X-Access-Token: $TOK\" \"$A/files?path=/tmp/x\")\"\necho \"inconnue=$(curl -s -H 'E2b-Sandbox-Id: 00000000000000000000000000000001' -H 'E2b-Sandbox-Port: 49983' -H \"X-Access-Token: $AUTRE\" \"$A/files?path=/tmp/x\" | jq -r '.message // empty')\"\ncurl -s -o /dev/null -X DELETE -H \"X-API-KEY: $K\" \"$A/sandboxes/$ID\"\nf2 api DELETE \"/api/keys/$KID\" >/dev/null",
+        "avant": "Comme à la tâche précédente, avec `FIRE2_E2B_SECRET` exporté dans ce terminal (la même valeur que celle de l'adaptateur), l'adaptateur redémarré avec `FIRE2_E2B_PREVIEW_DOMAIN` et `FIRE2_E2B_PREVIEW_SECRET` égaux à `PREVIEW_DOMAIN` et `PREVIEW_SECRET` de l'API, et `openssl` installé. La sandbox créée n'a pas encore `envd` (l'image reçoit son `envd` en 21.8) : c'est voulu.",
+        "attendu": "Les six tests passent, sans jeton ou avec le jeton d'une autre sandbox c'est `401`, une route interne `404`, un autre port `403`, et vers une sandbox qui tourne sans `envd` le message est « port is not open » avec le statut `502` (« was not found » pour un identifiant inconnu).",
+        "controles": [
+          {
+            "libelle": "Les six tests du relais passent",
+            "compte": "^--- PASS: TestRelay",
+            "min": 6,
+            "aide": "Un test manque ou échoue : `go test -run` chacun seul."
+          },
+          {
+            "libelle": "Sans jeton ou avec le jeton d'une autre sandbox : 401",
+            "compte": "^(sans_jeton_http|jeton_autre_sandbox_http)=401$",
+            "min": 2,
+            "aide": "Le relais laisse passer : le jeton doit être comparé avant tout appel amont, avec `hmac.Equal`."
+          },
+          {
+            "libelle": "Une route interne est 404 et un autre port 403",
+            "compte": "^(route_interne_http=404|autre_port_http=403)$",
+            "min": 2,
+            "aide": "`/init` doit être refusé même avec un jeton valide : c'est l'adaptateur qui l'appelle, pas le client."
+          },
+          {
+            "libelle": "Le chemin jusqu'à la VM rend le statut 502 et les deux messages que le SDK lit",
+            "compte": "^(envd_absent=The sandbox is running but port is not open|inconnue=The sandbox was not found|statut_envd_absent=502)$",
+            "min": 3,
+            "aide": "Les messages doivent contenir exactement ces sous-chaînes. Un message vide veut dire que l'aperçu n'a pas été joint : vérifie le domaine et le secret."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi l'adaptateur vérifie-t-il lui-même le jeton d'accès au lieu de s'en remettre à `envd` ?",
+        "points": [
+          "`envd` garde le jeton en mémoire : s'il redémarre, il le perd et laisse tout passer jusqu'au prochain `/init`.",
+          "L'adaptateur recalcule le jeton par HMAC, il le retrouve après n'importe quel redémarrage.",
+          "Le refus a lieu avant d'ouvrir un tunnel : une requête sans jeton ne coûte aucune place vsock (1023 au plus par VM).",
+          "Les routes internes d'`envd` ne doivent jamais être joignables par un client : seul l'adaptateur appelle `/init`."
+        ]
+      },
+      "indices": [
+        "Où regarder : `recherche/25-e2b-sdk-api.md` section 4 (les deux sous-chaînes du `502`) et `internal/packages/preview/proxy.go` (l'aperçu de l'étape 18).",
+        "La notion : un reverse proxy réécrit `Host` pour que le serveur d'après le reconnaisse ; ici `Host` est le nom d'aperçu, et le jeton d'aperçu est signé par l'adaptateur.",
+        "Une question qui débloque : quel est le premier contrôle qui doit échouer pour qu'aucune connexion ne parte vers le worker ?"
+      ],
+      "exemple_sortie": "== tests du relais\n--- PASS: TestRelayRequiresAccessToken (0.00s)\n--- PASS: TestRelayRefusesInternalRoutes (0.00s)\n--- PASS: TestRelayRefusesOtherPorts (0.00s)\n--- PASS: TestRelayRewritesHostAndToken (0.00s)\n--- PASS: TestRelayStatusMapping (0.00s)\n--- PASS: TestRelayStreams (0.31s)\nok  \tgithub/nallanos/fire2/internal/packages/e2bcompat\t0.402s\n== refus avant le tunnel\nsans_jeton_http=401\njeton_autre_sandbox_http=401\nroute_interne_http=404\nautre_port_http=403\n== le chemin jusqu'à la VM\nenvd_absent=The sandbox is running but port is not open\nstatut_envd_absent=502\ninconnue=The sandbox was not found",
+      "exemple_rate": "== tests du relais\n--- PASS: TestRelayRequiresAccessToken (0.00s)\n--- FAIL: TestRelayStreams (5.01s)\nFAIL\tgithub/nallanos/fire2/internal/packages/e2bcompat\t5.123s\n== refus avant le tunnel\nsans_jeton_http=502\njeton_autre_sandbox_http=502\nroute_interne_http=502\nautre_port_http=502\n== le chemin jusqu'à la VM\nenvd_absent=nothing listens on port 49983 in the sandbox\nstatut_envd_absent=502\ninconnue="
+    },
+    {
+      "id": "21.8",
+      "titre": "Mettre envd dans l'image",
+      "minutes": 105,
+      "piece": "c.sdk",
+      "but": "`rootfs/fetch-envd.sh` rend le binaire `envd` vérifié par sa somme, et l'image des sandboxes contient `envd` et un compte `user`.",
+      "pourquoi": "Aujourd'hui l'image n'a pas `envd` : le relais de 21.7 répond « port is not open ». Un binaire téléchargé sans vérification de somme, dans une image que toutes les sandboxes partagent, ouvre une porte à tous. L'agent n'installe aussi aucun compte `user` (`install-agent.sh:74` crée seulement `/home/user`), or `/init` en demandera un.",
+      "pas": [
+        "Écris `rootfs/fetch-envd.sh <dossier>` : il lit `rootfs/envd.lock` (ou le fichier de `ENVD_LOCK`), télécharge si le fichier manque, vérifie `sha256sum`, imprime le chemin du binaire sur la sortie standard (les messages sur l'erreur) et sort en erreur sans écraser un fichier présent dont la somme diffère.",
+        "Dans `rootfs/install-agent.sh` (`l.85` : le motif `write` puis `set_inode_field`), ajoute un argument optionnel qui copie `envd` dans `/usr/local/bin/envd`, mode `0755`, root. Ajoute une cible `envd` au `Makefile` dont `rootfs` dépend. L'étape 9 a pu réécrire ce script : cherche la recette actuelle de l'image.",
+        "Vérifie que l'image a un compte `user` (`getent passwd user`, home `/home/user`) ; sinon ajoute-le dans la recette (uid 1000). `install-agent.sh:106` laisse `/home/user` à root : donne-le à ce compte. Non vérifié ici : ce que l'image de base contient déjà.",
+        "Reconstruis l'image (`make rootfs`), déploie-la et le worker sur la machine d'essai comme à l'étape 9, puis lance la preuve."
+      ],
+      "ou": [
+        {
+          "nom": "rootfs/install-agent.sh:85",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/rootfs/install-agent.sh#L85",
+          "note": "où l'image reçoit l'agent : copie ce motif pour `envd`"
+        },
+        {
+          "nom": "Makefile:126",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/Makefile#L126",
+          "note": "la cible `rootfs` à laquelle ajouter `envd`"
+        }
+      ],
+      "deps": [
+        "21.3"
+      ],
+      "notions": [
+        "envd",
+        "epingler"
+      ],
+      "apres": "L'image contient `envd` à la somme épinglée et un compte `user`, et le script refuse un binaire dont la somme diffère.",
+      "preuve": {
+        "commandes": ". rootfs/envd.lock\necho \"== script\"\nD=$(mktemp -d); L=$(mktemp)\nE=$(bash rootfs/fetch-envd.sh \"$D\")\necho \"fetch_somme_ok=$([ \"$(sha256sum \"$E\" | cut -d' ' -f1)\" = \"$sha256\" ] && echo oui || echo non)\"\nprintf 'version=0.0.0\\nurl=%s\\nsha256=%064d\\n' \"$url\" 0 > \"$L\"\nif ENVD_LOCK=$L bash rootfs/fetch-envd.sh \"$D\" >/dev/null 2>&1; then echo \"somme_fausse_refusee=non\"; else echo \"somme_fausse_refusee=oui\"; fi\necho \"fichier_intact=$([ \"$(sha256sum \"$E\" | cut -d' ' -f1)\" = \"$sha256\" ] && echo oui || echo non)\"\necho \"== image\"\nS=$(f2 new '{\"runtime\":\"node\",\"ttl\":300}')\necho \"image_somme=$(f2 run $S 'sha256sum /usr/local/bin/envd' | head -1 | cut -d' ' -f1 | grep -qx \"$sha256\" && echo oui || echo non)\"\necho \"image_version=$(f2 run $S '/usr/local/bin/envd -version' | head -1)\"\necho \"image_mode=$(f2 run $S 'stat -c %a:%U /usr/local/bin/envd' | head -1)\"\necho \"image_compte=$(f2 run $S 'getent passwd user | cut -d: -f1,6' | head -1)\"\nf2 clean",
+        "avant": "Un orchestrateur et un worker d'essai tournent avec l'image reconstruite par `make rootfs`, `API_HOST` et `FIRE2_HOTE` sont posés et `source ../fire2-roadmap/outils/f2.sh` est fait. `rootfs/envd.lock` existe (21.3) et la machine a accès à Internet pour le premier téléchargement.",
+        "attendu": "Le script rend un binaire à la somme du lock, refuse un lock à la somme fausse sans toucher au fichier, et l'image a `envd` à la même somme, en mode 755 root, avec sa version et un compte `user` dont le home est `/home/user`.",
+        "controles": [
+          {
+            "libelle": "Le script rend un binaire à la somme épinglée",
+            "motif": "^fetch_somme_ok=oui$",
+            "aide": "`fetch-envd.sh` doit imprimer le chemin du binaire sur la sortie standard et rien d'autre."
+          },
+          {
+            "libelle": "Une somme fausse est refusée sans écraser le fichier",
+            "compte": "^(somme_fausse_refusee=oui|fichier_intact=oui)$",
+            "min": 2,
+            "aide": "Le script a accepté ou remplacé un fichier dont la somme diffère du lock."
+          },
+          {
+            "libelle": "L'image contient le binaire épinglé, en 755 root",
+            "compte": "^(image_somme=oui|image_mode=755:root)$",
+            "min": 2,
+            "aide": "L'image n'est pas reconstruite ou pas déployée : relance `make rootfs` et le déploiement de l'étape 9."
+          },
+          {
+            "libelle": "L'image lance envd et connaît le compte user",
+            "compte": "^(image_version=\\d+\\.\\d+\\.\\d+|image_compte=user:/home/user)$",
+            "min": 2,
+            "aide": "Sans compte `user` ou avec un autre home, `/init` avec `defaultUser: user` échouera plus tard."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi vérifier la somme dans `fetch-envd.sh` et refuser d'écraser, plutôt que télécharger à chaque construction ?",
+        "points": [
+          "Le binaire tourne en root dans toutes les sandboxes : un binaire remplacé en amont compromettrait toute la flotte.",
+          "La somme est dans le dépôt, donc changer de version est un commit relu, pas un hasard du réseau.",
+          "Refuser d'écraser évite de détruire un binaire déjà valide quand un téléchargement échoue à moitié."
+        ]
+      },
+      "indices": [
+        "Où regarder : `rootfs/install-agent.sh` vers la ligne 85 et la cible `rootfs` du `Makefile`.",
+        "La notion : épingler une somme de contrôle rend la version du binaire vérifiable à chaque construction.",
+        "Une question qui débloque : que doit faire le script quand le fichier existe déjà et que sa somme est bonne ? fausse ?"
+      ],
+      "exemple_sortie": "== script\nfetch_somme_ok=oui\nsomme_fausse_refusee=oui\nfichier_intact=oui\n== image\nimage_somme=oui\nimage_version=0.14.0\nimage_mode=755:root\nimage_compte=user:/home/user\nsuppression http=202",
+      "exemple_rate": "== script\nfetch_somme_ok=non\nsomme_fausse_refusee=non\nfichier_intact=non\n== image\nimage_somme=non\nimage_version=\nimage_mode=\nimage_compte=\nsuppression http=202"
+    },
+    {
+      "id": "21.9",
+      "titre": "Lancer envd à la création, poser le jeton",
+      "minutes": 120,
+      "piece": "c.sdk",
+      "but": "Le vrai SDK crée une sandbox, y lance des commandes (sortie, code de sortie, utilisateur `user`, commande de plus de 60 s) et la tue : l'adaptateur lance `envd` dans la sandbox et lui envoie `/init`.",
+      "pourquoi": "Sans `/init`, `envd` laisse passer toute requête, ne connaît ni l'utilisateur par défaut (`root`, alors que le SDK suppose `/home/user`) ni l'horloge. Et `commands.run` envoie `Connect-Timeout-Ms: 60000` : une commande longue est un piège à tester dès la première commande.",
+      "pas": [
+        "Écris d'abord les tests dans `internal/packages/e2bcompat/`. `TestInitBodyIsFresh` : deux essais, deux `timestamp` différents (ne rejoue jamais un corps figé : `envd` ignore un `/init` plus ancien que le dernier). `TestInitRetriesOnTransportErrorOnly` : connexion refusée, on réessaie (50 ms entre essais, 10 s au plus) ; `204`, c'est fini ; `401`, échec sans réessai. `TestCreateKillsSandboxWhenInitFails` : l'adaptateur appelle `DELETE` natif et rend `502`, jamais un `201`. `TestEnvdVersionHeaderMatches` : l'en-tête `X-Envd-Version` du `204` différent de `EnvdVersion` fait échouer la création avec les deux versions dans le message. `TestEnvdStartIsIdempotent` : un `200` sur le processus `envd` déjà là n'est pas une erreur.",
+        "Dans `POST /v2/sandboxes`, après le `201` natif, lance `envd` par `POST /api/sandboxes/{uuid}/processes` (`id` `envd`, `user` `root`, mêmes arguments qu'en 21.3, avec la clé de l'appelant).",
+        "Envoie ensuite `POST /init` par le relais de 21.7, en interne (la route reste refusée aux clients) : `timestamp` recalculé à chaque essai, `accessToken` égal au jeton de la sandbox, `defaultUser`, `defaultWorkdir`, `envVars` du corps de création, `exposeLocalhostPorts` à `false`, jusqu'à la première réponse HTTP. Ajoute les réglages `FIRE2_E2B_DEFAULT_USER` (défaut `user`) et `FIRE2_E2B_DEFAULT_WORKDIR` (défaut `/home/user`) : 21.10 les change.",
+        "Compare `X-Envd-Version` à `EnvdVersion`. Si l'un des deux appels échoue : `DELETE` natif puis `502`. Fais la même chose dans `connect` (le processus `envd` existe déjà : `200`).",
+        "Écris `test/e2bsdk/commande.mjs` (le vrai SDK) : `commands.run('echo hello')` ; une commande qui écrit sur l'erreur et sort avec `3` (`CommandExitError`) ; `whoami` et `pwd` ; `sleep 70 && echo fin` avec `timeoutMs: 0` ; `sleep 30` avec `timeoutMs: 5000`, qui doit lever une erreur en moins de 20 s. Il mesure aussi le temps entre l'appel à `Sandbox.create()` et la fin de la première commande. Il imprime, calculées d'après ce que le SDK a rendu : `stdout=`, `code_ok=`, `code_echec=` et `stderr_echec=` (lus dans le `CommandExitError`), `utilisateur=` et `dossier=` (sorties de `whoami` et `pwd`), `longue_70s=fin` si la commande de 70 s rend `fin`, `timeout_court=erreur` si celle de 5 s lève une erreur en moins de 20 s, et `premiere_commande_ms=`.",
+        "Redémarre l'adaptateur, puis lance la preuve (l'image de 21.8 doit être déployée). Elle dure un peu plus d'une minute et demie à cause de la commande de 70 s."
+      ],
+      "ou": [
+        {
+          "nom": "e2b envd internal/api/init.go:198",
+          "url": "https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/internal/api/init.go#L198",
+          "note": "`PostInit` : l'en-tête `X-Envd-Version` et les champs lus"
+        },
+        {
+          "nom": "e2b js-sdk/src/sandbox/commands/index.ts:155",
+          "url": "https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/packages/js-sdk/src/sandbox/commands/index.ts#L155",
+          "note": "`Connect-Timeout-Ms` : 60 s par défaut pour `commands.run`"
+        }
+      ],
+      "deps": [
+        "21.6",
+        "21.7",
+        "21.8"
+      ],
+      "notions": [
+        "envd",
+        "keepalive",
+        "connect",
+        "epingler"
+      ],
+      "prediction": "Que fait une commande de 70 s lancée avec le délai par défaut du SDK : elle réussit, elle est coupée à 60 s côté client, ou `envd` la tue ? Vérifie-le avec `timeoutMs: 0` puis sans.",
+      "apres": "Un programme écrit pour le SDK E2B lance des commandes dans une sandbox fire2, avec le bon utilisateur, le bon code de sortie et une durée qui dépasse 60 s.",
+      "preuve": {
+        "commandes": "A=${FIRE2_E2B_URL:-http://127.0.0.1:3100}\nR=$(f2 api POST /api/keys '{\"name\":\"e2b-quest\"}' | grep -v '^http=')\nK=$(jq -r '.key // empty' <<<\"$R\"); KID=$(jq -r '.id // empty' <<<\"$R\")\necho \"== tests de l'adaptateur\"\ngo test -count=1 -v -run '^(TestInitBodyIsFresh|TestInitRetriesOnTransportErrorOnly|TestCreateKillsSandboxWhenInitFails|TestEnvdVersionHeaderMatches|TestEnvdStartIsIdempotent)$' ./internal/packages/e2bcompat/ 2>&1 | grep -E '^(--- |FAIL|ok|#)|\\.go:[0-9]+'\necho \"== le SDK js lance des commandes\"\nE2B_API_URL=$A E2B_SANDBOX_URL=$A E2B_API_KEY=$K node test/e2bsdk/commande.mjs\nf2 api DELETE \"/api/keys/$KID\" >/dev/null",
+        "avant": "L'image de la machine d'essai est celle de 21.8, le worker et l'orchestrateur tournent avec les étapes 8, 10 et 18, l'adaptateur tourne avec les variables de 21.7. `node test/e2bsdk/commande.mjs` tue sa sandbox lui-même.",
+        "attendu": "Les cinq tests passent, une commande rend sa sortie et le code 0, une commande qui échoue lève une erreur avec le code 3 et son message d'erreur, les commandes s'exécutent en `user` dans `/home/user`, la commande de 70 s se termine, celle qui dépasse son délai de 5 s lève une erreur, et le temps de la première commande est mesuré.",
+        "controles": [
+          {
+            "libelle": "Les tests de `/init` et du nettoyage passent",
+            "compte": "^--- PASS: Test(InitBodyIsFresh|InitRetriesOnTransportErrorOnly|CreateKillsSandboxWhenInitFails|EnvdVersionHeaderMatches|EnvdStartIsIdempotent)\\b",
+            "min": 5,
+            "aide": "Un test manque ou échoue : lance-le seul avec `go test -run`."
+          },
+          {
+            "libelle": "Une commande réussie rend sa sortie et le code 0",
+            "compte": "^(stdout=hello|code_ok=0)$",
+            "min": 2,
+            "aide": "La sortie est vide ou le code est autre : lis le journal du processus `envd` et `Connect-Timeout-Ms`."
+          },
+          {
+            "libelle": "Une commande qui échoue lève une erreur avec son code et sa sortie d'erreur",
+            "compte": "^(code_echec=3|stderr_echec=err)$",
+            "min": 2,
+            "aide": "Le SDK n'a pas lu l'enveloppe `end` : le flux doit passer octet par octet, sans tampon."
+          },
+          {
+            "libelle": "Les commandes tournent en user dans /home/user",
+            "compte": "^(utilisateur=user|dossier=/home/user)$",
+            "min": 2,
+            "aide": "`utilisateur=root` veut dire que `defaultUser` n'est pas arrivé à `envd` : relis le corps de `/init`."
+          },
+          {
+            "libelle": "La commande de 70 s finit, celle qui dépasse son délai échoue",
+            "compte": "^(longue_70s=fin|timeout_court=erreur)$",
+            "min": 2,
+            "aide": "Une coupure à 60 s vient d'un proxy qui ferme un flux muet : le SDK demande un signe de vie toutes les 50 s, vérifie que rien ne le retarde."
+          }
+        ],
+        "mesure": {
+          "cle": "e2b_premiere_commande",
+          "nom": "De Sandbox.create() à la fin de la première commande",
+          "unite": "ms",
+          "motif": "^premiere_commande_ms=(\\d+)"
+        }
+      },
+      "question": {
+        "q": "Pourquoi l'adaptateur recalcule-t-il le `timestamp` à chaque essai de `/init`, et pourquoi tue-t-il la sandbox si `/init` échoue ?",
+        "points": [
+          "`envd` règle l'horloge d'après le `timestamp` et ignore un `/init` plus ancien que le dernier appliqué, sans erreur : un corps figé rejoué ne règle plus rien.",
+          "Sans `/init` réussi, `envd` n'a pas de jeton et laisse tout passer : rendre un `201` dans cet état ouvrirait la sandbox.",
+          "Une sandbox créée mais jamais rendue au client est invisible pour lui : sans `DELETE` elle tournerait jusqu'à son TTL.",
+          "La version lue dans `X-Envd-Version` est la version réelle ; annoncer une autre version ferait activer au SDK des fonctions absentes."
+        ]
+      },
+      "indices": [
+        "Où regarder : `recherche/25-e2b-sdk-api.md` section 6.3 (le contenu de `/init`) et section 6.4 (délais et signes de vie).",
+        "La notion : un signe de vie (`keepalive`) évite qu'un proxy coupe un flux qui ne dit rien pendant 60 s ; le SDK le demande avec `Keepalive-Ping-Interval: 50`.",
+        "Une question qui débloque : que voit le SDK quand la connexion tombe en plein flux, et quel `502` doit alors rendre le relais ?"
+      ],
+      "exemple_sortie": "== tests de l'adaptateur\n--- PASS: TestInitBodyIsFresh (0.00s)\n--- PASS: TestInitRetriesOnTransportErrorOnly (0.21s)\n--- PASS: TestCreateKillsSandboxWhenInitFails (0.00s)\n--- PASS: TestEnvdVersionHeaderMatches (0.00s)\n--- PASS: TestEnvdStartIsIdempotent (0.00s)\n== le SDK js lance des commandes\nstdout=hello\ncode_ok=0\ncode_echec=3\nstderr_echec=err\nutilisateur=user\ndossier=/home/user\nlongue_70s=fin\ntimeout_court=erreur\npremiere_commande_ms=842",
+      "exemple_rate": "== tests de l'adaptateur\n--- PASS: TestInitBodyIsFresh (0.00s)\n--- FAIL: TestInitRetriesOnTransportErrorOnly (10.02s)\n--- PASS: TestCreateKillsSandboxWhenInitFails (0.00s)\n--- PASS: TestEnvdVersionHeaderMatches (0.00s)\n--- PASS: TestEnvdStartIsIdempotent (0.00s)\nFAIL\tgithub/nallanos/fire2/internal/packages/e2bcompat\t10.5s\n== le SDK js lance des commandes\nstdout=hello\ncode_ok=0\ncode_echec=0\nstderr_echec=\nutilisateur=root\ndossier=/root\nlongue_70s=erreur\ntimeout_court=erreur\npremiere_commande_ms=842"
+    },
+    {
+      "id": "21.10",
+      "titre": "Tester la conformité du SDK en CI",
+      "minutes": 120,
+      "piece": "c.sdk",
+      "but": "Un test `TestSDKConformance` rejoue douze cas du SDK js 2.68.0 contre l'adaptateur, le vrai relais d'aperçu et le vrai `envd` lancé en local, sans VM, et un job de CI le lance à chaque PR.",
+      "pourquoi": "Le SDK change vite (trois générations de routes de création, deux variables d'adresse déjà dépréciées, recherche 25 section 9) et `envd` publie ses versions sans étiquette publique. Une compatibilité sans test se casse au prochain `npm update` sans que personne le voie. `jailer_e2e` ne la couvre pas et les runners gratuits n'offrent peut-être pas KVM (sonde de l'étape 1) : le test doit tourner sans VM.",
+      "pas": [
+        "Écris `test/e2bsdk/suite.mjs` : douze cas, chacun imprime `ok <nom>` ou `pas ok <nom> : <raison>`. Noms : `create_et_kill`, `run_stdout`, `run_code_sortie`, `run_utilisateur_dossier` (l'utilisateur attendu vient de `FIRE2_E2B_EXPECT_USER`), `arriere_plan_et_kill` (`background: true` puis `kill()` rend `true`), `stdin_sur_un_processus` (`sendStdin` sur `cat`), `fichier_ecrit_et_relu`, `fichier_absent` (`FileNotFoundError`), `liste_dossier`, `lister_et_prolonger`, `kill_inconnu` (`false`), `mauvaise_cle` (`AuthenticationError`).",
+        "Écris `test/e2bsdk/conformance_test.go` (tag `e2bsdk`, paquet `e2bsdk`). Il lance le `envd` local (`FIRE2_ENVD_BIN`, `-isnotfc -no-cgroups -port 49983`) sous `sudo -n -E` sauf si le test est déjà root : `envd` pose les groupes de l'utilisateur sur chaque processus (`spawn_unix.go:50`), ce que Linux refuse sans root. Il lance aussi une fausse API native en `httptest` (création, liste, lecture, suppression, `timeout` et `processes` qui répondent comme l'étape 8 sans rien lancer), le vrai `preview.NewHandler(cfg, resolver, dialer, next)` de 18.6 avec un faux `Resolver` et un `Dialer` qui ouvre `127.0.0.1:49983`, puis l'adaptateur en mémoire, avec `FIRE2_E2B_DEFAULT_USER` égal à `user.Current()` et `FIRE2_E2B_DEFAULT_WORKDIR` égal à un `t.TempDir()` (le `/home/user` de la VM n'existe pas sur un runner : `envd` y ferait un `chdir`, `handler.go:218`). Il exécute `node test/e2bsdk/suite.mjs` avec `FIRE2_E2B_EXPECT_USER` égal au même utilisateur, crée un sous-test par ligne (`t.Run`), échoue sur chaque `pas ok` et sur un nombre de cas inférieur à douze. Il saute avec `t.Skip` quand `FIRE2_ENVD_BIN` est vide : la CI le fournit.",
+        "Écris `TestSDKPinned` : la dépendance `e2b` de `test/e2bsdk/package.json` n'a ni `^` ni `~`, et le lockfile dit `2.68.0`. L'épinglage de `requirements.txt` est testé en 21.11. Écris `test/e2bsdk/README.md` : comment monter la version du SDK (changer l'épingle, relancer le test, lire le CHANGELOG) ; 21.11 le recopie dans `docs/E2B.md`.",
+        "Dans `.github/workflows/ci.yml` (étape 1), ajoute un job `e2b-sdk` : `actions/setup-go`, `actions/setup-node` avec `node-version: 22.19` au moins (le SDK l'exige), un cache de `~/.cache/fire2/envd` indexé sur `hashFiles('rootfs/envd.lock')`, `npm ci --prefix test/e2bsdk`, `rootfs/fetch-envd.sh`, puis `go test -tags e2bsdk -count=1 -v ./test/e2bsdk/`. Les runners GitHub ont `sudo` sans mot de passe. Ne rends pas le job obligatoire avant dix passages verts de suite.",
+        "Contre-épreuve à la main : dans `server.go`, retire `envdAccessToken` de la réponse de création, relance le test (plusieurs cas doivent passer au rouge), puis remets-le. Refais avec `x-next-token` renommé."
+      ],
+      "ou": [
+        {
+          "nom": "test/divergence/main_test.go:1",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/test/divergence/main_test.go#L1",
+          "note": "comment un banc de test de l'étape 1 est monté et filtré par tag"
+        },
+        {
+          "nom": "e2b js-sdk/CHANGELOG.md:170",
+          "url": "https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/packages/js-sdk/CHANGELOG.md#L170",
+          "note": "la dépréciation de `E2B_API_URL` et `E2B_SANDBOX_URL` : à surveiller à chaque montée"
+        },
+        {
+          "nom": "e2b envd main.go:80",
+          "url": "https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/main.go#L80",
+          "note": "les drapeaux pour lancer `envd` sur une machine ordinaire"
+        },
+        {
+          "nom": "e2b envd internal/services/process/handler/spawn_unix.go:50",
+          "url": "https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/internal/services/process/handler/spawn_unix.go#L50",
+          "note": "les identifiants et groupes posés sur chaque processus : il faut root"
+        }
+      ],
+      "deps": [
+        "21.9"
+      ],
+      "notions": [
+        "envd",
+        "epingler",
+        "sdk_e2b"
+      ],
+      "apres": "Chaque PR rejoue douze cas du vrai SDK contre l'adaptateur et le vrai `envd`, sans VM, et un SDK ou un `envd` qui change ne passe plus inaperçu.",
+      "preuve": {
+        "commandes": "echo \"== SDK et envd épinglés\"\nnpm ci --silent --prefix test/e2bsdk 2>&1 | tail -3\nE=$(bash rootfs/fetch-envd.sh \"$HOME/.cache/fire2/envd\")\necho \"envd_epingle=$([ \"$(\"$E\" -version)\" = \"$(sed -n 's/^version=//p' rootfs/envd.lock)\" ] && echo oui || echo non)\"\necho \"== douze cas du SDK, sans VM\"\nFIRE2_ENVD_BIN=\"$E\" go test -tags e2bsdk -count=1 -v -run '^(TestSDKConformance|TestSDKPinned)$' ./test/e2bsdk/ 2>&1 | grep -E '^[[:space:]]*--- (PASS|FAIL|SKIP)|^(ok|FAIL|#)[[:space:]]|\\.go:[0-9]+'",
+        "avant": "Node 22.19 ou plus, npm, Go, `sudo` sans mot de passe (`sudo -n true`) et l'accès à Internet (pour `fetch-envd.sh` la première fois). Ni orchestrateur, ni worker, ni KVM : tout tourne en local.",
+        "attendu": "`envd` affiche sa version, les deux tests passent, les douze sous-tests de `TestSDKConformance` sont en `PASS` sans `FAIL` ni `SKIP`, et le paquet se termine par `ok`.",
+        "controles": [
+          {
+            "libelle": "L'envd local est celui qui est épinglé dans le lock",
+            "motif": "^envd_epingle=oui$",
+            "aide": "`fetch-envd.sh` n'a rien imprimé de lançable ou la version diffère du lock : lis son message d'erreur (somme différente, réseau)."
+          },
+          {
+            "libelle": "Douze cas du SDK passent",
+            "compte": "^[ \\t]+--- PASS: TestSDKConformance/",
+            "min": 12,
+            "aide": "Un cas manque : le script `suite.mjs` est mort tôt, ou un cas est en `pas ok`."
+          },
+          {
+            "libelle": "Aucun test échoué ni sauté",
+            "absent": "^[ \\t]*--- (FAIL|SKIP)",
+            "aide": "Un `SKIP` veut dire que `FIRE2_ENVD_BIN` était vide ou que `node` manque ; un `FAIL` nomme le cas et sa raison (`chdir` ou `setgroups` : `sudo` manque ou le dossier par défaut n'existe pas)."
+          },
+          {
+            "libelle": "Les tests parents passent, dont l'épinglage du SDK",
+            "compte": "^--- PASS: (TestSDKConformance|TestSDKPinned) \\(",
+            "min": 2,
+            "aide": "`TestSDKPinned` échoue si le `package.json` a un `^`."
+          },
+          {
+            "libelle": "Le paquet se termine par ok",
+            "motif": "^ok[ \\t]",
+            "aide": "Le paquet n'a pas compilé avec `-tags e2bsdk` : lance `go vet -tags e2bsdk ./test/e2bsdk/`."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi tester contre un `envd` lancé en local plutôt que contre une vraie sandbox, et qu'est-ce que ce test ne prouve pas ?",
+        "points": [
+          "Les runners gratuits n'ont pas forcément KVM, et un test qui exige une VM ne tournerait pas à chaque PR.",
+          "Le SDK, l'adaptateur, le relais d'aperçu et `envd` sont les vrais : ce qui peut casser en montant une version est couvert.",
+          "Il ne prouve rien sur l'image, l'agent, le tunnel vsock ou le worker : c'est le travail de `jailer_e2e` et de la preuve de 21.9.",
+          "Le temps de démarrage et la mémoire d'`envd` dans une VM ne se mesurent pas ici."
+        ]
+      },
+      "indices": [
+        "Où regarder : `test/divergence/main_test.go` (tags, bancs sans VM) et `.github/workflows/ci.yml` de l'étape 1.",
+        "La notion : épingler une version rend un changement volontaire ; un test de conformité dit ce qui casse quand tu la changes.",
+        "Une question qui débloque : que doit faire le test si `suite.mjs` imprime onze lignes au lieu de douze ?"
+      ],
+      "exemple_sortie": "== SDK et envd épinglés\nenvd_epingle=oui\n== douze cas du SDK, sans VM\n    --- PASS: TestSDKConformance/create_et_kill (0.31s)\n    --- PASS: TestSDKConformance/run_stdout (0.12s)\n    --- PASS: TestSDKConformance/run_code_sortie (0.10s)\n    --- PASS: TestSDKConformance/run_utilisateur_dossier (0.09s)\n    --- PASS: TestSDKConformance/arriere_plan_et_kill (0.24s)\n    --- PASS: TestSDKConformance/stdin_sur_un_processus (0.15s)\n    --- PASS: TestSDKConformance/fichier_ecrit_et_relu (0.08s)\n    --- PASS: TestSDKConformance/fichier_absent (0.05s)\n    --- PASS: TestSDKConformance/liste_dossier (0.06s)\n    --- PASS: TestSDKConformance/lister_et_prolonger (0.09s)\n    --- PASS: TestSDKConformance/kill_inconnu (0.02s)\n    --- PASS: TestSDKConformance/mauvaise_cle (0.02s)\n--- PASS: TestSDKConformance (2.10s)\n--- PASS: TestSDKPinned (0.00s)\nok  \tgithub/nallanos/fire2/test/e2bsdk\t2.412s",
+      "exemple_rate": "== SDK et envd épinglés\nenvd_epingle=oui\n== douze cas du SDK, sans VM\n    --- PASS: TestSDKConformance/create_et_kill (0.31s)\n    --- FAIL: TestSDKConformance/run_stdout (0.12s)\n    --- SKIP: TestSDKConformance/fichier_absent (0.00s)\n--- FAIL: TestSDKConformance (1.10s)\n--- PASS: TestSDKPinned (0.00s)\nFAIL\tgithub/nallanos/fire2/test/e2bsdk\t1.412s"
+    },
+    {
+      "id": "21.11",
+      "titre": "Démo : l'exemple du SDK tourne sur fire2",
+      "minutes": 120,
+      "piece": "f.docs",
+      "but": "`docs/E2B.md` dit comment pointer le SDK vers fire2, quelles versions sont testées et ce qui n'est pas couvert (liste générée et testée) ; l'exemple de démarrage du SDK, en js et en Python, tourne sans changement sur fire2.",
+      "pourquoi": "Une compatibilité partielle sans liste publique ment par omission : le SDK sait faire `pause()` et `getHost()`, fire2 pas ou pas pareil, et un `501` qui surgit en production est une surprise. Les deux variables d'adresse du SDK sont dépréciées et seront retirées à la prochaine version majeure (`connectionConfig.ts:77`) : le plan de repli doit être écrit avant d'en avoir besoin.",
+      "pas": [
+        "Dans `coverage.go` (21.6), complète la table : chaque route de `routes.txt` y est `supported` ou `through envd` ; les routes d'`envd` relayées sont `through envd` ; pause, snapshots, fork, métriques, réseau, volumes, templates, secrets et webhooks sont `not supported` avec leur raison, de même que les champs de création refusés en 21.5 (`metadata`, `volumeMounts`, `network`, `iam`, `mcp`, `autoPause`, `autoResume`) ; `cpuCount` et `memoryMB` sont listés avec leurs bornes. Ajoute la sous-commande `fire2-e2b coverage` qui imprime la table en markdown. Écris `TestCoverageDocIsCurrent` (la section de `docs/E2B.md` entre `<!-- coverage:start -->` et `<!-- coverage:end -->` égale cette sortie) et `TestEverySDKRouteIsCovered` (chaque ligne de `test/e2bsdk/routes.txt` est dans la table, ni `not supported` ni absente).",
+        "Écris `docs/E2B.md` en anglais, comme `docs/ARCHITECTURE.md` : comment pointer le SDK (les deux adresses et la clé), les versions testées (SDK js et Python 2.68.0, `envd` 0.14.0 lues dans `rootfs/envd.lock`), la section générée, les écarts à connaître (`allow_internet_access` absent veut dire fermé alors qu'il est ouvert chez E2B, `diskSizeMB` à 0, identifiants de 32 hexadécimaux, `metadata` refusé, pas de limites cgroup dans `envd` à cause de `-no-cgroups`, `getHost()` rend une adresse d'aperçu qui exige un jeton que le SDK n'ajoute pas), la sécurité (l'adaptateur détient le secret d'aperçu, il écoute sur `127.0.0.1` par défaut), la note de montée de version recopiée de `test/e2bsdk/README.md`, une ligne qui dit que le SDK Python n'est testé que sur l'exemple de démarrage, et le repli si les deux variables disparaissent : adaptateur sur `api.<domaine>` et `*.<domaine>` en HTTPS avec un certificat joker (non essayé ici).",
+        "Ajoute au README de fire2 une ligne vers `docs/E2B.md`, marquée expérimentale. Si `docs/NOT.md` existe (étape 17), remplace la ligne « pas de compatibilité avec l'API d'E2B » par « adaptateur expérimental, voir `docs/E2B.md` » en gardant ses garanties : pas de promesse de suivre les versions du SDK.",
+        "Copie dans `test/e2bsdk/demarrage.mjs` le bloc `ts` de l'exemple du README du SDK js (`packages/js-sdk/README.md:40`, quatre lignes avec `import { Sandbox } from 'e2b'`), et dans `test/e2bsdk/demarrage.py` le bloc Python du README d'E2B (`with Sandbox.create() as sandbox:`), sans y changer une lettre. Écris `test/e2bsdk/requirements.txt` avec `e2b==2.68.0` (Python 3.11 ou plus), ajoute `TestPythonPinned` à `test/e2bsdk/` (le `requirements.txt` épingle `e2b` avec `==`), puis `python3 -m venv test/e2bsdk/.venv` et `test/e2bsdk/.venv/bin/pip install -r test/e2bsdk/requirements.txt` ; ajoute `.venv/` à `.gitignore`.",
+        "Lance la preuve. Elle supprime les sandboxes nées pendant qu'elle tournait. Ouvre une PR : le job `e2b-sdk` de 21.10 doit rester vert."
+      ],
+      "ou": [
+        {
+          "nom": "e2b js-sdk/README.md:40",
+          "url": "https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/packages/js-sdk/README.md#L40",
+          "note": "l'exemple de démarrage du SDK js"
+        },
+        {
+          "nom": "e2b js-sdk/src/connectionConfig.ts:77",
+          "url": "https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/packages/js-sdk/src/connectionConfig.ts#L77",
+          "note": "la dépréciation de `apiUrl` et `E2B_API_URL` (et `sandboxUrl` plus bas)"
+        },
+        {
+          "nom": "docs/ARCHITECTURE.md:39",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L39",
+          "note": "le style de la doc de fire2 : anglais, tableaux, un fait par ligne"
+        }
+      ],
+      "deps": [
+        "21.10"
+      ],
+      "notions": [
+        "sdk_e2b",
+        "epingler",
+        "plans"
+      ],
+      "prediction": "L'exemple js du SDK ne contient pas de `kill()`. Combien de sandboxes restent après son exécution : 0, 1 ou plusieurs ? Qui les supprime, et quand ?",
+      "demo": "Avec `E2B_API_URL`, `E2B_SANDBOX_URL` et `E2B_API_KEY` posés, l'exemple de démarrage du SDK js (copié du README, sans changement) puis le même en Python affichent `Hello from E2B!` depuis une sandbox fire2, une mauvaise clé est refusée, et tout est supprimé (`residu=0`).",
+      "apres": "Un programme écrit pour le SDK E2B tourne sur fire2 avec deux adresses et une clé, et une page publique dit ce qui ne marche pas.",
+      "preuve": {
+        "commandes": "A=${FIRE2_E2B_URL:-http://127.0.0.1:3100}\nR=$(f2 api POST /api/keys '{\"name\":\"e2b-quest\"}' | grep -v '^http=')\nK=$(jq -r '.key // empty' <<<\"$R\"); KID=$(jq -r '.id // empty' <<<\"$R\")\nids() { f2 api GET /api/sandboxes | grep -v '^http=' | jq -r '.[].id' | sort; }\nf2 inv avant >/dev/null\nAVANT=$(ids)\necho \"== la liste du non-couvert est à jour\"\ngo test -count=1 -v -run '^(TestCoverageDocIsCurrent|TestEverySDKRouteIsCovered)$' ./internal/packages/e2bcompat/ 2>&1 | grep -E '^(--- |FAIL|ok|#)|\\.go:[0-9]+'\ngo test -tags e2bsdk -count=1 -v -run '^TestPythonPinned$' ./test/e2bsdk/ 2>&1 | grep -E '^(--- |FAIL|ok|#)|\\.go:[0-9]+'\necho \"== exemple du README du SDK js, sans changement\"\nawk 'f&&/^[`][`][`]$/{exit} /^[`][`][`]ts$/{f=1;next} f' test/e2bsdk/node_modules/e2b/README.md | diff -q - test/e2bsdk/demarrage.mjs >/dev/null && echo \"exemple_js_identique=oui\" || echo \"exemple_js_identique=non\"\nexport E2B_API_URL=$A E2B_SANDBOX_URL=$A E2B_API_KEY=$K\nnode test/e2bsdk/demarrage.mjs\necho \"== le même exemple en Python\"\ntest/e2bsdk/.venv/bin/python test/e2bsdk/demarrage.py\necho \"== mauvaise clé\"\necho \"mauvaise_cle_refusee=$(E2B_API_KEY=pas-une-cle node test/e2bsdk/demarrage.mjs 2>&1 | grep -q 'Unauthorized, please check your credentials' && echo oui || echo non)\"\necho \"== nettoyage\"\nfor s in $(comm -13 <(echo \"$AVANT\") <(ids)); do f2 rm \"$s\"; done\nf2 api DELETE \"/api/keys/$KID\" >/dev/null\nsleep 3\nf2 inv apres | tail -1",
+        "avant": "Tout ce qui sert à 21.10, plus l'orchestrateur, le worker d'essai (image avec `envd`), l'adaptateur et le venv Python de la tâche. Non vérifié ici : que le paquet npm `e2b` contient son `README.md` (la comparaison s'y appuie ; sinon compare avec le fichier du dépôt d'E2B à la même version).",
+        "attendu": "Les deux tests de la liste passent, l'exemple js est identique à celui du README, js et Python affichent `Hello from E2B!` depuis une sandbox fire2, une mauvaise clé est refusée par un message du SDK, et la dernière ligne est `residu=0`.",
+        "controles": [
+          {
+            "libelle": "La liste du non-couvert est à jour, couvre les routes relevées, et le Python est épinglé",
+            "compte": "^--- PASS: Test(CoverageDocIsCurrent|EverySDKRouteIsCovered|PythonPinned)\\b",
+            "min": 3,
+            "aide": "Régénère la section avec `fire2-e2b coverage`, ou ajoute à la table la route que `routes.txt` nomme."
+          },
+          {
+            "libelle": "L'exemple js est celui du README, sans changement",
+            "motif": "^exemple_js_identique=oui$",
+            "aide": "Tu as modifié l'exemple : la démo vaut parce qu'il ne change pas."
+          },
+          {
+            "libelle": "Le js et le Python affichent la sortie de la commande lancée dans la sandbox",
+            "compte": "^Hello from E2B!$",
+            "min": 2,
+            "aide": "Un des deux exemples n'a rien affiché : lance-le seul et lis son erreur (variables `E2B_*` exportées ?)."
+          },
+          {
+            "libelle": "Une mauvaise clé est refusée avec le message du SDK",
+            "motif": "^mauvaise_cle_refusee=oui$",
+            "aide": "L'adaptateur a accepté la fausse clé, ou n'a pas rendu un `401` que le SDK lit."
+          },
+          {
+            "libelle": "Rien ne reste sur le worker",
+            "motif": "^residu=0[ \\t]*$",
+            "aide": "`f2 inv apres` nomme ce qui n'est pas rentré : la sandbox de l'exemple js n'a pas été supprimée, ou le processus `envd` survit."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi générer la liste de ce qui n'est pas couvert depuis la table des routes, plutôt que l'écrire à la main dans la page ?",
+        "points": [
+          "Une page écrite à la main dérive : un `501` ajouté sans la mettre à jour, et la page ment.",
+          "`TestEverySDKRouteIsCovered` échoue quand le SDK ajoute un appel qui n'est dans aucune liste : tu le vois à la montée de version, pas en production.",
+          "La même table pilote le code (les `501`) et la page : un seul endroit à changer.",
+          "La page garde à la main ce qu'une table ne dit pas : les écarts de comportement, la sécurité et le repli."
+        ]
+      },
+      "indices": [
+        "Où regarder : `packages/js-sdk/README.md` vers la ligne 40 et `docs/ARCHITECTURE.md` pour le ton de la doc.",
+        "La notion : un contrat testé ne dérive pas ; la page est une sortie du programme, pas un texte à côté.",
+        "Une question qui débloque : quelle ligne de `routes.txt` ferait échouer `TestEverySDKRouteIsCovered` si le SDK 2.69 ajoutait un appel ?"
+      ],
+      "exemple_sortie": "== la liste du non-couvert est à jour\n--- PASS: TestCoverageDocIsCurrent (0.00s)\n--- PASS: TestEverySDKRouteIsCovered (0.00s)\n--- PASS: TestPythonPinned (0.00s)\n== exemple du README du SDK js, sans changement\nexemple_js_identique=oui\nHello from E2B!\n\n== le même exemple en Python\nHello from E2B!\n== mauvaise clé\nmauvaise_cle_refusee=oui\n== nettoyage\nsuppression http=202\nresidu=0",
+      "exemple_rate": "== la liste du non-couvert est à jour\n--- FAIL: TestCoverageDocIsCurrent (0.00s)\n--- PASS: TestEverySDKRouteIsCovered (0.00s)\n--- FAIL: TestPythonPinned (0.00s)\n== exemple du README du SDK js, sans changement\nexemple_js_identique=non\nHello from E2B!\n\n== le même exemple en Python\nTraceback (most recent call last):\n== mauvaise clé\nmauvaise_cle_refusee=non\n== nettoyage\nsuppression http=202\npas rentré: vm +1\nresidu=1"
+    }
+  ],
+  "notions": {
+    "sdk_e2b": {
+      "titre": "SDK E2B",
+      "texte": "La bibliothèque (`e2b` sur npm et sur pip) que les programmes importent pour créer des sandboxes chez E2B. Elle lit trois variables : `E2B_API_KEY`, `E2B_API_URL` et `E2B_SANDBOX_URL`.",
+      "lien": "https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/packages/js-sdk/README.md"
+    },
+    "plans": {
+      "titre": "Plan de contrôle et plan de données",
+      "texte": "Le plan de contrôle crée, liste et supprime les sandboxes : une API HTTP avec une clé. Le plan de données parle à ce qui tourne dans la VM (commandes, fichiers) avec un jeton propre à la sandbox."
+    },
+    "envd": {
+      "titre": "envd",
+      "texte": "Le démon qu'E2B met dans chaque VM : il lance les commandes et lit ou écrit les fichiers, en HTTP et en Connect. fire2 peut embarquer un binaire publié au lieu de réécrire ce travail.",
+      "lien": "https://github.com/e2b-dev/infra/tree/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd"
+    },
+    "connect": {
+      "titre": "Connect RPC",
+      "texte": "Des appels de procédure au-dessus de HTTP. Un appel qui rend un flux envoie des enveloppes : un octet de drapeau, quatre octets de longueur, puis du JSON ; l'enveloppe finale porte le drapeau 2.",
+      "lien": "https://connectrpc.com/docs/protocol/"
+    },
+    "epingler": {
+      "titre": "Épingler une version",
+      "texte": "Écrire la version exacte (`2.68.0`, sans `^`) ou la somme de contrôle d'un binaire, pour qu'une mise à jour soit un commit voulu et non un hasard de l'installation."
+    },
+    "cle_api": {
+      "titre": "Clé d'API",
+      "texte": "Une longue chaîne secrète qu'un programme envoie dans un en-tête pour s'identifier. L'API n'en garde qu'une empreinte et peut la révoquer seule, sans toucher au mot de passe."
+    },
+    "hmac": {
+      "titre": "HMAC",
+      "texte": "Une signature faite avec un secret : seul celui qui le connaît sait fabriquer ou vérifier le jeton, et rien n'est stocké. Comparer deux signatures se fait en temps constant, avec `hmac.Equal`.",
+      "lien": "https://pkg.go.dev/crypto/hmac"
+    },
+    "reverseproxy": {
+      "titre": "Reverse proxy",
+      "texte": "Un serveur HTTP qui reçoit une requête, la renvoie à un autre serveur et rend la réponse. En Go, `httputil.ReverseProxy` le fait, et un `Transport` choisit comment joindre l'autre serveur."
+    },
+    "hostheader": {
+      "titre": "En-tête Host",
+      "texte": "La requête HTTP dit à quel nom elle s'adresse. Un serveur peut router d'après ce nom : l'aperçu de l'étape 18 lit `<port>-<id>.<domaine>` pour trouver la sandbox."
+    },
+    "rss": {
+      "titre": "Mémoire résidente (RSS)",
+      "texte": "La part de la mémoire d'un processus qui est vraiment en mémoire vive. Sous Linux, `VmRSS` dans `/proc/<pid>/status`."
+    },
+    "keepalive": {
+      "titre": "Signe de vie",
+      "texte": "Un message envoyé à intervalle régulier sur une connexion silencieuse pour qu'un proxy ne la coupe pas. Le SDK demande `Keepalive-Ping-Interval: 50` (secondes) et `envd` répond par un événement `keepalive`."
+    },
+    "mmds": {
+      "titre": "MMDS",
+      "texte": "Le service de métadonnées de Firecracker : la VM y lit des données que l'hôte y a posées. `envd` l'interroge au démarrage, sauf avec `-isnotfc`."
+    },
+    "pty": {
+      "titre": "Pseudo-terminal (PTY)",
+      "texte": "Un faux terminal qui permet de lancer un programme interactif (un shell, un éditeur) avec ses couleurs et sa taille d'écran. `envd` en offre un, l'agent de fire2 pas encore."
+    }
+  }
+}

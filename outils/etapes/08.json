@@ -1,0 +1,1238 @@
+{
+  "id": "8",
+  "titre": "Exec en flux et processus de fond",
+  "court": "Flux",
+  "scene": "requete",
+  "pourquoi": "Aujourd'hui un `exec` attend la fin de la commande, plafonnée à 4 minutes (`execTimeout`, `client.go:82`), garde toute sa sortie en mémoire et tue la commande quand le client part (`grpc_server.go:53`). Le worker ferme l'entrée standard juste après le démarrage (`CloseSend`, `client.go:382`). Un serveur de dev ne peut donc pas vivre pendant que l'agent de dev travaille, et les fichiers (étape 10) comme la pause (étape 13) supposent un processus qui survit au client.",
+  "capacite": "fire2 lance un processus de fond dans une sandbox, rend un identifiant, laisse relire sa sortie par curseur après une coupure du client, accepte son entrée, tue tout son groupe et le suit en direct sans plafond de 4 minutes.",
+  "arret": "Après 8.8, l'API lance, relit et tue un processus de fond avec curl ; le flux en direct vient avec 8.10, les outils MCP avec 8.12 et le client en ligne de commande avec 8.13.",
+  "taches": [
+    {
+      "id": "8.1",
+      "titre": "Écrire le contrat de l'agent en proto",
+      "minutes": 60,
+      "piece": "v.exec",
+      "deps": [
+        "etape:7"
+      ],
+      "but": "`proto/agent/v1/agent.proto` décrit les appels de processus de fond et `GetInfo`, le code généré compile, et l'agent annonce son niveau d'API et ses capacités. Les autres appels répondent `Unimplemented` pour l'instant.",
+      "pourquoi": "L'agent vit dans l'image disque : un worker récent peut parler à une VM dont l'agent est ancien, et rien ne le dit avant l'appel (le proto n'a qu'un appel, `Exec`, à la ligne 8). Écrire le contrat d'abord fixe les noms que le worker, l'API et le client reprendront tels quels.",
+      "pas": [
+        "Dans `proto/agent/v1/agent.proto`, ajoute les messages et les appels : `GetInfo`, `StartProcess`, `ListProcesses`, `SignalProcess`, `ReadLog`, `FollowLog` (flux du serveur vers le client) et `WriteStdin`. Un processus a un `id` (texte, choisi par le client sinon généré), une `tag`, un `state` (`running`, `exited` ou `lost`), un `exit_code`, un `signal` et un `exit_known`.",
+        "Fixe dans le contrat les choix de la suite : le curseur est un nombre d'octets (`uint64`) et chaque réponse de `ReadLog` rend `next` ; `StartProcess` porte `args`, `env`, `cwd`, `user`, `timeout_s` et `open_stdin` ; `SignalProcess` signale le groupe sauf si `only_leader` est vrai ; `GetInfo` rend `agent_version`, `api_level` et `capabilities`.",
+        "Règles du fichier : jamais de numéro de champ réutilisé, `reserved 1;` dans `ExecStart` (le champ 1 manque déjà), aucun champ obligatoire, et le défaut de chaque champ ajouté garde l'ancien comportement. Écris au-dessus de chaque appel un commentaire : qui l'appelle, et ce qui arrive si le client part.",
+        "Lance `make proto` (il installe protoc et les greffons sous `.tools/`, versions épinglées dans le `Makefile`), puis `go build ./...`. Seuls les fichiers de `gen/agent/v1` changent.",
+        "Écris d'abord `TestGetInfoAnnouncesTheAPILevel` dans `internal/packages/agent/grpc_server_test.go` avec `newTestClient` : `api_level` vaut au moins 1 et `capabilities` contient `exec`. Vois-le échouer, puis ajoute `GetInfo` dans `grpc_server.go`. Il ne liste que ce qui marche : chaque tâche suivante ajoute son nom (`process.detach`, `process.signal.group`, `process.log`, `process.follow`, `process.adopt`, `process.stdin`)."
+      ],
+      "ou": [
+        {
+          "nom": "proto/agent/v1/agent.proto:8",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/proto/agent/v1/agent.proto#L8",
+          "note": "le seul appel d'aujourd'hui, `Exec`"
+        },
+        {
+          "nom": "proto/agent/v1/agent.proto:11",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/proto/agent/v1/agent.proto#L11",
+          "note": "le message `ExecStart` : le champ 1 a disparu"
+        },
+        {
+          "nom": "Makefile:35",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/Makefile#L35",
+          "note": "la cible `proto` et les versions de protoc"
+        },
+        {
+          "nom": "internal/packages/agent/grpc_server_test.go:24",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/agent/grpc_server_test.go#L24",
+          "note": "`newTestClient` : le vrai serveur gRPC sans réseau"
+        }
+      ],
+      "notions": [
+        "proto",
+        "idempotence"
+      ],
+      "preuve": {
+        "commandes": "echo \"== GetInfo\"\ngo test -count=1 -v -run '^(TestGetInfoAnnouncesTheAPILevel)$' ./internal/packages/agent/ 2>&1 | grep -E '^(--- |ok|FAIL|panic)'\necho \"== appels générés\"\nn=$(grep -cE 'func \\(c \\*agentServiceClient\\) (GetInfo|StartProcess|ListProcesses|SignalProcess|ReadLog|FollowLog|WriteStdin)\\(' gen/agent/v1/agent_grpc.pb.go); echo \"appels_generes=$n\"\necho \"== compilation\"\ngo build ./... 2>&1 | tail -5; echo \"build_exit=${PIPESTATUS[0]}\"",
+        "attendu": "Le test de `GetInfo` passe, le client généré a les sept appels du contrat, et tout le dépôt compile.",
+        "controles": [
+          {
+            "libelle": "le test de `GetInfo` passe",
+            "motif": "^--- PASS: TestGetInfoAnnouncesTheAPILevel\\b",
+            "aide": "Le test manque ou échoue : relis le message du `FAIL` juste au-dessus."
+          },
+          {
+            "libelle": "le paquet agent est ok",
+            "motif": "^ok[ \\t]+\\S*packages/agent\\b",
+            "aide": "Le paquet ne dit pas ok : lis la première ligne FAIL au-dessus."
+          },
+          {
+            "libelle": "le client généré porte les sept appels",
+            "motif": "^appels_generes=7$",
+            "aide": "Il en manque : relance `make proto` après avoir corrigé le proto."
+          },
+          {
+            "libelle": "tout le dépôt compile",
+            "motif": "^build_exit=0$",
+            "aide": "Un fichier généré ne correspond plus au code qui l'appelle : lis l'erreur de `go build`."
+          },
+          {
+            "libelle": "aucun test ne tombe, aucun panic",
+            "absent": "^--- FAIL|^FAIL|panic:|\\[build failed\\]"
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi `GetInfo` rend-il une liste de capacités en plus d'un numéro de version ?",
+        "points": [
+          "Un numéro dit « plus récent que », pas « a cette fonction » : une version intermédiaire peut exister sans elle.",
+          "Le worker peut refuser avec un message d'action (reconstruis l'image) avant de lancer quoi que ce soit.",
+          "Une capacité s'ajoute au moment où la fonction marche, jamais avant."
+        ]
+      },
+      "indices": [
+        "`proto/agent/v1/agent.proto` et la cible `proto` du `Makefile` : lis les versions épinglées de protoc.",
+        "Dans un fichier proto, un numéro de champ retiré se déclare `reserved` pour que personne ne le réutilise.",
+        "Que répond l'agent d'une image ancienne à `GetInfo` ? Que doit faire le worker dans ce cas ?"
+      ],
+      "apres": "Le proto décrit sept appels de plus et l'agent dit ce qu'il sait faire : le worker pourra refuser une image trop ancienne avec un message clair.",
+      "exemple_sortie": "== GetInfo\n--- PASS: TestGetInfoAnnouncesTheAPILevel (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/agent\t0.412s\n== appels générés\nappels_generes=7\n== compilation\nbuild_exit=0",
+      "exemple_rate": "== GetInfo\n--- FAIL: TestGetInfoAnnouncesTheAPILevel (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/agent\t0.020s\n== appels générés\nappels_generes=0\n== compilation\nbuild_exit=1"
+    },
+    {
+      "id": "8.2",
+      "titre": "Lancer un processus de fond qui garde son code",
+      "minutes": 90,
+      "piece": "v.exec",
+      "deps": [
+        "8.1"
+      ],
+      "but": "`StartProcess` lance la commande dans son propre groupe de processus, sans attendre ses sorties, rend un `id` et un pid ; `ListProcesses` la montre ; quand elle finit, son code de sortie est gardé.",
+      "pourquoi": "Aujourd'hui `cmd.Run()` attend la commande et la copie de ses tuyaux (`service.go:61`), et `exec.CommandContext` la tue avec le flux (`service.go:45`) : un serveur de dev ne peut pas vivre plus longtemps que l'appel qui l'a lancé.",
+      "pas": [
+        "Écris d'abord les trois tests (noms exacts ci-dessous), vois-les échouer. `TestStartProcessIsIdempotentAndListed` : démarre `sh -c 'echo hi; exit 3'` avec l'id `job1`, attends l'état `exited` par `ListProcesses`, vérifie `exit_code` 3 ; un second `StartProcess` avec le même id rend le même pid et ne lance rien. `TestStartedProcessOutlivesTheCallerContext` : annule le contexte de l'appel, `sleep 30` vit encore. `TestStartRefusesAnIdThatIsAPath` : `../x`, `a/b` et un id vide sont refusés en `InvalidArgument` ou remplacés par un id généré (vide seulement).",
+        "Crée `internal/packages/agent/process.go` : une table des processus (map et mutex) avec id, tag, pid, pgid, état, code, heures. Chaque processus part d'un `exec.Cmd` avec `SysProcAttr{Setpgid: true}` et sans `CommandContext` : le contexte de l'appel ne doit pas le tuer.",
+        "Sortie : ouvre `<dossier d'état>/<id>/out.log` en `O_APPEND` et donne ce même `*os.File` à `cmd.Stdout` et `cmd.Stderr`. `os/exec` ne crée alors ni tuyau ni goroutine de copie, donc rien n'attend la fermeture d'un tuyau tenu par un petit-enfant. Le dossier d'état vient de `FIRE2_AGENT_STATE_DIR`, par défaut `/var/lib/fire2/proc`, créé au premier `StartProcess` (pas dans `NewAgentService`, qui n'a pas d'argument : `newTestClient` l'appelle ainsi). Les tests le règlent avec `t.Setenv(\"FIRE2_AGENT_STATE_DIR\", t.TempDir())`. Il est sur le disque, pas dans `/tmp` ni `/run`, qui sont des tmpfs donc de la RAM. stdout et stderr arrivent mélangés dans l'ordre d'écriture : c'est voulu, les outils d'agent veulent un flux fusionné.",
+        "Une goroutine par processus appelle `cmd.Wait()`, puis note l'état, le code (`ProcessState.ExitCode()`, et le signal si le processus est mort tué) et l'heure. Lis le code dans `ProcessState`, pas dans l'erreur de `Wait`.",
+        "`StartProcess` reprend les contrôles de l'exec (`CheckInputCommandContext`, `cwd` par défaut `/home/user`), génère un id (`p-` et 8 caractères aléatoires) si le client n'en donne pas, et rend l'existant si l'id existe. Branche `ListProcesses`, ajoute `process.detach` à `GetInfo`, puis lance tout le paquet : les tests `TestGRPCExec*` doivent rester verts."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/agent/service.go:61",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/agent/service.go#L61",
+          "note": "`cmd.Run()` : attend la commande et la copie des sorties"
+        },
+        {
+          "nom": "internal/packages/agent/service.go:45",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/agent/service.go#L45",
+          "note": "`exec.CommandContext` : la commande meurt avec le contexte"
+        },
+        {
+          "nom": "internal/packages/agent/state.go:13",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/agent/state.go#L13",
+          "note": "le `cwd` par défaut"
+        },
+        {
+          "nom": "cmd/agent/init.go:68",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/agent/init.go#L68",
+          "note": "les tmpfs de `/run` et `/tmp` : pas pour un journal"
+        }
+      ],
+      "notions": [
+        "groupe",
+        "idempotence"
+      ],
+      "prediction": "Une commande lancée par `sh -c 'sleep 5 & echo go'` garde-t-elle son appel ouvert 5 secondes avec ta table de processus ? Pourquoi `cmd.Run()` le faisait ?",
+      "preuve": {
+        "commandes": "echo \"== processus de fond\"\ngo test -count=1 -v -run '^(TestStartProcessIsIdempotentAndListed|TestStartedProcessOutlivesTheCallerContext|TestStartRefusesAnIdThatIsAPath|TestGRPCExecEcho)$' ./internal/packages/agent/ 2>&1 | grep -E '^(--- |ok|FAIL|panic)'",
+        "attendu": "Les trois nouveaux tests passent et l'exec d'avant (`TestGRPCExecEcho`) passe encore : le chemin court n'a pas bougé.",
+        "controles": [
+          {
+            "libelle": "le même id ne lance qu'un processus et le code 3 est gardé",
+            "motif": "^--- PASS: TestStartProcessIsIdempotentAndListed\\b",
+            "aide": "L'état `exited` ou le code manque : lis la boucle d'attente du test."
+          },
+          {
+            "libelle": "le processus survit à l'annulation de l'appel",
+            "motif": "^--- PASS: TestStartedProcessOutlivesTheCallerContext\\b",
+            "aide": "Il meurt avec le contexte : cherche un `CommandContext` resté dans le chemin de `StartProcess`."
+          },
+          {
+            "libelle": "les trois tests de processus et le test de régression passent",
+            "compte": "^--- PASS: (TestStartProcessIsIdempotentAndListed|TestStartedProcessOutlivesTheCallerContext|TestStartRefusesAnIdThatIsAPath|TestGRPCExecEcho)\\b",
+            "min": 4,
+            "aide": "Un des quatre manque ou est sauté."
+          },
+          {
+            "libelle": "le paquet agent est ok",
+            "motif": "^ok[ \\t]+\\S*packages/agent\\b",
+            "aide": "Le paquet ne dit pas ok : lis la première ligne FAIL au-dessus."
+          },
+          {
+            "libelle": "aucun test ne tombe, aucun panic",
+            "absent": "^--- FAIL|^FAIL|panic:|\\[build failed\\]"
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi donner à la commande un fichier ouvert plutôt qu'un tuyau lu par l'agent ?",
+        "points": [
+          "Avec un tuyau, quelqu'un doit lire en continu, et `Wait` attend que tous les écrivains (petits-enfants compris) ferment : un serveur lancé par un script bloque l'appel.",
+          "Avec un fichier, la commande écrit seule : si l'agent meurt, elle ne reçoit pas `SIGPIPE`.",
+          "Le coût : une seule sortie mélangée, et un plafond de taille à poser autrement (tâche 8.4)."
+        ]
+      },
+      "indices": [
+        "`internal/packages/agent/service.go` lignes 45 à 61, et le §11.1 de la recherche sur `Run` et les tuyaux d'un petit-enfant.",
+        "`Setpgid` fait de la commande le chef d'un nouveau groupe ; un `*os.File` donné à `cmd.Stdout` est transmis tel quel, sans goroutine.",
+        "Qui possède le processus quand l'appel gRPC se termine ? Où est écrit ce qui reste vrai après lui ?"
+      ],
+      "apres": "L'agent sait lancer une commande qui lui survit : elle a un id, un groupe à elle, un journal sur disque et un code de sortie gardé.",
+      "exemple_sortie": "== processus de fond\n--- PASS: TestStartProcessIsIdempotentAndListed (0.31s)\n--- PASS: TestStartedProcessOutlivesTheCallerContext (0.31s)\n--- PASS: TestStartRefusesAnIdThatIsAPath (0.31s)\n--- PASS: TestGRPCExecEcho (0.31s)\nok  \tgithub/nallanos/fire2/internal/packages/agent\t0.412s",
+      "exemple_rate": "== processus de fond\n--- PASS: TestStartProcessIsIdempotentAndListed (0.31s)\n--- FAIL: TestStartedProcessOutlivesTheCallerContext (0.02s)\n--- PASS: TestStartRefusesAnIdThatIsAPath (0.00s)\n--- PASS: TestGRPCExecEcho (0.01s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/agent\t0.9s"
+    },
+    {
+      "id": "8.3",
+      "titre": "Tuer le groupe entier, sans survivant",
+      "minutes": 90,
+      "piece": "v.exec",
+      "deps": [
+        "8.2"
+      ],
+      "but": "`SignalProcess` envoie TERM, KILL, INT ou HUP au groupe du processus, et `timeout_s` tue le groupe à l'échéance. Après un kill, plus aucun membre du groupe ne vit.",
+      "pourquoi": "Aujourd'hui l'annulation ne vise que le processus direct : `npm run dev` lancé par `sh` laisse `node` vivant (aucun `Setpgid` dans `cmd/agent` ni dans `internal/packages/agent`). Un kill qui laisse `node` vivant garde le port 3000 occupé : le serveur relancé échoue.",
+      "pas": [
+        "Écris d'abord, avec un helper `groupMembers(pgid)` qui lit `/proc/*/stat`, `TestSignalKillsTheWholeGroup` : démarre `sh -c 'sleep 300 & sleep 300 & wait'`, vérifie 3 membres, envoie TERM au groupe, vérifie 0 membre en moins de 2 secondes. Vois-le échouer sans le code.",
+        "Ajoute `TestSignalLeaderOnlyLeavesTheChildren` (`only_leader` : les deux `sleep` restent, nettoie-les en fin de test), `TestSignalReachesTheGroupAfterTheLeaderEnded` (`sh -c 'sleep 300 & echo go'` : le chef est fini, le groupe vit encore, un signal le tue ; un second signal quand le groupe est vide rend `FailedPrecondition`) et `TestProcessTimeoutKillsTheGroup` (`timeout_s` 1).",
+        "Implémente `SignalProcess` : seulement `TERM`, `KILL`, `INT`, `HUP` (autre chose : `InvalidArgument`), un seul appel `unix.Kill(-pgid, sig)`, et `ESRCH` (le groupe n'existe plus) devient `FailedPrecondition`. Ne vérifie pas avant par `/proc` que le groupe est vide : le pgid d'un groupe vide peut être réutilisé entre ta vérification et l'appel. Tant qu'un membre vit, le pgid ne peut pas être réutilisé : tu peux donc signaler un groupe dont le chef est fini. Pour réduire la fenêtre, quand le chef est ramassé, scanne `/proc` : si le groupe est vide, marque le processus `exited` et refuse les signaux suivants.",
+        "`timeout_s` : un `time.AfterFunc` qui envoie TERM au groupe, puis KILL deux secondes plus tard s'il reste des membres. `0` veut dire le défaut de l'agent (3600 s, à poser en constante), avec un maximum de 86400.",
+        "Les exits distinguent le code et le signal : un processus tué rend `signal: TERM` et pas un code inventé. Écris dans le commentaire du proto la limite connue : un enfant qui appelle `setsid` sort du groupe. Ajoute `process.signal.group` à `GetInfo`."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/agent/service.go:45",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/agent/service.go#L45",
+          "note": "la commande actuelle : un seul processus, pas de groupe"
+        },
+        {
+          "nom": "internal/packages/agent/grpc_server.go:53",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/agent/grpc_server.go#L53",
+          "note": "le contexte de la commande, lié au flux gRPC"
+        },
+        {
+          "nom": "cmd/agent/init_linux.go:174",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/agent/init_linux.go#L174",
+          "note": "`reap` : l'init ramasse les orphelins après un kill"
+        }
+      ],
+      "notions": [
+        "groupe",
+        "zombie"
+      ],
+      "preuve": {
+        "commandes": "echo \"== signaux sur le groupe\"\ngo test -count=1 -v -run '^(TestSignalKillsTheWholeGroup|TestSignalLeaderOnlyLeavesTheChildren|TestSignalReachesTheGroupAfterTheLeaderEnded|TestProcessTimeoutKillsTheGroup)$' ./internal/packages/agent/ 2>&1 | grep -E '^(--- |ok|FAIL|panic)'",
+        "attendu": "Les quatre tests passent : le groupe entier meurt, `only_leader` épargne les enfants, le groupe d'un chef déjà fini reste atteignable, le délai tue le groupe.",
+        "controles": [
+          {
+            "libelle": "le kill du groupe ne laisse aucun membre",
+            "motif": "^--- PASS: TestSignalKillsTheWholeGroup\\b",
+            "aide": "Des `sleep` survivent : tu signales le pid et pas `-pgid`."
+          },
+          {
+            "libelle": "le groupe d'un chef fini reste atteignable",
+            "motif": "^--- PASS: TestSignalReachesTheGroupAfterTheLeaderEnded\\b",
+            "aide": "Tu refuses le signal quand le chef est `exited` : regarde le groupe, pas l'état du chef."
+          },
+          {
+            "libelle": "les quatre tests de signaux passent",
+            "compte": "^--- PASS: (TestSignalKillsTheWholeGroup|TestSignalLeaderOnlyLeavesTheChildren|TestSignalReachesTheGroupAfterTheLeaderEnded|TestProcessTimeoutKillsTheGroup)\\b",
+            "min": 4,
+            "aide": "Un test manque ou est sauté."
+          },
+          {
+            "libelle": "le paquet agent est ok",
+            "motif": "^ok[ \\t]+\\S*packages/agent\\b",
+            "aide": "Le paquet ne dit pas ok : lis la première ligne FAIL au-dessus."
+          },
+          {
+            "libelle": "aucun test ne tombe, aucun panic",
+            "absent": "^--- FAIL|^FAIL|panic:|\\[build failed\\]"
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi signaler `-pgid` plutôt que le pid, et quel cas échappe quand même à ce kill ?",
+        "points": [
+          "Le pid ne vise que le chef : `sh` meurt, `node` reste et garde le port.",
+          "Un groupe tient tant qu'un membre vit, donc son pgid ne peut pas être réutilisé par un autre processus.",
+          "Un enfant qui appelle `setsid` ou `setpgid` quitte le groupe : seul un cgroup par commande (`cgroup.kill`) attrape tout, hors de cette tâche."
+        ]
+      },
+      "indices": [
+        "`internal/packages/agent/service.go` ligne 45 : rien ne pose `Setpgid` ; `man 2 kill` dit ce que fait un pid négatif.",
+        "Un groupe de processus, un zombie qui répond encore à `kill(pid, 0)` : l'état `Z` de `/proc/<pid>/stat` est à ignorer dans ton helper.",
+        "Dans `/proc/<pid>/stat`, le nom du programme est entre parenthèses et peut contenir des espaces : où commence le champ 5 (le pgrp) ?"
+      ],
+      "apres": "Un kill atteint tout le groupe, même quand le chef est déjà parti, et un délai par processus existe : la commande n'est plus bornée par les 4 minutes de l'exec.",
+      "exemple_sortie": "== signaux sur le groupe\n--- PASS: TestSignalKillsTheWholeGroup (0.21s)\n--- PASS: TestSignalLeaderOnlyLeavesTheChildren (0.05s)\n--- PASS: TestSignalReachesTheGroupAfterTheLeaderEnded (0.12s)\n--- PASS: TestProcessTimeoutKillsTheGroup (1.31s)\nok  \tgithub/nallanos/fire2/internal/packages/agent\t0.412s",
+      "exemple_rate": "== signaux sur le groupe\n--- FAIL: TestSignalKillsTheWholeGroup (2.01s)\n--- PASS: TestSignalLeaderOnlyLeavesTheChildren (0.05s)\n--- FAIL: TestSignalReachesTheGroupAfterTheLeaderEnded (0.12s)\n--- PASS: TestProcessTimeoutKillsTheGroup (1.31s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/agent\t3.6s"
+    },
+    {
+      "id": "8.4",
+      "titre": "Journal borné, relu par curseur",
+      "minutes": 105,
+      "piece": "v.exec",
+      "deps": [
+        "8.3"
+      ],
+      "but": "`ReadLog` rend la suite du journal à partir d'un curseur, attend jusqu'à `wait_ms` quand il n'y a rien, et dit quand le journal est plein. Relire depuis un ancien curseur redonne les mêmes octets.",
+      "pourquoi": "Aujourd'hui le worker accumule toute la sortie en mémoire (`res.Stdout = append(...)`, `client.go:397`) : la recherche a mesuré 60 Mio en 5 s avec `yes`. Un journal borné sur le disque de la VM, avec un curseur, rend la lecture reprenable et sans doublon.",
+      "pas": [
+        "Écris d'abord le scénario du contrat, `TestLogCursorReplaysWithoutDuplicates` : démarre `sh -c 'echo one; sleep 1; echo two'`, lis avec `wait_ms` 5000 (tu reçois `one`), coupe (nouvel appel, nouveau contexte), relis depuis le dernier `next` : tu reçois `two`. `ReadLog` rend la main dès que `two` est écrit, et le passage à `exited` vient d'un `cmd.Wait` séparé : relis donc depuis le dernier `next` jusqu'à l'état `exited` (la lecture vide qui suit rend l'état et le code 0). Les morceaux mis bout à bout font `one\\ntwo\\n` exactement une fois, et relire depuis 0 après la fin redonne tout.",
+        "`ReadLog` lit `out.log` depuis `cursor`, au plus `max_bytes` (défaut 64 Kio, maximum 1 Mio), et rend `next = cursor + len(data)`. Sans donnée et processus vivant, il attend : relis la taille du fichier toutes les 50 ms jusqu'à `wait_ms` (maximum 30 s). Pas de boucle sans pause, et le contexte de l'appel arrête l'attente. Écris `TestReadLogWaitsForNewOutput` : la lecture rend la main dès que la donnée arrive, bien avant `wait_ms`.",
+        "Processus fini et curseur au bout du fichier : réponse vide avec l'état, le code et le signal. Curseur au-delà de la taille : `OutOfRange`.",
+        "Plafond : `FIRE2_AGENT_LOG_MAX` (défaut 16 Mio). N'utilise pas `RLIMIT_FSIZE` : il plafonnerait tous les fichiers de la commande et de ses enfants, et un `git clone`, un build ou une base SQLite de plus de 16 Mio échoueraient en `EFBIG`. L'agent surveille à la place la taille de `out.log` toutes les 100 ms. Au plafond, il envoie TERM au groupe puis KILL deux secondes plus tard (le chemin de `timeout_s`, tâche 8.3), et `ReadLog` met `truncated` à vrai tant que la taille du fichier a atteint le plafond. La tête du journal reste lisible. Le plafond est approximatif : la commande peut dépasser entre deux mesures. Écris `TestLogIsCappedAndTheReaderIsTold` (plafond 1 Mio, la commande est `yes` : elle est tuée, `truncated` est vrai, le fichier cesse de grandir) et `TestBigFilesOutsideTheJournalAreNotCapped` (même plafond, la commande écrit 8 Mio dans un autre fichier et finit avec le code 0).",
+        "Ajoute `process.log` à `GetInfo`. Non vérifié ici : la taille du disque de ta VM. Les 64 derniers journaux terminés (tâche 8.11) à 16 Mio font 1 Gio au pire : baisse `FIRE2_AGENT_MAX_FINISHED` ou le plafond si le disque est plus petit."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/runtime/client.go:397",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/client.go#L397",
+          "note": "l'accumulation sans borne dans le worker"
+        },
+        {
+          "nom": "internal/packages/shim/jail.go:35",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/shim/jail.go#L35",
+          "note": "le seul `RLIMIT_FSIZE` du dépôt : celui de Firecracker, pas d'une commande"
+        },
+        {
+          "nom": "internal/packages/agent/grpc_server.go:37",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/agent/grpc_server.go#L37",
+          "note": "`Exec` : la sortie part en messages, aucune n'est gardée"
+        },
+        {
+          "nom": "cmd/agent/init.go:69",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/agent/init.go#L69",
+          "note": "`/tmp` est un tmpfs : le journal va ailleurs"
+        }
+      ],
+      "notions": [
+        "curseur",
+        "longpoll"
+      ],
+      "prediction": "Un `git clone` dont le fichier pack fait 100 Mio tourne dans une sandbox dont le journal est plafonné à 16 Mio. Un plafond posé avec `RLIMIT_FSIZE` sur la commande le laisse-t-il finir ? Parie, puis écris `TestBigFilesOutsideTheJournalAreNotCapped`.",
+      "preuve": {
+        "commandes": "echo \"== journal et curseur\"\ngo test -count=1 -v -run '^(TestLogCursorReplaysWithoutDuplicates|TestReadLogWaitsForNewOutput|TestLogIsCappedAndTheReaderIsTold|TestBigFilesOutsideTheJournalAreNotCapped)$' ./internal/packages/agent/ 2>&1 | grep -E '^(--- |ok|FAIL|panic)'",
+        "attendu": "Les quatre tests passent : la reprise par curseur donne chaque octet une fois, la lecture attend la donnée sans boucle, le plafond est annoncé, et un gros fichier hors du journal n'est pas plafonné.",
+        "controles": [
+          {
+            "libelle": "la reprise par curseur ne duplique rien",
+            "motif": "^--- PASS: TestLogCursorReplaysWithoutDuplicates\\b",
+            "aide": "Tu rends `next` calculé sur le texte lu, pas sur la position dans le fichier : compte les octets."
+          },
+          {
+            "libelle": "la lecture attend la donnée et rend la main dès son arrivée",
+            "motif": "^--- PASS: TestReadLogWaitsForNewOutput\\b",
+            "aide": "La lecture rend vide tout de suite ou attend toute la durée : relis la boucle de 50 ms."
+          },
+          {
+            "libelle": "le journal plein est signalé et la commande arrêtée",
+            "motif": "^--- PASS: TestLogIsCappedAndTheReaderIsTold\\b",
+            "aide": "`truncated` reste faux ou la commande ne s'arrête pas : compare la taille du fichier au plafond."
+          },
+          {
+            "libelle": "un gros fichier hors du journal n'est pas plafonné",
+            "motif": "^--- PASS: TestBigFilesOutsideTheJournalAreNotCapped\\b",
+            "aide": "Un `RLIMIT_FSIZE` reste posé sur la commande : retire-le."
+          },
+          {
+            "libelle": "le paquet agent est ok",
+            "motif": "^ok[ \\t]+\\S*packages/agent\\b",
+            "aide": "Le paquet ne dit pas ok : lis la première ligne FAIL au-dessus."
+          },
+          {
+            "libelle": "aucun test ne tombe, aucun panic",
+            "absent": "^--- FAIL|^FAIL|panic:|\\[build failed\\]"
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi un curseur en octets plutôt qu'un numéro de message, et pourquoi plafonner le journal par une surveillance plutôt que par `RLIMIT_FSIZE` ?",
+        "points": [
+          "Un décalage en octets se rejoue : même curseur, mêmes octets, aucun état gardé côté serveur pour chaque lecteur. Chaque relais (worker, API) rend le `next` tel quel.",
+          "`RLIMIT_FSIZE` plafonne chaque fichier que la commande crée (clone, build, base SQLite), pas seulement le journal.",
+          "La surveillance garde le journal comme un fichier donné tel quel à la commande, qui survit à l'agent (tâche 8.5).",
+          "Coût : le plafond est approximatif, et la commande qui le dépasse est tuée. La tête du journal reste lisible et `truncated` le dit."
+        ]
+      },
+      "indices": [
+        "`os.File.ReadAt` lit à une position sans déplacer de curseur de fichier ; `os.Stat` donne la taille du fichier.",
+        "Un long-poll : la requête reste ouverte jusqu'à une donnée ou un délai. Qui réveille la lecture quand le fichier grossit sans tuyau ?",
+        "Que doit rendre `ReadLog` si le processus est fini mais que le curseur n'est pas au bout ? Et s'il l'est ?"
+      ],
+      "apres": "La sortie d'un processus se lit par curseur, reprend sans doublon après une coupure, et son poids est plafonné sur le disque de la VM au lieu de la mémoire du worker, sans limiter les autres fichiers de la commande.",
+      "exemple_sortie": "== journal et curseur\n--- PASS: TestLogCursorReplaysWithoutDuplicates (1.12s)\n--- PASS: TestReadLogWaitsForNewOutput (0.31s)\n--- PASS: TestLogIsCappedAndTheReaderIsTold (0.64s)\n--- PASS: TestBigFilesOutsideTheJournalAreNotCapped (0.12s)\nok  \tgithub/nallanos/fire2/internal/packages/agent\t2.2s",
+      "exemple_rate": "== journal et curseur\n--- FAIL: TestLogCursorReplaysWithoutDuplicates (1.12s)\n--- PASS: TestReadLogWaitsForNewOutput (0.31s)\n--- PASS: TestLogIsCappedAndTheReaderIsTold (0.64s)\n--- PASS: TestBigFilesOutsideTheJournalAreNotCapped (0.12s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/agent\t2.0s"
+    },
+    {
+      "id": "8.5",
+      "titre": "Retrouver les processus après un redémarrage de l'agent",
+      "minutes": 105,
+      "piece": "v.exec",
+      "deps": [
+        "8.4"
+      ],
+      "but": "Quand l'agent redémarre, il relit ses fichiers d'état : un processus encore vivant reste `running` et lisible, un processus mort pendant l'absence passe `lost` avec un code inconnu.",
+      "pourquoi": "L'init relance l'agent une seconde après sa mort (`restartDelay`, `init.go:24`) et ses commandes deviennent des orphelins adoptés par le PID 1, qui ramasse leur statut sans le garder (`reap`, `init_linux.go:174`). Sans mémoire sur disque, l'agent redémarré ne connaît plus aucun de ses processus.",
+      "pas": [
+        "Écris d'abord `TestProcessesSurviveAnAgentRestart` : un service A sur un dossier d'état temporaire lance `sleep 300` ; un hook de test `abandon()` coupe les goroutines d'attente de A sans toucher au processus (la mort de l'agent), et interdit à A d'écrire `exit.json` : dans la vraie vie l'init jette le statut de l'orphelin ; un service B sur le même dossier liste le processus `running` avec le même pid, et `ReadLog` marche.",
+        "À chaque démarrage de processus, écris `<id>/meta.json` de façon atomique (fichier temporaire puis `rename`) : id, tag, args, pid, pgid, `start_ticks` (champ 22 de `/proc/<pid>/stat`) et heure. À la fin, écris `exit.json` (code, signal) de la même façon.",
+        "Au démarrage, `NewAgentService` scanne le dossier. Avec `exit.json` : `exited`. Sans `exit.json` : si `/proc/<pid>` existe avec les mêmes `start_ticks` et n'est pas un zombie, `running`, surveillé toutes les 500 ms ; sinon `lost` et `exit_known` faux. `TestAdoptionRefusesAReusedPID` met dans `meta.json` le pid d'un processus vivant avec de faux `start_ticks` : l'état doit être `lost`.",
+        "`TestProcessIsLostWhenItDiesWhileTheAgentIsDown` : B adopte un processus qu'on tue ensuite : B ne peut pas faire `Wait` (ce n'est pas son enfant), il voit la mort par `/proc` et rend `lost`, jamais un code inventé.",
+        "Mode systemd : l'unité `rootfs/fire2-agent.service` a `Restart=always`, et le `KillMode` par défaut de systemd tue tout le cgroup à l'arrêt de l'unité, commandes comprises. Ajoute `KillMode=process`. Non vérifié ici, et couvert ni par un test ni par la preuve : une VM en mode systemd (le mode par défaut est l'agent en init). Ajoute `process.adopt` à `GetInfo`."
+      ],
+      "ou": [
+        {
+          "nom": "cmd/agent/init.go:24",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/agent/init.go#L24",
+          "note": "le délai de relance de l'agent par l'init : 1 seconde"
+        },
+        {
+          "nom": "cmd/agent/init_linux.go:174",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/agent/init_linux.go#L174",
+          "note": "`reap` : le statut des orphelins est ramassé puis jeté"
+        },
+        {
+          "nom": "rootfs/fire2-agent.service:16",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/rootfs/fire2-agent.service#L16",
+          "note": "`Restart=always` : le redémarrage en mode systemd"
+        }
+      ],
+      "notions": [
+        "orphelin",
+        "zombie"
+      ],
+      "preuve": {
+        "commandes": "echo \"== redémarrage de l'agent\"\ngo test -count=1 -v -run '^(TestProcessesSurviveAnAgentRestart|TestAdoptionRefusesAReusedPID|TestProcessIsLostWhenItDiesWhileTheAgentIsDown)$' ./internal/packages/agent/ 2>&1 | grep -E '^(--- |ok|FAIL|panic)'",
+        "attendu": "Les trois tests passent : le processus est retrouvé, un pid réutilisé est refusé, une mort pendant l'absence se dit `lost` et pas avec un faux code.",
+        "controles": [
+          {
+            "libelle": "le processus vivant est retrouvé après le redémarrage",
+            "motif": "^--- PASS: TestProcessesSurviveAnAgentRestart\\b",
+            "aide": "B ne voit rien : lit-il `meta.json` au démarrage, dans le bon dossier ?"
+          },
+          {
+            "libelle": "un pid réutilisé par un autre processus est refusé",
+            "motif": "^--- PASS: TestAdoptionRefusesAReusedPID\\b",
+            "aide": "Tu compares seulement le pid : ajoute `start_ticks`."
+          },
+          {
+            "libelle": "une mort pendant l'absence donne `lost`",
+            "motif": "^--- PASS: TestProcessIsLostWhenItDiesWhileTheAgentIsDown\\b",
+            "aide": "Un zombie répond à `kill(pid, 0)` : lis l'état dans `/proc/<pid>/stat`."
+          },
+          {
+            "libelle": "le paquet agent est ok",
+            "motif": "^ok[ \\t]+\\S*packages/agent\\b",
+            "aide": "Le paquet ne dit pas ok : lis la première ligne FAIL au-dessus."
+          },
+          {
+            "libelle": "aucun test ne tombe, aucun panic",
+            "absent": "^--- FAIL|^FAIL|panic:|\\[build failed\\]"
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi rendre `lost` avec un code inconnu plutôt qu'un code 0 ou -1 quand un processus meurt pendant que l'agent est tombé ?",
+        "points": [
+          "Le PID 1 ramasse le statut de l'orphelin et le jette : personne ne le connaît.",
+          "Un code inventé ferait croire à un succès ou à un échec qui n'a pas été observé.",
+          "Le client sait quoi faire d'un `lost` : relire le journal, qui reste, et décider."
+        ]
+      },
+      "indices": [
+        "`/proc/<pid>/stat` : le champ 22 est le temps de démarrage en ticks, stable pour la vie d'un processus.",
+        "Un processus orphelin, un pid réutilisé : que prouve un pid qui existe encore, et que ne prouve-t-il pas ?",
+        "Pourquoi écrire `meta.json` par fichier temporaire puis `rename` plutôt que directement ?"
+      ],
+      "apres": "Un redémarrage de l'agent ne fait plus perdre ses processus : ceux qui vivent restent lisibles, ceux qui sont morts sont marqués `lost`.",
+      "exemple_sortie": "== redémarrage de l'agent\n--- PASS: TestProcessesSurviveAnAgentRestart (0.62s)\n--- PASS: TestAdoptionRefusesAReusedPID (0.01s)\n--- PASS: TestProcessIsLostWhenItDiesWhileTheAgentIsDown (1.04s)\nok  \tgithub/nallanos/fire2/internal/packages/agent\t0.412s",
+      "exemple_rate": "== redémarrage de l'agent\n--- PASS: TestProcessesSurviveAnAgentRestart (0.62s)\n--- FAIL: TestAdoptionRefusesAReusedPID (0.01s)\n--- PASS: TestProcessIsLostWhenItDiesWhileTheAgentIsDown (1.04s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/agent\t1.9s"
+    },
+    {
+      "id": "8.6",
+      "titre": "Écrire dans l'entrée d'un processus de fond",
+      "minutes": 75,
+      "piece": "v.exec",
+      "deps": [
+        "8.5"
+      ],
+      "but": "Avec `open_stdin`, un processus de fond reçoit ce que `WriteStdin` lui envoie et voit la fin de fichier quand le client ferme l'entrée. Sans `open_stdin`, son entrée est `/dev/null`. L'entrée ne survit pas à un redémarrage de l'agent : après adoption, `WriteStdin` rend `FailedPrecondition`.",
+      "pourquoi": "Aujourd'hui le worker ferme l'entrée de toute commande juste après `start` (`stream.CloseSend()`, `client.go:382`) : un installeur qui pose une question ou un REPL ne peut pas être piloté.",
+      "pas": [
+        "Écris d'abord les quatre tests. `TestWriteStdinFeedsABackgroundProcess` : `cat` démarré avec `open_stdin`, `WriteStdin` de `hello\\n`, `ReadLog` rend `hello\\n`, puis `WriteStdin` avec `close` : `cat` finit avec le code 0. `TestStdinIsDevNullUnlessAsked` : `cat` sans `open_stdin` finit tout seul avec 0. `TestWriteStdinToAnExitedProcessIsRefused` : `FailedPrecondition`. `TestWriteStdinAfterAdoptionIsRefused` : A lance `sleep 300` avec `open_stdin`, `abandon()` (tâche 8.5), B adopte le processus, `WriteStdin` rend `FailedPrecondition` avec un message qui dit que l'entrée est perdue.",
+        "Avec `open_stdin`, crée un tuyau (`os.Pipe`) : donne le côté lecture à `cmd.Stdin`, garde le côté écriture dans la table des processus, et ferme dans l'agent sa copie du côté lecture après `Start`. Sans `open_stdin`, `cmd.Stdin` reste nil (`/dev/null`). Un FIFO sur disque ne change rien ici : l'agent serait encore le seul écrivain.",
+        "`WriteStdin` écrit les octets reçus (64 Kio au plus par appel) avec `SetWriteDeadline` : un processus qui ne lit pas remplit le tuyau et bloquerait l'appel. `close` ferme le côté écriture : le lecteur voit la fin de fichier. Ferme-le aussi quand le processus finit.",
+        "Après un redémarrage de l'agent, l'entrée est perdue : le noyau a fermé le côté écriture avec l'agent, donc le lecteur a déjà vu la fin de fichier. Un processus adopté (tâche 8.5) n'a pas de côté écriture : `WriteStdin` rend `FailedPrecondition`. Écris cette limite dans le commentaire du proto.",
+        "Ajoute `process.stdin` à `GetInfo` et relance le paquet entier."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/runtime/client.go:382",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/client.go#L382",
+          "note": "`CloseSend` : le worker ferme déjà l'entrée de toute commande"
+        },
+        {
+          "nom": "internal/packages/agent/grpc_server.go:100",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/agent/grpc_server.go#L100",
+          "note": "`pumpStdin` : comment l'exec court nourrit son entrée"
+        }
+      ],
+      "notions": [
+        "tuyau"
+      ],
+      "preuve": {
+        "commandes": "echo \"== entrée standard\"\ngo test -count=1 -v -run '^(TestWriteStdinFeedsABackgroundProcess|TestStdinIsDevNullUnlessAsked|TestWriteStdinToAnExitedProcessIsRefused|TestWriteStdinAfterAdoptionIsRefused)$' ./internal/packages/agent/ 2>&1 | grep -E '^(--- |ok|FAIL|panic)'",
+        "attendu": "Les quatre tests passent : l'entrée écrite arrive, la fin d'entrée termine `cat`, sans `open_stdin` rien ne bloque, et après un redémarrage de l'agent l'écriture est refusée.",
+        "controles": [
+          {
+            "libelle": "l'entrée écrite arrive au processus et sa fermeture le termine",
+            "motif": "^--- PASS: TestWriteStdinFeedsABackgroundProcess\\b",
+            "aide": "`cat` ne finit pas : un écrivain reste ouvert, cherche qui."
+          },
+          {
+            "libelle": "sans `open_stdin`, l'entrée est vide",
+            "motif": "^--- PASS: TestStdinIsDevNullUnlessAsked\\b",
+            "aide": "`cat` attend : tu donnes un tuyau même sans demande."
+          },
+          {
+            "libelle": "écrire dans un processus fini est refusé",
+            "motif": "^--- PASS: TestWriteStdinToAnExitedProcessIsRefused\\b",
+            "aide": "L'erreur est générique : rends `FailedPrecondition` avec un message."
+          },
+          {
+            "libelle": "après un redémarrage de l'agent, l'écriture est refusée",
+            "motif": "^--- PASS: TestWriteStdinAfterAdoptionIsRefused\\b",
+            "aide": "L'écriture réussit ou plante : un processus adopté n'a pas de côté écriture, rends `FailedPrecondition`."
+          },
+          {
+            "libelle": "le paquet agent est ok",
+            "motif": "^ok[ \\t]+\\S*packages/agent\\b",
+            "aide": "Le paquet ne dit pas ok : lis la première ligne FAIL au-dessus."
+          },
+          {
+            "libelle": "aucun test ne tombe, aucun panic",
+            "absent": "^--- FAIL|^FAIL|panic:|\\[build failed\\]"
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi l'entrée d'un processus ne survit-elle pas à un redémarrage de l'agent, alors que son journal survit ?",
+        "points": [
+          "Le journal est un fichier donné à la commande : il existe sans l'agent. L'entrée est un tuyau dont l'agent tient le côté écriture.",
+          "Quand l'agent meurt, le noyau ferme son côté écriture : le lecteur voit la fin de fichier tout de suite. Un FIFO ne change rien, le seul écrivain a disparu.",
+          "Garder l'entrée demanderait un petit processus porteur par commande, qui tient l'écrivain hors de l'agent : hors de cette étape. En attendant, l'API dit `FailedPrecondition`."
+        ]
+      },
+      "indices": [
+        "`man 7 pipe` : quand un lecteur voit la fin de fichier, et ce qui arrive à l'écrivain d'un processus qui meurt.",
+        "Un tuyau ou un FIFO donnent la fin de fichier quand le dernier écrivain disparaît : qui est l'écrivain ici ?",
+        "Quel descripteur donnes-tu à la commande, lequel gardes-tu dans l'agent, lequel fermes-tu dans l'agent après `Start` ?"
+      ],
+      "apres": "L'agent sait lancer, signaler, relire, retrouver et alimenter un processus de fond ; seule l'entrée ne survit pas à son redémarrage. Il manque les couches au-dessus.",
+      "exemple_sortie": "== entrée standard\n--- PASS: TestWriteStdinFeedsABackgroundProcess (0.08s)\n--- PASS: TestStdinIsDevNullUnlessAsked (0.03s)\n--- PASS: TestWriteStdinToAnExitedProcessIsRefused (0.02s)\n--- PASS: TestWriteStdinAfterAdoptionIsRefused (0.04s)\nok  \tgithub/nallanos/fire2/internal/packages/agent\t0.412s",
+      "exemple_rate": "== entrée standard\n--- FAIL: TestWriteStdinFeedsABackgroundProcess (10.01s)\n--- PASS: TestStdinIsDevNullUnlessAsked (0.03s)\n--- PASS: TestWriteStdinToAnExitedProcessIsRefused (0.02s)\n--- PASS: TestWriteStdinAfterAdoptionIsRefused (0.04s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/agent\t10.2s"
+    },
+    {
+      "id": "8.7",
+      "titre": "Faire passer les processus par le worker",
+      "minutes": 105,
+      "piece": "w.mgr",
+      "deps": [
+        "8.6"
+      ],
+      "but": "Le worker expose `StartProcess`, `ListProcesses`, `SignalProcess`, `ReadProcessLog` et `WriteProcessStdin` en gRPC, les relaie à l'agent sans les interpréter, et refuse un agent trop ancien avec un message d'action.",
+      "pourquoi": "Le worker n'a qu'un appel unaire `ExecInSandbox` (`worker.proto:15`) qui accumule tout et n'envoie jamais de stdin. Les processus de fond n'existent pour personne tant que ce saut manque.",
+      "pas": [
+        "Dans `proto/worker/v1/worker.proto`, ajoute les cinq appels. Chaque requête porte `sandbox_id` ; les champs reprennent ceux du proto de l'agent (même nom, même sens, `cursor` et `next` en octets). Lance `make proto`.",
+        "Dans `internal/packages/runtime/client.go`, sors l'ouverture de connexion de `Exec` dans une fonction commune (une connexion neuve par appel, comme aujourd'hui) et ajoute les cinq méthodes. `execTimeout` ne les concerne pas : la durée vient du contexte de l'appelant et, pour `ReadLog`, de `wait_ms`.",
+        "Avant chaque appel `process.*`, appelle `GetInfo` de l'agent (mets le résultat en cache par client) : sans la capacité, rends `FailedPrecondition` avec un texte du genre `sandbox agent api_level 1 has no process.detach: rebuild the rootfs`, sans lancer rien. Test d'acceptation : `TestProcessCallsRefuseAnAgentWithoutTheCapability` avec un faux agent qui ne l'annonce pas, réponse en moins de 100 ms.",
+        "Ajoute les cinq verbes à `vm` (`vm.go`), au `Manager` (comme `Exec`, `manager.go:266`), à `WorkerService` (`worker/sandbox.go:58`, la couche que le serveur gRPC du worker appelle par `s.service`), à l'interface `SandboxManager` du worker et au faux `FakeVMs` de `test/divergence/fakevms.go`, sinon le banc de divergence ne compile plus. Dans `worker/grpc_client.go`, chaque méthode commence par `checkSandboxID`, et une fonction `processError` garde les codes `InvalidArgument`, `NotFound`, `FailedPrecondition` et `ResourceExhausted` avec le message de l'agent, tout le reste devient `Internal` sans détail.",
+        "Tests : `TestProcessCallsReachTheAgent` (runtime, avec le faux Firecracker et le vrai agent de `exec_test.go` : démarrer, lire par curseur, tuer), `TestWorkerProcessCallsCheckTheSandboxID` (la liste `notSandboxIDs` du fichier de test du worker passe sur chaque appel) et `TestWorkerProcessErrorsKeepOnlyKnownCodes`. Vérifie que `go vet -tags integration ./test/divergence/` compile."
+      ],
+      "ou": [
+        {
+          "nom": "proto/worker/v1/worker.proto:15",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/proto/worker/v1/worker.proto#L15",
+          "note": "l'unique appel d'exec du worker, unaire"
+        },
+        {
+          "nom": "internal/packages/runtime/client.go:341",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/client.go#L341",
+          "note": "`Exec` : la connexion et le flux, à partager"
+        },
+        {
+          "nom": "internal/packages/runtime/exec_test.go:71",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/exec_test.go#L71",
+          "note": "`newFakeExecSocket` : le faux Firecracker avec le vrai agent"
+        },
+        {
+          "nom": "internal/packages/sandboxmgr/manager.go:266",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/manager.go#L266",
+          "note": "`Manager.Exec` : le modèle des nouveaux verbes"
+        },
+        {
+          "nom": "internal/packages/worker/grpc_client.go:37",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/grpc_client.go#L37",
+          "note": "`checkSandboxID` : un id devient un dossier créé par root"
+        },
+        {
+          "nom": "test/divergence/fakevms.go:126",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/test/divergence/fakevms.go#L126",
+          "note": "le faux `Exec` du banc de divergence"
+        },
+        {
+          "nom": "internal/packages/worker/sandbox.go:58",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/sandbox.go#L58",
+          "note": "`WorkerService.ExecInSandbox` : le modèle des cinq nouvelles méthodes"
+        }
+      ],
+      "notions": [
+        "proto"
+      ],
+      "preuve": {
+        "commandes": "echo \"== runtime et worker\"\ngo test -count=1 -v -run '^(TestProcessCallsReachTheAgent|TestProcessCallsRefuseAnAgentWithoutTheCapability|TestWorkerProcessCallsCheckTheSandboxID|TestWorkerProcessErrorsKeepOnlyKnownCodes)$' ./internal/packages/runtime/ ./internal/packages/worker/ 2>&1 | grep -E '^(--- |ok|FAIL|panic)'\necho \"== le banc de divergence compile encore\"\ngo vet -tags integration ./test/divergence/ 2>&1 | tail -3; echo \"vet_exit=${PIPESTATUS[0]}\"",
+        "attendu": "Les quatre tests passent dans deux paquets et le banc de divergence compile avec les nouveaux verbes.",
+        "controles": [
+          {
+            "libelle": "les appels de processus traversent le runtime jusqu'à l'agent",
+            "motif": "^--- PASS: TestProcessCallsReachTheAgent\\b",
+            "aide": "Le faux Firecracker n'atteint pas l'agent : regarde comment `exec_test.go` monte la connexion."
+          },
+          {
+            "libelle": "un agent sans la capacité est refusé avant tout lancement",
+            "motif": "^--- PASS: TestProcessCallsRefuseAnAgentWithoutTheCapability\\b",
+            "aide": "La commande est lancée quand même : `GetInfo` doit passer avant `StartProcess`."
+          },
+          {
+            "libelle": "un id de sandbox qui est un chemin est refusé sur chaque appel",
+            "motif": "^--- PASS: TestWorkerProcessCallsCheckTheSandboxID\\b",
+            "aide": "Un appel oublie `checkSandboxID`."
+          },
+          {
+            "libelle": "les erreurs du worker gardent seulement les codes connus",
+            "motif": "^--- PASS: TestWorkerProcessErrorsKeepOnlyKnownCodes\\b",
+            "aide": "Le test manque ou une erreur inconnue sort en autre chose qu'`Internal`."
+          },
+          {
+            "libelle": "les deux paquets sont ok",
+            "compte": "^ok[ \\t]+\\S*packages/(runtime|worker)\\b",
+            "min": 2,
+            "aide": "Un des deux paquets échoue."
+          },
+          {
+            "libelle": "le banc de divergence compile",
+            "motif": "^vet_exit=0$",
+            "aide": "`FakeVMs` n'a pas les nouveaux verbes."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi le worker relaie sans interpréter et sans recalculer le curseur ?",
+        "points": [
+          "Le worker n'a pas d'état de processus : l'agent est la seule source de vérité, et elle survit au worker.",
+          "Un relais qui recalcule un curseur peut dériver de l'agent : après une reconnexion, doublon ou trou.",
+          "Le worker ajoute seulement `sandbox_id`, la vérification de l'id et la traduction des erreurs."
+        ]
+      },
+      "indices": [
+        "`internal/packages/runtime/exec_test.go` (`newFakeExecSocket`) : comment le test monte un agent réel derrière un faux Firecracker, sans KVM.",
+        "Un id de sandbox devient un nom de dossier que le worker (root) crée et supprime : lis le commentaire de `notSandboxIDs`.",
+        "Que doit voir un client qui parle à un agent d'avant `GetInfo` (appel `Unimplemented`) : une erreur d'action, ou un plantage ?"
+      ],
+      "apres": "Le worker relaie les cinq appels de processus, refuse une image trop ancienne avec un message clair, et le banc de divergence les connaît.",
+      "exemple_sortie": "== runtime et worker\n--- PASS: TestProcessCallsReachTheAgent (0.24s)\n--- PASS: TestProcessCallsRefuseAnAgentWithoutTheCapability (0.03s)\n--- PASS: TestWorkerProcessCallsCheckTheSandboxID (0.01s)\n--- PASS: TestWorkerProcessErrorsKeepOnlyKnownCodes (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t0.412s\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.412s\n== le banc de divergence compile encore\nvet_exit=0",
+      "exemple_rate": "== runtime et worker\n--- PASS: TestProcessCallsReachTheAgent (0.24s)\n--- FAIL: TestProcessCallsRefuseAnAgentWithoutTheCapability (0.30s)\n--- PASS: TestWorkerProcessCallsCheckTheSandboxID (0.01s)\n--- PASS: TestWorkerProcessErrorsKeepOnlyKnownCodes (0.01s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/runtime\t0.5s\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.412s\n== le banc de divergence compile encore\nvet_exit=1"
+    },
+    {
+      "id": "8.8",
+      "titre": "Ouvrir les routes HTTP des processus",
+      "minutes": 105,
+      "piece": "o.api",
+      "deps": [
+        "8.7"
+      ],
+      "but": "L'API lance, liste, signale et lit un processus : `POST` et `GET /api/sandboxes/{id}/processes`, `GET .../{pid}/logs?cursor=N`, `POST .../{pid}/signal`, `POST .../{pid}/stdin`. Une lecture par curseur rend la suite, sans doublon, même après une coupure du client.",
+      "pourquoi": "L'unique route d'exec (`http.go:58`) rend une réponse JSON à la fin de la commande et tue la commande quand le client part (`http.go:580`). Sans routes de processus, aucun client HTTP ni outil MCP ne peut lancer un serveur de dev.",
+      "pas": [
+        "Sors du handler `exec` (`http.go:510`) la partie commune : lire l'utilisateur, trouver le sandbox, vérifier qu'il est à lui et `running`, ouvrir le client du worker. Les routes de processus la réutilisent, et `exec` garde exactement son comportement.",
+        "Ajoute les cinq routes. Dans l'URL, `{pid}` est l'`id` du processus rendu à la création, jamais le pid Linux (il est réutilisé). `POST .../processes` rend `201` avec `{id, pid, tag, state}` (ou `200` si l'id existait) ; un id invalide : `400`. `GET .../processes` rend `{\"processes\":[{id,pid,tag,state}]}`. `POST .../signal` prend `{\"signal\":\"TERM\",\"only_leader\":false}` et `POST .../stdin` prend `{\"data\":\"...\",\"close\":true}` : les deux rendent `204`. `GET .../logs` prend `cursor`, `wait_ms` (maximum 30000) et `max_bytes`, et rend `{data, next, state, exit_code, signal, truncated}`.",
+        "`data` est du texte UTF-8, `next` reste un nombre d'octets : coupe `data` sur une frontière de caractère (n'envoie pas la moitié d'un caractère à plusieurs octets, et calcule `next` sur ce que tu as envoyé). Écris `TestProcessLogsRouteCutsOnACharacterBoundary`.",
+        "Traduis les codes du worker : inconnu `404`, capacité absente `409` avec le message d'action, trop de processus `429`. Un sandbox d'un autre utilisateur donne `404`, comme `exec` : `TestProcessRoutesRefuseAnotherUsersSandbox`. Rien de secret dans la query string (le journal de chi l'écrit en entier).",
+        "Reconstruis l'image : `make rootfs ROOTFS_BASE=<ton ext4 de base>` (`Makefile:122`), publie `dist/rootfs.ext4` à l'adresse `firecracker_rootfs_url` de ton worker d'essai, relance le worker et l'orchestrateur d'essai (`FC_IMAGE_DIR`, `Makefile:131`). Non vérifié ici : ta commande exacte de déploiement. Puis lance la preuve, qui contient une vérification de non-régression : l'ancien `exec` marche comme avant."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/orchestrator/http.go:58",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L58",
+          "note": "la route `/{id}/exec` : le routeur à compléter"
+        },
+        {
+          "nom": "internal/packages/orchestrator/http.go:510",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L510",
+          "note": "le handler `exec` : la partie commune à extraire"
+        },
+        {
+          "nom": "internal/packages/orchestrator/http.go:580",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L580",
+          "note": "le handler rend la main sans rien écrire quand le client part"
+        },
+        {
+          "nom": "internal/packages/orchestrator/http_exec_test.go:114",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http_exec_test.go#L114",
+          "note": "les tests de route avec un faux worker"
+        },
+        {
+          "nom": "internal/testutil/fakeworker.go:43",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/testutil/fakeworker.go#L43",
+          "note": "`ExecFunc` : le modèle pour les fonctions des faux appels de processus"
+        },
+        {
+          "nom": "Makefile:122",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/Makefile#L122",
+          "note": "la cible `rootfs` et son `ROOTFS_BASE`"
+        }
+      ],
+      "notions": [
+        "curseur",
+        "longpoll"
+      ],
+      "prediction": "Tu lis la sortie d'un processus qui écrit `é` (deux octets) avec `max_bytes` 1. Que doit rendre l'API ? Et quel `next` ?",
+      "preuve": {
+        "avant": "Orchestrateur et worker d'essai à jour avec les tâches jusqu'à 8.7, image reconstruite comme au pas 5 ci-dessus, `API_HOST` (hôte:port, sans schéma) et `FIRE2_HOTE` posés, `FIRE2_TOKEN` exporté si tu n'as pas `.sandbox/token-local`, puis `source ../fire2-roadmap/outils/f2.sh`.",
+        "commandes": "id=$(f2 new)\ns() { f2 api POST /api/sandboxes/$id/processes \"$1\" | sed '$d' | jq -r .id; }\necho \"== lancer\"\nrep=$(f2 api POST /api/sandboxes/$id/processes '{\"command\":[\"sh\",\"-c\",\"echo un; sleep 3; echo deux\"],\"tag\":\"essai\"}')\necho \"$rep\" | tail -1\np=$(echo \"$rep\" | sed '$d' | jq -r .id)\necho \"== première lecture\"\na=$(f2 api GET \"/api/sandboxes/$id/processes/$p/logs?cursor=0&wait_ms=2000\")\necho \"$a\" | sed '$d' | jq -c '{data,next,state}'\nc=$(echo \"$a\" | sed '$d' | jq -r .next)\necho \"== suite depuis le curseur, processus fini\"\nsleep 4\nf2 api GET \"/api/sandboxes/$id/processes/$p/logs?cursor=$c&wait_ms=3000\" | sed '$d' | jq -c '{data,next,state,exit_code}'\necho \"== relecture depuis le début, et liste\"\ntout=$(f2 api GET \"/api/sandboxes/$id/processes/$p/logs?cursor=0\" | sed '$d' | jq -r .data | tr '\\n' ' ')\necho \"rejeu_complet=$([ \"$tout\" = \"un deux \" ] && echo oui || echo non)\"\necho \"liste=$(f2 api GET /api/sandboxes/$id/processes | sed '$d' | jq -r '[.processes[].tag] | join(\",\")')\"\necho \"== stdin\"\nk=$(s '{\"command\":[\"cat\"],\"open_stdin\":true}')\nf2 api POST /api/sandboxes/$id/processes/$k/stdin '{\"data\":\"salut\\n\",\"close\":true}' | tail -1\nsleep 1\necho \"stdin=$(f2 api GET \"/api/sandboxes/$id/processes/$k/logs?cursor=0&wait_ms=2000\" | sed '$d' | jq -r '.data + \":\" + .state' | tr -d '\\n')\"\necho \"== signal\"\nq=$(s '{\"command\":[\"sleep\",\"300\"]}')\nf2 api POST /api/sandboxes/$id/processes/$q/signal '{\"signal\":\"KILL\"}' | tail -1\nsleep 1\necho \"signal=$(f2 api GET \"/api/sandboxes/$id/processes/$q/logs?cursor=0\" | sed '$d' | jq -r '.state + \":\" + (.signal // \"\")')\"\necho \"== refus\"\necho \"inconnu_$(f2 api GET \"/api/sandboxes/$id/processes/inconnu/logs?cursor=0\" | tail -1)\"\necho \"chemin_$(f2 api POST /api/sandboxes/$id/processes '{\"id\":\"../x\",\"command\":[\"true\"]}' | tail -1)\"\necho \"== l'ancien exec\"\necho \"ancien=$(f2 run $id 'echo ancien' | head -1)\"\nf2 clean",
+        "attendu": "La création rend 201 ; la première lecture rend `un` avec `next` 3 ; la suite rend `deux` avec `next` 8, l'état `exited` et le code 0 ; relire depuis 0 redonne tout et la liste montre l'étiquette ; `cat` reçoit son entrée et finit ; `sleep 300` tué par `KILL` est `exited` ; un id inconnu donne 404, un id qui est un chemin donne 400 ; l'ancien exec répond encore.",
+        "controles": [
+          {
+            "libelle": "le processus est créé",
+            "motif": "^http=201$",
+            "aide": "La route de création répond autre chose : lis le corps juste au-dessus."
+          },
+          {
+            "libelle": "la première lecture rend `un` avec le curseur 3",
+            "motif": "\"data\":\"un\\\\n\",\"next\":3,\"state\":\"running\"",
+            "aide": "Le curseur ou l'état ne correspondent pas : `next` compte des octets."
+          },
+          {
+            "libelle": "la suite rend `deux`, le curseur 8 et le code 0",
+            "motif": "\"data\":\"deux\\\\n\",\"next\":8,\"state\":\"exited\",\"exit_code\":0",
+            "aide": "La suite rejoue `un` ou n'a pas le code : compare `cursor` à `next`."
+          },
+          {
+            "libelle": "relire depuis 0 redonne tout et la liste montre le processus",
+            "motif": "^rejeu_complet=oui$[\\s\\S]*^liste=essai$",
+            "aide": "Le journal ne rend pas tout depuis 0, ou la liste est vide."
+          },
+          {
+            "libelle": "l'entrée écrite arrive et le signal tue le processus",
+            "motif": "^stdin=salut:exited$[\\s\\S]*^signal=exited:(SIG)?KILL$",
+            "aide": "La route `stdin` ou `signal` ne fait rien : lis le code `http=` juste au-dessus."
+          },
+          {
+            "libelle": "un id inconnu donne 404, un id-chemin 400, et l'ancien exec marche",
+            "motif": "^inconnu_http=404$[\\s\\S]*^chemin_http=400$[\\s\\S]*^ancien=ancien$",
+            "aide": "Une erreur a un autre code, ou `exec` a changé de comportement."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi l'URL porte l'`id` du processus et pas son pid Linux, et pourquoi un second `POST` avec le même id ne lance rien ?",
+        "points": [
+          "Un pid Linux est réutilisé : un client lent pourrait lire ou tuer le processus d'un autre.",
+          "Un client qui n'a pas reçu la réponse d'un `POST` peut le rejouer sans lancer deux fois la commande.",
+          "L'id choisi par le client sert de clé de rejeu ; l'id généré sert quand le client s'en moque."
+        ]
+      },
+      "indices": [
+        "`internal/packages/orchestrator/http.go` lignes 510 à 596 : tout ce qui précède l'appel du worker se partage.",
+        "Un long-poll avec `wait_ms` : la requête reste ouverte, et le contexte de la requête HTTP doit arrêter l'attente chez le worker.",
+        "Comment couper une chaîne d'octets UTF-8 sans casser un caractère, et quel `next` rendre ensuite ?"
+      ],
+      "apres": "Un client HTTP lance un processus, coupe, revient avec son curseur et reçoit la suite exacte ; l'ancien exec n'a pas bougé.",
+      "exemple_sortie": "== lancer\nhttp=201\n== première lecture\n{\"data\":\"un\\n\",\"next\":3,\"state\":\"running\"}\n== suite depuis le curseur, processus fini\n{\"data\":\"deux\\n\",\"next\":8,\"state\":\"exited\",\"exit_code\":0}\n== relecture depuis le début, et liste\nrejeu_complet=oui\nliste=essai\n== stdin\nhttp=204\nstdin=salut:exited\n== signal\nhttp=204\nsignal=exited:KILL\n== refus\ninconnu_http=404\nchemin_http=400\n== l'ancien exec\nancien=ancien\nsuppression http=204",
+      "exemple_rate": "== lancer\nhttp=201\n== première lecture\n{\"data\":\"un\\n\",\"next\":3,\"state\":\"running\"}\n== suite depuis le curseur, processus fini\n{\"data\":\"un\\ndeux\\n\",\"next\":8,\"state\":\"exited\",\"exit_code\":0}\n== relecture depuis le début, et liste\nrejeu_complet=oui\nliste=essai\n== stdin\nhttp=404\nstdin=:\n== signal\nhttp=404\nsignal=:\n== refus\ninconnu_http=500\nchemin_http=500"
+    },
+    {
+      "id": "8.9",
+      "titre": "Relayer le flux de l'agent jusqu'au worker",
+      "minutes": 90,
+      "piece": "w.mgr",
+      "deps": [
+        "8.7"
+      ],
+      "but": "L'agent expose `FollowLog` (flux du serveur) et le worker le relaie par `FollowProcessLog`, sans le plafond de 4 minutes. Le serveur gRPC du worker chronomètre aussi les appels en flux.",
+      "pourquoi": "L'appel d'exec du worker est unaire et plafonné à 4 minutes (`execTimeout`, `client.go:82`). Le serveur gRPC du worker n'a qu'un intercepteur unaire (`grpc_client.go:216`) : un appel en flux passerait à côté du chronométrage.",
+      "pas": [
+        "Écris d'abord, avec `newTestClient`, `TestFollowLogStreamsUntilTheProcessEnds` (`sh -c 'echo un; sleep 1; echo deux'` : `FollowLog` depuis 0 rend des messages dont la concaténation est `un\\ndeux\\n`, le dernier porte l'état `exited` et le code 0, puis le flux se ferme) et `TestFollowLogStopsWhenTheClientLeaves` (le client annule : la boucle de l'agent s'arrête, le processus vit encore).",
+        "Agent : implémente `FollowLog` en boucle sur la même lecture que `ReadLog`, jusqu'à la fin du processus (curseur au bout du fichier) ou jusqu'à l'annulation de `stream.Context()`. Ajoute `process.follow` à `GetInfo`.",
+        "Worker : ajoute `FollowProcessLog` (flux du serveur) dans `proto/worker/v1/worker.proto`, puis `make proto`. Relaie les messages sans les modifier. Ajoute l'appel à `runtime.Client` (connexion neuve, durée donnée par le contexte de l'appelant, pas par `execTimeout`), à `vm`, `Manager`, `WorkerService` (`sandbox.go`), à l'interface `SandboxManager`, à `grpc_client.go` (avec `checkSandboxID`) et à `FakeVMs`.",
+        "Ajoute `grpc.ChainStreamInterceptor` à côté de `ChainUnaryInterceptor(TimingInterceptor)` (`grpc_client.go:216`), avec le même chronométrage que `timing.go`. Non vérifié ici : l'étape 3 a peut-être déjà ajouté un intercepteur de flux ; réutilise-le alors.",
+        "Écris `TestFollowProcessLogRelaysTheAgentStream` (runtime, avec `newFakeExecSocket` : les curseurs et l'état arrivent tels que l'agent les rend) et `TestStreamTimingInterceptorRecordsTheCall` (worker, modèle : `timing_test.go`). Vérifie que `go vet -tags integration ./test/divergence/` compile."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/runtime/client.go:82",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/client.go#L82",
+          "note": "`execTimeout` : 4 minutes pour tout exec"
+        },
+        {
+          "nom": "internal/packages/worker/grpc_client.go:216",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/grpc_client.go#L216",
+          "note": "le seul intercepteur du serveur gRPC est unaire"
+        },
+        {
+          "nom": "internal/packages/worker/timing.go:29",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/timing.go#L29",
+          "note": "`TimingInterceptor` : le chronométrage à étendre aux flux"
+        },
+        {
+          "nom": "internal/packages/runtime/exec_test.go:71",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/exec_test.go#L71",
+          "note": "`newFakeExecSocket` : le faux Firecracker avec le vrai agent"
+        }
+      ],
+      "notions": [
+        "curseur"
+      ],
+      "prediction": "Le client d'un flux part pendant que `FollowLog` attend du nouveau texte. Le processus de fond meurt-il aussi ? Qui annule quoi, dans quel ordre ?",
+      "preuve": {
+        "commandes": "echo \"== flux : agent, runtime, worker\"\ngo test -count=1 -v -run '^(TestFollowLogStreamsUntilTheProcessEnds|TestFollowLogStopsWhenTheClientLeaves|TestFollowProcessLogRelaysTheAgentStream|TestStreamTimingInterceptorRecordsTheCall)$' ./internal/packages/agent/ ./internal/packages/runtime/ ./internal/packages/worker/ 2>&1 | grep -E '^(--- |ok|FAIL|panic)'\necho \"== le banc de divergence compile encore\"\ngo vet -tags integration ./test/divergence/ 2>&1 | tail -3; echo \"vet_exit=${PIPESTATUS[0]}\"",
+        "attendu": "Les quatre tests passent dans trois paquets et le banc de divergence compile avec le nouvel appel.",
+        "controles": [
+          {
+            "libelle": "le flux de l'agent rend tout puis se ferme sur l'état final",
+            "motif": "^--- PASS: TestFollowLogStreamsUntilTheProcessEnds\\b",
+            "aide": "Le flux ne se ferme pas à la fin du processus, ou rejoue des octets : compare avec `ReadLog`."
+          },
+          {
+            "libelle": "le worker relaie le flux sans le modifier",
+            "motif": "^--- PASS: TestFollowProcessLogRelaysTheAgentStream\\b",
+            "aide": "Le relais recalcule un curseur ou perd le message final."
+          },
+          {
+            "libelle": "les quatre tests passent",
+            "compte": "^--- PASS: (TestFollowLogStreamsUntilTheProcessEnds|TestFollowLogStopsWhenTheClientLeaves|TestFollowProcessLogRelaysTheAgentStream|TestStreamTimingInterceptorRecordsTheCall)\\b",
+            "min": 4,
+            "aide": "Un des quatre manque ou est sauté."
+          },
+          {
+            "libelle": "les trois paquets sont ok",
+            "compte": "^ok[ \\t]+\\S*packages/(agent|runtime|worker)\\b",
+            "min": 3,
+            "aide": "Un des paquets échoue : lis la première ligne FAIL au-dessus."
+          },
+          {
+            "libelle": "le banc de divergence compile",
+            "motif": "^vet_exit=0$",
+            "aide": "`FakeVMs` n'a pas le nouvel appel."
+          },
+          {
+            "libelle": "aucun test ne tombe, aucun panic",
+            "absent": "^--- FAIL|^FAIL|panic:|\\[build failed\\]"
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi le flux de l'agent s'arrête-t-il quand le client part sans tuer le processus, et pourquoi le flux n'a-t-il pas le plafond de 4 minutes ?",
+        "points": [
+          "Le contexte du flux est annulé quand le client part : la boucle de l'agent s'arrête. Le processus appartient à l'agent, pas au flux.",
+          "`execTimeout` borne un appel unaire qui garde toute la sortie en mémoire. Un flux ne garde rien : sa durée est celle du client.",
+          "Le worker relaie les messages sans les modifier : le curseur reste celui de l'agent, et une reconnexion reprend sans doublon."
+        ]
+      },
+      "indices": [
+        "`internal/packages/worker/timing.go` et `timing_test.go` : comment l'intercepteur unaire écrit son chronométrage, à refaire pour un flux.",
+        "gRPC : un flux du serveur vers le client, `stream.Context()` et `stream.Send`. Un `Send` bloqué se débloque quand le contexte est annulé.",
+        "Que se passe-t-il côté agent si le client part pendant que `FollowLog` attend ? Qui annule quoi, dans quel ordre ?"
+      ],
+      "apres": "Le worker relaie en direct la sortie d'un processus de l'agent, sans plafond de durée, et ses appels en flux sont chronométrés comme les autres.",
+      "exemple_sortie": "== flux : agent, runtime, worker\n--- PASS: TestFollowLogStreamsUntilTheProcessEnds (1.11s)\n--- PASS: TestFollowLogStopsWhenTheClientLeaves (0.12s)\nok  \tgithub/nallanos/fire2/internal/packages/agent\t1.4s\n--- PASS: TestFollowProcessLogRelaysTheAgentStream (1.20s)\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t1.5s\n--- PASS: TestStreamTimingInterceptorRecordsTheCall (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.3s\n== le banc de divergence compile encore\nvet_exit=0",
+      "exemple_rate": "== flux : agent, runtime, worker\n--- FAIL: TestFollowLogStreamsUntilTheProcessEnds (5.01s)\n--- PASS: TestFollowLogStopsWhenTheClientLeaves (0.12s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/agent\t5.4s\n--- PASS: TestFollowProcessLogRelaysTheAgentStream (1.20s)\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t1.5s\n--- PASS: TestStreamTimingInterceptorRecordsTheCall (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.3s\n== le banc de divergence compile encore\nvet_exit=0"
+    },
+    {
+      "id": "8.10",
+      "titre": "Servir le flux en SSE avec reprise",
+      "minutes": 90,
+      "piece": "w.porte",
+      "deps": [
+        "8.8",
+        "8.9"
+      ],
+      "but": "`GET .../logs?cursor=N&follow=1` rend un flux SSE : un événement par morceau (`id:` est le curseur suivant), un commentaire de signe de vie toutes les 15 secondes, un événement `exit` à la fin. Se reconnecter avec le dernier `id` redonne la suite exacte, y compris pour une commande de plus de 4 minutes.",
+      "pourquoi": "Le flux du worker (tâche 8.9) n'arrive pas encore au client. Le serveur HTTP n'a pas de `WriteTimeout` (`cmd/api/main.go:62`), mais `timingWriter` n'expose que `Unwrap` (`timing_http.go:44`) : sans `Flush` qui traverse, rien ne part avant la fin.",
+      "pas": [
+        "Écris d'abord `TestFollowRouteResumesWithLastEventID` avec un faux worker (modèle : `ExecFunc`, `fakeworker.go:43` ; ajoute une fonction pour `FollowProcessLog`) : coupe après le 2e événement, reconnecte avec `Last-Event-ID`, les événements suivent sans doublon.",
+        "Avec `follow=1`, réponds en `text/event-stream`, appelle `FollowProcessLog` du worker, vide les tampons (`http.NewResponseController(w).Flush()` marche à travers `timingWriter` par `Unwrap`, d'après la recherche, mesuré en local ; `w.(http.Flusher)` échoue), et lis `Last-Event-ID` si `cursor` est absent. Chaque morceau donne `id: <next>` et `data: {...}`.",
+        "Signe de vie : écris `: ka` toutes les 15 secondes sans donnée. Fin : événement `exit` avec l'état et le code, puis ferme. Une erreur après l'envoi de l'en-tête 200 devient un événement `error`, pas un statut. `Server-Timing` est écrit avec l'en-tête : il ne mesure plus la commande, note-le dans le commentaire de la route.",
+        "Reconstruis l'image comme au pas 5 de 8.8 (l'agent a changé en 8.9), relance worker et orchestrateur d'essai, puis lance la preuve (le second bloc dure environ 4 min 20 s)."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/orchestrator/timing_http.go:44",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/timing_http.go#L44",
+          "note": "`timingWriter` : pas de `Flush` ni de `Hijack`, seulement `Unwrap`"
+        },
+        {
+          "nom": "cmd/api/main.go:62",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/api/main.go#L62",
+          "note": "le serveur HTTP : pas de `WriteTimeout`"
+        },
+        {
+          "nom": "internal/testutil/fakeworker.go:43",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/testutil/fakeworker.go#L43",
+          "note": "`ExecFunc` : le modèle pour la fonction du faux flux"
+        }
+      ],
+      "notions": [
+        "sse",
+        "curseur"
+      ],
+      "preuve": {
+        "avant": "Orchestrateur, worker d'essai et image à jour avec les tâches jusqu'à celle-ci (`make rootfs` refait quand l'agent change, voir le pas 5 de 8.8), `API_HOST` et `FIRE2_HOTE` posés, puis `source ../fire2-roadmap/outils/f2.sh`. Le second bloc de la preuve dure environ 4 min 20 s : lance-le sans toucher au terminal.",
+        "commandes": "echo \"== test de reprise\"\ngo test -count=1 -v -run '^(TestFollowRouteResumesWithLastEventID)$' ./internal/packages/orchestrator/ 2>&1 | grep -E '^(--- |ok|FAIL|panic)'\nid=$(f2 new)\ns() { f2 api POST /api/sandboxes/$id/processes \"$1\" | sed '$d' | jq -r .id; }\np=$(s '{\"command\":[\"sh\",\"-c\",\"for i in 1 2 3 4 5 6; do echo ligne$i; sleep 1; done\"]}')\necho \"== flux coupé après 2 secondes\"\nF2_DELAI=2 f2 api GET \"/api/sandboxes/$id/processes/$p/logs?cursor=0&follow=1\" >/tmp/fire2-q8-a.txt\ndernier=$(grep '^id: ' /tmp/fire2-q8-a.txt | tail -1 | cut -d' ' -f2)\necho \"avant_coupure=$(grep -c '^id: ' /tmp/fire2-q8-a.txt)\"\necho \"reconnexion_au_curseur=$dernier\"\necho \"reprise_milieu=$([ -n \"$dernier\" ] && [ \"$dernier\" -gt 0 ] && [ \"$dernier\" -lt 42 ] && echo oui || echo non)\"\nF2_DELAI=20 f2 api GET \"/api/sandboxes/$id/processes/$p/logs?cursor=$dernier&follow=1\" >/tmp/fire2-q8-b.txt\ntout=$(cat /tmp/fire2-q8-a.txt /tmp/fire2-q8-b.txt | grep -o 'ligne[0-9]' | sort)\necho \"lignes=$(echo \"$tout\" | wc -l) distinctes=$(echo \"$tout\" | uniq | wc -l)\"\necho \"evenement_exit=$(grep -c '^event: exit' /tmp/fire2-q8-b.txt)\"\necho \"== commande de 4 min 20\"\nq=$(s '{\"command\":[\"sh\",\"-c\",\"sleep 260; echo fini\"]}')\nF2_DELAI=300 f2 api GET \"/api/sandboxes/$id/processes/$q/logs?cursor=0&follow=1\" >/tmp/fire2-q8-c.txt\necho \"fini=$(grep -c fini /tmp/fire2-q8-c.txt) ka=$(grep -c '^: ka' /tmp/fire2-q8-c.txt)\"\ngrep -E '^http=' /tmp/fire2-q8-c.txt\nf2 clean",
+        "attendu": "Le test de reprise passe ; le premier flux livre des morceaux avant la coupure et la reprise part du milieu du journal (octet 1 à 41 sur 42) ; les six lignes arrivent une fois chacune (6 lignes, 6 distinctes) ; l'événement `exit` termine le second flux ; la commande de 260 secondes finit avec `fini` et au moins 8 signes de vie, sans que rien ne coupe à 4 minutes.",
+        "controles": [
+          {
+            "libelle": "la reprise avec `Last-Event-ID` passe en test",
+            "motif": "^--- PASS: TestFollowRouteResumesWithLastEventID\\b",
+            "aide": "Le test manque ou échoue : lis le message du `FAIL` juste au-dessus."
+          },
+          {
+            "libelle": "le premier flux livre des morceaux, la reprise part du milieu du journal",
+            "motif": "^avant_coupure=[1-9]\\d*$[\\s\\S]*^reprise_milieu=oui$",
+            "aide": "Le premier flux est muet (tampon jamais vidé) : une reprise de 0 rejouerait tout. Vérifie `Flush`."
+          },
+          {
+            "libelle": "aucune ligne perdue ni rejouée, et l'événement de fin arrive",
+            "motif": "^lignes=6 distinctes=6$[\\s\\S]*^evenement_exit=1$",
+            "aide": "Doublon, trou ou pas d'événement `exit` : le curseur de reprise ne vient pas du dernier `id:` reçu."
+          },
+          {
+            "libelle": "la commande de plus de 4 minutes se termine par `fini` en HTTP 200",
+            "motif": "^fini=[1-9]\\d* ka=\\d+$[\\s\\S]*^http=200$",
+            "aide": "Le flux a été coupé avant la fin : cherche un délai de 4 min ou un proxy."
+          },
+          {
+            "libelle": "au moins 8 signes de vie pendant le silence",
+            "motif": "ka=(\\d+)$",
+            "min": 8,
+            "aide": "Pas assez de `: ka` : l'intervalle est trop long ou le tampon n'est pas vidé."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi un événement `id:` égal au curseur suivant, et pourquoi un commentaire toutes les 15 secondes ?",
+        "points": [
+          "`Last-Event-ID` est renvoyé par le client à la reconnexion : si l'id est le curseur, la reprise est exacte sans état côté serveur.",
+          "Un proxy ou un équilibreur coupe un flux muet : un commentaire SSE ne change aucun événement mais garde la connexion vivante.",
+          "Une erreur après l'en-tête 200 ne peut plus changer le statut : elle devient un événement `error` dans le flux."
+        ]
+      },
+      "indices": [
+        "`http.NewResponseController` et la méthode `Flush` ; la section « Exec en flux » du doc 11 de la recherche sur `timingWriter`.",
+        "SSE : lignes `id:`, `event:`, `data:` séparées par une ligne vide ; une ligne qui commence par `:` est un commentaire.",
+        "Que se passe-t-il si le client HTTP part pendant que le flux du worker attend ? Qui annule quoi, dans quel ordre ?"
+      ],
+      "apres": "La sortie d'un processus coule de l'agent au client en direct, reprend au bon octet après une coupure et ne dépend plus du plafond de 4 minutes.",
+      "exemple_sortie": "== test de reprise\n--- PASS: TestFollowRouteResumesWithLastEventID (0.05s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.6s\n== flux coupé après 2 secondes\navant_coupure=2\nreconnexion_au_curseur=14\nreprise_milieu=oui\nlignes=6 distinctes=6\nevenement_exit=1\n== commande de 4 min 20\nfini=1 ka=17\nhttp=200\nsuppression http=204",
+      "exemple_rate": "== test de reprise\n--- PASS: TestFollowRouteResumesWithLastEventID (0.05s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.6s\n== flux coupé après 2 secondes\navant_coupure=0\nreconnexion_au_curseur=\nreprise_milieu=non\nlignes=6 distinctes=6\nevenement_exit=1\n== commande de 4 min 20\nfini=1 ka=17\nhttp=200\nsuppression http=204"
+    },
+    {
+      "id": "8.11",
+      "titre": "Lancer en utilisateur normal, avec des bornes",
+      "minutes": 105,
+      "piece": "v.exec",
+      "deps": [
+        "8.8"
+      ],
+      "but": "Un processus de fond tourne par défaut sous l'utilisateur `user` (uid 1001, `HOME=/home/user`) et `\"user\":\"root\"` reste possible. L'agent refuse le 33e processus vivant et ne garde que les 64 derniers terminés.",
+      "pourquoi": "Tout tourne en root aujourd'hui, et `/home/user` appartient à root (`install-agent.sh:106-108`). D'après la recherche, le mode « sans permission » de Claude Code refuse de tourner en root, et un processus de fond sans borne remplit le disque ou la table des processus d'une VM de 256 Mio.",
+      "pas": [
+        "Écris d'abord quatre tests, qui passent sans root. Dans l'agent : `TestStartAsAnUnknownUserIsRefused` (`InvalidArgument`, message qui dit de reconstruire l'image), `TestStartRefusesWhenTooManyProcessesRun` (`FIRE2_AGENT_MAX_PROCESSES` à 2, le 3e rend `ResourceExhausted`) et `TestFinishedProcessesAreTrimmedTo64` (`FIRE2_AGENT_MAX_FINISHED` à 2 : trois processus finis, le plus ancien est effacé, journal compris). Dans l'orchestrateur, avec le faux worker : `TestProcessRouteMapsResourceExhaustedTo429`.",
+        "Champ `user` : cherche l'utilisateur avec `os/user.Lookup` (l'agent est compilé avec `CGO_ENABLED=0` : le paquet lit `/etc/passwd` en Go pur), pose `SysProcAttr.Credential` (uid, gid, groupes) et les variables `HOME`, `USER`, `LOGNAME`. Défaut : `user` ; `root` explicite : rien ne change. Le journal reste ouvert par l'agent (root) et donné à la commande : aucun `chown` du dossier d'état.",
+        "Image : crée `user` à l'uid et au gid 1001 dans `rootfs/install-agent.sh`. Le 1000 est sans doute pris par `ubuntu` dans une base Ubuntu 24.04 ; non vérifié ici : `debugfs -R 'cat /etc/passwd' <base>`. Méthode : `debugfs -R 'dump /etc/passwd <fichier>' <base>` (idem pour `/etc/group`), ajoute sur l'hôte `user:x:1001:1001::/home/user:/bin/bash`, puis dans le fichier de commandes de `debugfs -w` : `rm /etc/passwd`, `write <fichier> /etc/passwd` et `set_inode_field /etc/passwd mode 0100644`. Passe `/home/user` à l'uid et au gid 1001 (lignes 106-108). Non vérifié ici : le résultat sur ta base, relis-le avec `debugfs -R 'stat /etc/passwd'`.",
+        "Bornes : 32 processus vivants au plus par sandbox (`FIRE2_AGENT_MAX_PROCESSES`), les 64 derniers terminés gardés avec leur journal (`FIRE2_AGENT_MAX_FINISHED`), les plus anciens effacés. Traverse le champ `user` jusqu'à l'API (proto du worker, runtime, JSON de `POST .../processes`) et `ResourceExhausted` jusqu'au `429`.",
+        "Reconstruis l'image comme au pas 5 de 8.8, relance worker et orchestrateur d'essai, puis lance la preuve."
+      ],
+      "ou": [
+        {
+          "nom": "rootfs/install-agent.sh:106",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/rootfs/install-agent.sh#L106",
+          "note": "`/home/user` appartient à root dans l'image"
+        },
+        {
+          "nom": "cmd/agent/init.go:87",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/agent/init.go#L87",
+          "note": "`initEnv` : `HOME=/root`, `USER=root` pour toutes les commandes"
+        },
+        {
+          "nom": "internal/packages/agent/state.go:13",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/agent/state.go#L13",
+          "note": "le `cwd` par défaut `/home/user`"
+        }
+      ],
+      "notions": [
+        "orphelin"
+      ],
+      "preuve": {
+        "avant": "Orchestrateur, worker d'essai et image à jour avec les tâches jusqu'à celle-ci (`make rootfs` refait quand l'agent change, voir le pas 5 de 8.8), `API_HOST` et `FIRE2_HOTE` posés, puis `source ../fire2-roadmap/outils/f2.sh`.",
+        "commandes": "echo \"== bornes, utilisateur inconnu et 429, en local\"\ngo test -count=1 -v -run '^(TestStartRefusesWhenTooManyProcessesRun|TestStartAsAnUnknownUserIsRefused|TestFinishedProcessesAreTrimmedTo64|TestProcessRouteMapsResourceExhaustedTo429)$' ./internal/packages/agent/ ./internal/packages/orchestrator/ 2>&1 | grep -E '^(--- |ok|FAIL|panic)'\necho \"== sur une VM\"\nid=$(f2 new)\ns() { f2 api POST /api/sandboxes/$id/processes \"$1\" | sed '$d' | jq -r .id; }\nlire() { f2 api GET \"/api/sandboxes/$id/processes/$1/logs?cursor=0&wait_ms=3000\" | sed '$d' | jq -r .data | tr -d '\\n'; }\necho \"uid_defaut=$(lire $(s '{\"command\":[\"id\",\"-u\"]}'))\"\necho \"uid_root=$(lire $(s '{\"command\":[\"id\",\"-u\"],\"user\":\"root\"}'))\"\necho \"ecriture_home=$(lire $(s '{\"command\":[\"sh\",\"-c\",\"touch /home/user/q8 && echo ok || echo refuse\"]}'))\"\necho \"ecriture_etc=$(lire $(s '{\"command\":[\"sh\",\"-c\",\"touch /etc/q8 2>/dev/null && echo ok || echo refuse\"]}'))\"\nf2 api POST /api/sandboxes/$id/processes '{\"command\":[\"true\"],\"user\":\"personne\"}' | tail -1\nf2 clean",
+        "attendu": "Les quatre tests locaux passent ; sur la VM, le défaut est l'uid 1001, `root` donne 0, l'utilisateur écrit dans son dossier et pas dans `/etc`, un utilisateur inconnu donne 400.",
+        "controles": [
+          {
+            "libelle": "les quatre tests locaux passent",
+            "compte": "^--- PASS: (TestStartRefusesWhenTooManyProcessesRun|TestStartAsAnUnknownUserIsRefused|TestFinishedProcessesAreTrimmedTo64|TestProcessRouteMapsResourceExhaustedTo429)\\b",
+            "min": 4,
+            "aide": "Un des quatre manque ou est sauté."
+          },
+          {
+            "libelle": "le défaut est l'uid 1001",
+            "motif": "^uid_defaut=1001$",
+            "aide": "Le processus tourne encore en root : le champ `user` n'est pas appliqué ou son défaut est vide."
+          },
+          {
+            "libelle": "`root` explicite donne 0",
+            "motif": "^uid_root=0$",
+            "aide": "`root` est refusé ou ignoré."
+          },
+          {
+            "libelle": "l'utilisateur écrit chez lui et pas dans `/etc`",
+            "motif": "^ecriture_home=ok$[\\s\\S]*^ecriture_etc=refuse$",
+            "aide": "`/home/user` appartient encore à root, ou l'écriture dans `/etc` réussit."
+          },
+          {
+            "libelle": "un utilisateur inconnu donne 400",
+            "motif": "^http=400$",
+            "aide": "Le worker renvoie 500 : garde `InvalidArgument` de l'agent jusqu'au bout."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi le journal est-il ouvert par l'agent puis donné à la commande, au lieu d'être créé par la commande sous son utilisateur ?",
+        "points": [
+          "Le dossier d'état reste à root : l'utilisateur ne peut ni lire ni effacer les journaux et les `meta.json` des autres processus.",
+          "Un descripteur ouvert garde son droit d'écriture après le changement d'utilisateur.",
+          "Coût : la commande peut écrire dans son journal jusqu'à ce que l'agent voie le plafond dépassé (surveillance toutes les 100 ms, tâche 8.4)."
+        ]
+      },
+      "indices": [
+        "`os/user.Lookup` et `syscall.Credential` ; `man 5 passwd` pour les champs de `/etc/passwd`.",
+        "`debugfs -R 'cat /etc/passwd' <image>` lit un fichier d'une image ext4 sans la monter ; `dump`, `rm` et `write` le remplacent.",
+        "Que doit faire l'agent si `user` n'existe pas dans l'image : échouer au lancement, ou lancer en root ?"
+      ],
+      "apres": "Les commandes de fond tournent sans les droits de root par défaut, et un agent qui s'emballe est borné à 32 processus.",
+      "exemple_sortie": "== bornes, utilisateur inconnu et 429, en local\n--- PASS: TestStartRefusesWhenTooManyProcessesRun (0.03s)\n--- PASS: TestStartAsAnUnknownUserIsRefused (0.03s)\n--- PASS: TestFinishedProcessesAreTrimmedTo64 (0.15s)\nok  \tgithub/nallanos/fire2/internal/packages/agent\t0.412s\n--- PASS: TestProcessRouteMapsResourceExhaustedTo429 (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.3s\n== sur une VM\nuid_defaut=1001\nuid_root=0\necriture_home=ok\necriture_etc=refuse\nhttp=400\nsuppression http=204",
+      "exemple_rate": "== bornes, utilisateur inconnu et 429, en local\n--- PASS: TestStartRefusesWhenTooManyProcessesRun (0.03s)\n--- PASS: TestStartAsAnUnknownUserIsRefused (0.03s)\n--- PASS: TestFinishedProcessesAreTrimmedTo64 (0.15s)\nok  \tgithub/nallanos/fire2/internal/packages/agent\t0.412s\n--- PASS: TestProcessRouteMapsResourceExhaustedTo429 (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.3s\n== sur une VM\nuid_defaut=0\nuid_root=0\necriture_home=ok\necriture_etc=ok\nhttp=400"
+    },
+    {
+      "id": "8.12",
+      "titre": "Ajouter les outils MCP de processus",
+      "minutes": 75,
+      "piece": "c.agent",
+      "deps": [
+        "8.8"
+      ],
+      "but": "Le serveur MCP ajoute `start_process`, `read_process_output` et `kill_process` : un agent lance un serveur de dev en fond, relit sa sortie par curseur et le tue.",
+      "pourquoi": "L'outil MCP `exec_command` annonce « Times out after 4 minutes » (`tools.go:125`) et ne sait ni lancer en fond ni lire par morceaux : un agent ne peut donc pas garder un serveur de dev vivant.",
+      "pas": [
+        "Écris d'abord `TestProcessTools` dans `cmd/mcp/main_test.go` (modèle : `TestTools`, ligne 115, et son `fakeAPI`) : démarrer, lire à partir de `next`, tuer. Vois-le échouer.",
+        "Dans `cmd/mcp/client.go` (modèle : `Exec`, ligne 201), ajoute les appels HTTP des routes de la tâche 8.8 : créer, lire avec `cursor` et `wait_ms`, signaler.",
+        "Dans `cmd/mcp/tools.go` ajoute `start_process`, `read_process_output` (avec `cursor` et `wait_ms`, il rend `next` et l'état) et `kill_process`. Dans les descriptions, dis la vérité : le processus survit à l'appel, le curseur est un décalage en octets, la sandbox meurt à son TTL avec tous ses processus (l'échéance tue la VM). Garde `exec_command` pour les commandes courtes et dis-le dans sa description.",
+        "`TestTools` compte les outils (`main_test.go:124`, 5 aujourd'hui) : passe-le à 8."
+      ],
+      "ou": [
+        {
+          "nom": "cmd/mcp/tools.go:123",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/tools.go#L123",
+          "note": "l'outil `exec_command`, borné à 4 minutes (ligne 125)"
+        },
+        {
+          "nom": "cmd/mcp/client.go:201",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/client.go#L201",
+          "note": "le client HTTP de `exec` à étendre"
+        },
+        {
+          "nom": "cmd/mcp/main_test.go:115",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/main_test.go#L115",
+          "note": "`TestTools` : le modèle du test des outils, qui compte 5 outils"
+        }
+      ],
+      "notions": [
+        "curseur"
+      ],
+      "preuve": {
+        "commandes": "echo \"== outils MCP\"\ngo test -count=1 -v -run '^(TestProcessTools|TestTools)$' ./cmd/mcp/ 2>&1 | grep -E '^(--- |ok|FAIL|panic)'",
+        "attendu": "`TestProcessTools` passe (démarrer, lire par curseur, tuer) et `TestTools` passe avec huit outils.",
+        "controles": [
+          {
+            "libelle": "les outils MCP démarrent, lisent par curseur et tuent",
+            "motif": "^--- PASS: TestProcessTools\\b",
+            "aide": "Le faux serveur d'API ne reçoit pas la route attendue : compare avec `TestTools`."
+          },
+          {
+            "libelle": "la liste des outils est à jour",
+            "motif": "^--- PASS: TestTools\\b",
+            "aide": "`TestTools` attend encore 5 outils : passe-le à 8."
+          },
+          {
+            "libelle": "le paquet MCP est ok",
+            "motif": "^ok[ \\t]+\\S*cmd/mcp\\b",
+            "aide": "Le paquet ne dit pas ok : lis la première ligne FAIL au-dessus."
+          },
+          {
+            "libelle": "aucun test ne tombe, aucun panic",
+            "absent": "^--- FAIL|^FAIL|panic:|\\[build failed\\]"
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi `read_process_output` rend-il `next` et l'état, et pas seulement du texte ?",
+        "points": [
+          "`next` est le curseur à renvoyer à l'appel suivant : l'agent de dev ne perd ni ne rejoue rien entre deux lectures.",
+          "Sans l'état, il ne distingue pas « le processus tourne mais n'écrit rien » de « le processus est fini ».",
+          "La description de l'outil doit dire que la sandbox et ses processus meurent à l'échéance du TTL : l'agent planifie en conséquence."
+        ]
+      },
+      "indices": [
+        "`cmd/mcp/tools.go` pour le style des descriptions d'outils ; `cmd/mcp/main_test.go` pour `fakeAPI` et `call`.",
+        "Le curseur est un décalage en octets : l'outil le rend tel que l'API l'a donné, sans le recalculer.",
+        "Comment un agent distingue-t-il « le processus tourne mais n'écrit rien » de « le processus est fini » dans la réponse ?"
+      ],
+      "apres": "Un agent lance un serveur de dev en fond par MCP, le relit par curseur sans doublon et le tue, et `exec_command` reste pour les commandes courtes.",
+      "exemple_sortie": "== outils MCP\n--- PASS: TestTools (0.02s)\n--- PASS: TestProcessTools (0.02s)\nok  \tgithub/nallanos/fire2/cmd/mcp\t0.412s",
+      "exemple_rate": "== outils MCP\n--- FAIL: TestTools (0.02s)\n--- PASS: TestProcessTools (0.02s)\nFAIL\nFAIL\tgithub/nallanos/fire2/cmd/mcp\t0.5s"
+    },
+    {
+      "id": "8.13",
+      "titre": "Un client en ligne de commande et la démo",
+      "minutes": 105,
+      "piece": "c.agent",
+      "deps": [
+        "8.10",
+        "8.11",
+        "8.12"
+      ],
+      "but": "`fire2 exec`, `fire2 logs` et `fire2 kill` pilotent les processus de fond. Deux serveurs tournent en fond sous un `sh`, leur sortie se relit par curseur après avoir coupé le client, tuer le chef seul laisse les serveurs et tuer le groupe n'en laisse aucun.",
+      "pourquoi": "Sans client en ligne de commande, chaque essai de processus de fond passe par `curl` et `jq`. Et rien ne montre encore de bout en bout que le kill du groupe atteint les enfants d'un `sh`, ce que la tâche 8.3 ne teste qu'en local.",
+      "pas": [
+        "Dans `cmd/fire2` (créé à l'étape 7 avec `doctor`), ajoute `fire2 exec [--detach] [--tag T] [--user U] [--timeout 3600s] <sandbox> -- cmd args...`. Les options vont avant `<sandbox>` : le paquet `flag` s'arrête au premier argument qui n'est pas une option. Attaché : démarre un processus, suit le flux (tâche 8.10), affiche la sortie, sort avec le code de la commande. Couper le client ne tue pas le processus : il affiche `process=<id>` et la commande de reprise. `--detach` affiche seulement `process=<id>` sur stdout et rend la main.",
+        "Configuration : reprends celle de `fire2 doctor`. Le client lit `API_HOST` (hôte:port, sans schéma, comme `f2.sh`) et `FIRE2_TOKEN`. Non vérifié ici : le format que `doctor` accepte (étape 7) ; adapte le client si besoin.",
+        "Ajoute `fire2 logs [--cursor N] [--follow] [--wait 3s] <sandbox> <id>` (la sortie va sur stdout telle quelle : le curseur est le nombre d'octets déjà vus) et `fire2 kill [--signal TERM] [--leader-only] <sandbox> <id>`.",
+        "Avant la démo, vérifie que l'image a python3 : `f2 run $id 'python3 -c \"import http.server\" && echo ok'`. Non vérifié ici : la recherche le déduit de l'image de base sans l'avoir lue. S'il manque, installe-le dans ton image d'essai ou reporte la démo après l'étape 9 (image `dev`, où `npm run dev` marchera de la même façon).",
+        "Lance la démo. Le serveur est lancé sous un `sh` pour que le groupe ait deux enfants : `sh -c 'python3 -m http.server 8000 & python3 -m http.server 8001 & wait'`. Les deux fichiers `premier` et `second` sont créés avant : `http.server` rend 404 pour un fichier absent."
+      ],
+      "ou": [
+        {
+          "nom": "cmd/mcp/client.go:201",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/client.go#L201",
+          "note": "un client HTTP de l'API à imiter : jeton, erreurs, JSON"
+        }
+      ],
+      "notions": [
+        "curseur",
+        "groupe"
+      ],
+      "demo": "Lance deux `http.server` (ports 8000 et 8001) en fond sous un `sh` dans une sandbox, interroge-en un depuis la VM, coupe le client, relis seulement la suite depuis le curseur, tue le chef seul (les deux serveurs vivent encore), puis tue le groupe : plus aucun processus ne reste et les deux ports sont fermés. Montrable en une minute.",
+      "preuve": {
+        "avant": "Orchestrateur, worker d'essai et image à jour avec les tâches jusqu'à celle-ci (`make rootfs` refait quand l'agent change, voir le pas 5 de 8.8), `API_HOST` et `FIRE2_HOTE` posés, puis `source ../fire2-roadmap/outils/f2.sh`. Exporte aussi `export FIRE2_TOKEN=${FIRE2_TOKEN:-$(cat .sandbox/token-local)}` : le binaire en ligne de commande ne lit pas `.sandbox/token-local`. `API_HOST` est `hôte:port` sans schéma. Compile avec `go build` à l'étape 7 comme `fire2 doctor`.",
+        "commandes": "echo \"== démo\"\ngo build -o /tmp/fire2-q8 ./cmd/fire2 && echo \"build=ok\"\nf2 inv avant\nid=$(f2 new)\necho \"python3=$(f2 run $id 'command -v python3 >/dev/null && echo oui || echo non' | head -1)\"\nf2 run $id 'touch /home/user/premier /home/user/second'\np=$(/tmp/fire2-q8 exec --detach --tag web \"$id\" -- sh -c 'python3 -m http.server 8000 & python3 -m http.server 8001 & wait' | sed -n 's/^process=//p')\necho \"serveur_lance=$([ -n \"$p\" ] && echo oui || echo non)\"\nf2 run $id 'curl -s --retry 8 --retry-connrefused -o /dev/null -w \"http_interne=%{http_code}\\n\" http://127.0.0.1:8000/premier'\ntimeout 2 /tmp/fire2-q8 logs --follow \"$id\" \"$p\" >/tmp/fire2-q8-vu.txt\nf2 run $id 'curl -s -o /dev/null http://127.0.0.1:8000/second'\nnb=$(wc -c </tmp/fire2-q8-vu.txt)\n/tmp/fire2-q8 logs --cursor \"$nb\" --wait 3s \"$id\" \"$p\" >/tmp/fire2-q8-suite.txt\necho \"suite_second=$(grep -c \"GET /second\" /tmp/fire2-q8-suite.txt) suite_premier=$(grep -c \"GET /premier\" /tmp/fire2-q8-suite.txt)\"\necho \"== kill du chef seul, puis du groupe\"\n/tmp/fire2-q8 kill --leader-only \"$id\" \"$p\"\nsleep 1\nf2 run $id 'grep -l \"[h]ttp.server\" /proc/[0-9]*/cmdline 2>/dev/null | wc -l | sed \"s/^/apres_chef=/\"'\n/tmp/fire2-q8 kill \"$id\" \"$p\"\nsleep 1\nf2 run $id 'grep -l \"[h]ttp.server\" /proc/[0-9]*/cmdline 2>/dev/null | wc -l | sed \"s/^/survivants=/\"'\nf2 run $id 'n=0; for port in 8000 8001; do curl -s -m 2 -o /dev/null http://127.0.0.1:$port/ || n=$((n+1)); done; echo ports_fermes=$n'\nf2 clean\nf2 inv apres",
+        "attendu": "Le python3 de l'image est présent ; le serveur répond 200 depuis la VM ; la lecture depuis le curseur rend `second` une fois et ne rejoue pas `premier` ; après `--leader-only` les deux `http.server` vivent encore ; après le kill du groupe, zéro processus `http.server` et les deux ports sont fermés ; l'hôte ne garde aucun résidu.",
+        "controles": [
+          {
+            "libelle": "python3 est dans l'image",
+            "motif": "^python3=oui$",
+            "aide": "L'image n'a pas python3 : voir la note du pas 4."
+          },
+          {
+            "libelle": "le serveur de fond répond depuis la VM",
+            "motif": "^http_interne=200$",
+            "aide": "Le serveur ne répond pas, ou le fichier `premier` manque : relis son journal avec `fire2 logs`."
+          },
+          {
+            "libelle": "la suite par curseur ne rejoue rien et ne perd rien",
+            "motif": "^suite_second=1 suite_premier=0$",
+            "aide": "Doublon ou trou : le curseur du client n'est pas le nombre d'octets déjà vus."
+          },
+          {
+            "libelle": "le chef seul laisse les deux serveurs, le groupe entier les tue et ferme les ports",
+            "motif": "^apres_chef=2$[\\s\\S]*^survivants=0$[\\s\\S]*^ports_fermes=2$",
+            "aide": "Un `python3` survit au kill du groupe (le signal vise le pid), ou `--leader-only` tue aussi les enfants."
+          },
+          {
+            "libelle": "l'hôte ne garde aucun résidu",
+            "motif": "^residu=0$",
+            "aide": "Une VM, un netns ou un volume reste sur le worker d'essai."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi couper `fire2 exec` ne tue-t-il pas le processus, alors que couper `POST /exec` le tue ?",
+        "points": [
+          "`POST /exec` lie la commande au flux : le contexte annulé traverse le worker jusqu'à l'agent. Les processus de fond appartiennent à l'agent, pas au client.",
+          "Deux modes se distinguent : l'exec court (mort avec le client) et le processus (le client se reconnecte avec son curseur).",
+          "À l'échéance du TTL, la VM est tuée : tous les processus et leur journal meurent avec elle, ce que l'outil MCP doit dire.",
+          "Avec `--leader-only`, seul `sh` meurt : les deux `http.server` restent dans le groupe, et le kill du groupe les attrape ensuite même si le chef est parti."
+        ]
+      },
+      "indices": [
+        "`cmd/fire2` de l'étape 7 : comment `doctor` lit son adresse et son jeton ; `cmd/mcp/client.go` pour parler à l'API.",
+        "Le curseur est le nombre d'octets déjà reçus : `wc -c` sur ce que le client a écrit suffit à reprendre exactement.",
+        "Qui est le chef du groupe quand le serveur est lancé sous `sh -c '... & ... & wait'`, et qui sont ses membres ?"
+      ],
+      "apres": "Un serveur de dev tourne en fond, se relit par curseur sans doublon et se tue sans survivant, en ligne de commande comme par MCP, et rien ne reste sur le worker.",
+      "exemple_sortie": "== démo\nbuild=ok\navant vm=0\navant shim=0\navant volumes=0\navant netns=0\navant cartes=0\navant cgroups=0\npython3=oui\nexit=0\nserveur_lance=oui\nhttp_interne=200\nexit=0\nexit=0\nsuite_second=1 suite_premier=0\n== kill du chef seul, puis du groupe\napres_chef=2\nexit=0\nsurvivants=0\nexit=0\nports_fermes=2\nexit=0\nsuppression http=204\napres vm=0\napres shim=0\napres volumes=0\napres netns=0\napres cartes=0\napres cgroups=0\nresidu=0",
+      "exemple_rate": "== démo\nbuild=ok\navant vm=0\navant shim=0\navant volumes=0\navant netns=0\navant cartes=0\navant cgroups=0\npython3=oui\nexit=0\nserveur_lance=oui\nhttp_interne=404\nexit=0\nexit=0\nsuite_second=1 suite_premier=1\n== kill du chef seul, puis du groupe\napres_chef=0\nexit=0\nsurvivants=1\nexit=0\nports_fermes=1\nexit=0\nsuppression http=204\napres vm=0\napres shim=0\napres volumes=0\napres netns=0\napres cartes=0\napres cgroups=0\nresidu=0"
+    }
+  ],
+  "notions": {
+    "proto": {
+      "titre": "Protobuf et fichier .proto",
+      "texte": "Le fichier `.proto` décrit les messages et les appels gRPC, et `make proto` en génère le code Go. Un numéro de champ ne se réutilise jamais : un vieux programme lirait mal un message récent.",
+      "lien": "https://protobuf.dev/programming-guides/proto3/"
+    },
+    "idempotence": {
+      "titre": "Idempotence",
+      "texte": "Une opération idempotente donne le même résultat quand on la rejoue : démarrer deux fois le processus `job1` n'en lance qu'un. Ça rend sûr le rejeu d'une requête après une coupure."
+    },
+    "groupe": {
+      "titre": "Groupe de processus",
+      "texte": "Un processus lancé avec `Setpgid` est le chef d'un groupe que ses enfants rejoignent. `kill(-pgid, signal)` envoie le signal à tout le groupe. Un enfant qui appelle `setsid` en sort.",
+      "lien": "https://man7.org/linux/man-pages/man2/setpgid.2.html"
+    },
+    "curseur": {
+      "titre": "Curseur de lecture",
+      "texte": "Le curseur est la position, en octets, dans le journal. Le client rend le dernier `next` reçu et ne reçoit que la suite : rejouer la même lecture donne les mêmes octets, sans doublon ni trou."
+    },
+    "orphelin": {
+      "titre": "Processus orphelin",
+      "texte": "Quand un processus meurt, ses enfants vivants sont adoptés par le processus numéro 1 de la machine, ici l'init de la VM. Il ramasse leur statut de fin sans le garder : leur code de sortie est perdu pour tout autre.",
+      "lien": "https://man7.org/linux/man-pages/man7/credentials.7.html"
+    },
+    "zombie": {
+      "titre": "Zombie",
+      "texte": "Un zombie est un processus fini dont le parent n'a pas lu le statut. Il garde son pid et répond encore à `kill(pid, 0)` : son état est `Z` dans `/proc/<pid>/stat`."
+    },
+    "longpoll": {
+      "titre": "Long-poll",
+      "texte": "Une requête de long-poll reste ouverte jusqu'à ce qu'il y ait quelque chose à rendre ou que le délai (`wait_ms`) passe. C'est plus simple qu'un flux et ça passe partout : curl, proxys, outils MCP."
+    },
+    "sse": {
+      "titre": "Server-Sent Events",
+      "texte": "Une réponse HTTP qui ne se termine pas, faite d'événements texte (`id:`, `event:`, `data:`). À la reconnexion le client renvoie `Last-Event-ID`. Une ligne qui commence par `:` est un commentaire, utile comme signe de vie.",
+      "lien": "https://html.spec.whatwg.org/multipage/server-sent-events.html"
+    },
+    "tuyau": {
+      "titre": "Tuyau (pipe)",
+      "texte": "Un tuyau est un canal : ce qu'on écrit d'un côté sort de l'autre. Le lecteur voit la fin de fichier quand plus aucun écrivain ne le tient ouvert, y compris quand le seul écrivain meurt.",
+      "lien": "https://man7.org/linux/man-pages/man7/pipe.7.html"
+    }
+  }
+}

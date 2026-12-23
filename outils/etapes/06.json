@@ -1,0 +1,1113 @@
+{
+ "id": "6",
+ "titre": "Une carte réseau, tout refusé",
+ "court": "Carte",
+ "scene": "refus",
+ "pourquoi": "Aujourd'hui une VM n'a pas de carte réseau : le shim lui donne un netns anonyme qui ne contient que `lo` (`internal/packages/shim/server.go:198`) et `vm.json` ne décrit aucune interface (`internal/packages/runtime/client.go:205`). La carte doit exister avant le premier snapshot gardé, parce qu'un snapshot fige le nom du tap et l'adresse de l'invité et que les périphériques de fire2 sont tous en virtio-mmio (`internal/packages/sandboxmgr/vm.go:49`), sans ajout de carte après le démarrage (recherche 81, non essayé ici). Une carte qui laisserait la VM joindre l'hôte, l'IP Tailscale ou les métadonnées du cloud serait pire que pas de carte : les règles de refus sont donc posées avant que l'interface monte, et rien ne sort vers Internet avant l'étape 7.",
+ "capacite": "fire2 donne à chaque VM une carte réseau dans son propre netns, avec la même IP, la même MAC et le même nom de tap partout, refuse tout ce qui en sort sauf la réponse de sa passerelle, et ne laisse rien sur l'hôte après la suppression de la VM.",
+ "arret": "Le réseau de chaque VM se crée et se défait tout seul, prouvé par des sondes que des règles jettent, et le schéma est prêt pour le NAT de l'étape 7, qui remplace deux règles de l'hôte et ajoute le SNAT du netns.",
+ "taches": [
+  {
+   "id": "6.1",
+   "titre": "Écrire l'ADR et le plan d'adresses",
+   "minutes": 75,
+   "piece": "n.netns",
+   "but": "La page `docs/adr/0001-schema-reseau.md` écrit le schéma, et le paquet `internal/packages/vmnet` en tire une fonction pure qui rend, pour un slot, tous les noms et adresses ; un test prouve les invariants sur les 4096 slots.",
+   "pourquoi": "Le noyau refuse un nom de lien de plus de 15 caractères, et la trousse de preuves ne compte que les liens `veth*` et `tap*` : un nom mal choisi rend une fuite invisible. Sans décision écrite, l'IP, la MAC ou le nom du tap risquent aussi de dépendre du slot, et un snapshot pris dans une VM ne se restaurerait plus dans une autre.",
+   "pas": [
+    "Relis la page d'invariants de l'étape 5. Son essai lance le jailer dans un netns neuf, comme le fait le shim (`internal/packages/shim/server.go:198`), puis lui passe `--netns` ; le shim lui-même n'est essayé qu'en 6.8. Si 6.8 échoue sur ce point, reviens à l'ADR.",
+    "Crée `docs/adr/0001-schema-reseau.md` avec les sections `## Décision`, `## Invariants`, `## Noms et adresses`, `## Ordre de montage`, `## Nettoyage` et `## Hors de cette étape`. Écris : un netns `fire2-<slot>` par VM, un tap `tap0`, une interface `eth0`, partout la même IP `172.30.0.2/30`, la passerelle `172.30.0.1`, la MAC invitée `06:00:AC:1E:00:02` et la MAC de la passerelle `02:fc:00:00:00:01` ; côté hôte `veth-f2-<slot>`, côté netns `vpeer`, un /31 par slot dans `10.200.0.0/19` ; les deux plages se règlent par `FIRE2_NET_GUEST_CIDR` et `FIRE2_NET_VETH_CIDR`.",
+    "Dans `## Ordre de montage`, écris : netns, tap, veth, règles, liens montés, jailer avec `--netns`, VM ; et pourquoi : une interface montée avant ses règles est un trou. Dans `## Nettoyage`, écris l'ordre inverse avec l'ancre du netns en dernier, et la règle que le réseau d'une VM vivante n'est jamais touché au démarrage du worker (`KillMode=process`). Dans `## Décision`, écris que la carte existe toujours : `off` (étape 7) voudra dire « carte présente, tout refusé ». Dans `## Invariants`, écris : IPv6 coupé dans tout le netns, pas seulement dans `forward` ; le SNAT de `172.30.0.2` vers l'adresse de `vpeer` viendra à l'étape 7.",
+    "Écris d'abord `TestPlanInvariants` dans `internal/packages/vmnet/plan_test.go` (il échoue : le paquet n'existe pas). Sur les slots 0 à 4095, l'IP, la MAC et le nom du tap invités sont identiques, les veth hôte sont tous différents, aucun nom de lien ne dépasse 15 caractères, chaque /31 est dans la plage, et le test affiche ce qu'il a calculé.",
+    "Écris `Plan(slot int) (Plan, error)` dans `plan.go` : une fonction pure, sans appel système, qui refuse un slot hors de la plage. Puis `TestPlanRejectsBadRanges` : une plage de veth trop petite pour 4096 slots, qui chevauche la plage invitée ou qui touche `100.64.0.0/10` est refusée, avec un message qui dit laquelle."
+   ],
+   "ou": [
+    {
+     "nom": "internal/packages/shim/server.go:198",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/shim/server.go#L198",
+     "note": "`CLONE_NEWPID | CLONE_NEWNET` : le netns anonyme d'aujourd'hui"
+    },
+    {
+     "nom": "internal/packages/sandboxmgr/jailer.go:69",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/jailer.go#L69",
+     "note": "`FIRE2_JAILER_UID_BASE` : d'où vient le slot"
+    },
+    {
+     "nom": "docs/ARCHITECTURE.md:39",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L39",
+     "note": "la ligne des namespaces, « network (only lo) »"
+    }
+   ],
+   "deps": [
+    "etape:3",
+    "etape:5"
+   ],
+   "notions": [
+    "adr",
+    "slot",
+    "netns",
+    "tap",
+    "veth"
+   ],
+   "prediction": "Combien d'adresses IPv4 faut-il pour 4096 VM avec un /31 chacune, et quel préfixe de plage en découle ?",
+   "apres": "Les noms et les adresses de n'importe quel slot se calculent sans état : le worker n'aura rien à stocker pour retrouver le réseau d'une VM.",
+   "preuve": {
+    "commandes": "echo \"== plan d'adresses sur les 4096 slots\"\ngo test -count=1 -v -run 'TestPlanInvariants|TestPlanRejectsBadRanges' ./internal/packages/vmnet 2>&1 | grep -E '^(---|ok|FAIL|panic)|plan_test'\necho \"== decision ecrite\"\necho \"adr_sections=$(grep -cE '^## (Décision|Invariants|Noms et adresses|Ordre de montage|Nettoyage|Hors de cette étape)$' docs/adr/0001-schema-reseau.md)\"",
+    "avant": "Aucune machine KVM n'est nécessaire : ces tests ne créent rien sur le système.",
+    "attendu": "Les deux tests passent, le test d'invariants affiche une seule identité invitée pour les 4096 slots et un nom de lien d'au plus 15 caractères, et l'ADR a ses six sections.",
+    "controles": [
+     {
+      "libelle": "les invariants du plan tiennent sur les 4096 slots",
+      "motif": "^--- PASS: TestPlanInvariants\\b",
+      "aide": "Le test échoue ou n'existe pas : lis son message, il dit quel invariant casse."
+     },
+     {
+      "libelle": "les plages incohérentes sont refusées",
+      "motif": "^--- PASS: TestPlanRejectsBadRanges\\b",
+      "aide": "Une plage trop petite, qui chevauche la plage invitée ou le tailnet, doit être refusée."
+     },
+     {
+      "libelle": "une seule identité invitée (IP, MAC, tap) pour tous les slots",
+      "motif": "invites_distincts=1\\b",
+      "aide": "L'IP, la MAC ou le nom du tap invités dépendent du slot : ils doivent être constants."
+     },
+     {
+      "libelle": "aucun nom de lien ne dépasse 15 caractères",
+      "motif": "plus_long_nom=(\\d+)",
+      "max": 15,
+      "aide": "Raccourcis le préfixe du veth : le noyau refuse un nom de plus de 15 caractères."
+     },
+     {
+      "libelle": "l'ADR a ses sections",
+      "motif": "adr_sections=(\\d+)",
+      "min": 6,
+      "aide": "Le fichier docs/adr/0001-schema-reseau.md manque, ou l'une des six sections nommées manque ou a un autre titre."
+     }
+    ]
+   },
+   "question": {
+    "q": "Pourquoi l'IP, la MAC et le nom du tap invités sont-ils les mêmes dans toutes les VM, alors que le veth change avec le slot ?",
+    "points": [
+     "Un snapshot garde le nom du tap et l'adresse de l'invité : une VM restaurée doit les retrouver tels quels",
+     "Deux netns séparés peuvent porter la même adresse sans conflit : seul le lien vers l'hôte doit être unique",
+     "Le veth est le seul lien que l'hôte voit : son /31 distingue les VM côté hôte"
+    ]
+   },
+   "indices": [
+    "Où regarder : le tableau de l'isolation dans `docs/ARCHITECTURE.md` et `internal/packages/sandboxmgr/jailer.go` pour l'UID.",
+    "La notion : un snapshot enregistre le nom du tap et Firecracker le rouvre par ce nom à la restauration (recherche 31 §8, non essayé ici).",
+    "Une question : si deux VM avaient chacune leur propre /30 invité, que faudrait-il changer dans un snapshot pour le restaurer dans l'autre ?"
+   ],
+   "exemple_sortie": "== plan d'adresses sur les 4096 slots\n    plan_test.go:48: plan slots=4096 invites_distincts=1 veth_hote_distincts=4096 plus_long_nom=12\n    plan_test.go:63: plan gabarit_veth=10.200.0.0/19 slot0=10.200.0.0/31 slot4095=10.200.31.254/31\n--- PASS: TestPlanInvariants (0.01s)\n    plan_test.go:80: plan plage_refusee=chevauche_tailnet\n--- PASS: TestPlanRejectsBadRanges (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/vmnet\t0.012s\n== decision ecrite\nadr_sections=6",
+   "exemple_rate": "== plan d'adresses sur les 4096 slots\n    plan_test.go:41: plan slots=4096 invites_distincts=4096 veth_hote_distincts=4096 plus_long_nom=17\n--- FAIL: TestPlanInvariants (0.01s)\n--- PASS: TestPlanRejectsBadRanges (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/vmnet\t0.013s\n== decision ecrite\ngrep: docs/adr/0001-schema-reseau.md: No such file or directory\nadr_sections=0"
+  },
+  {
+   "id": "6.2",
+   "titre": "Créer le netns nommé et le tap",
+   "minutes": 90,
+   "piece": "n.netns",
+   "but": "`vmnet.Create` fait naître `/run/netns/fire2-<slot>` et, dedans, un tap `tap0` persistant qui appartient à l'uid et au gid de la VM, avec la MAC de la passerelle ; `vmnet.Delete` défait tout, et rejouer l'un ou l'autre ne casse rien.",
+   "pourquoi": "Firecracker tourne sous l'uid de la VM sans aucune capacité : il n'ouvre un tap que si l'uid et le gid du tap sont les siens. La bibliothèque netlink crée un tap d'uid 0 et de gid 0 quand on ne renseigne pas `Owner` et `Group` (recherche 30 §5), et la VM échoue alors au démarrage. Le job de création est rejoué jusqu'à 5 fois (`internal/app/orchestrator.go:53`) : `Create` doit réclamer ce qu'une tentative précédente a laissé.",
+   "pas": [
+    "Ajoute `github.com/vishvananda/netlink` et `github.com/vishvananda/netns` à `go.mod` (ni l'un ni l'autre n'y est aujourd'hui). Écris dans l'ADR : netlink pour les liens et les adresses, la commande `nft` pour les règles ; les appels `ip` à la place évitent la dépendance, au prix d'un processus par opération.",
+    "Écris `TestNetnsTapOwner` d'abord, dans `internal/packages/vmnet/netns_test.go` (il tourne en root, sans VM) : avec l'uid `FIRE2_JAILER_UID_BASE + 7`, il appelle `Create`, puis relit tout sans passer par ta bibliothèque, avec `ip netns list`, `ip netns exec fire2-7 ip tuntap list` et les fichiers `owner` et `group` de `/sys/class/net/tap0` lus par `ip netns exec`. Il appelle ensuite `Create` puis `Delete` deux fois chacun.",
+    "`Create(plan, uid)` commence par `Delete` du même slot, puis `netns.NewNamed`. Cette fonction bascule le thread dans le nouveau netns : verrouille la goroutine, et remets le netns d'origine avec `defer`, sinon le worker change de netns sans le savoir.",
+    "Dans le nouveau netns, par un handle netlink : écris `1` dans `net.ipv6.conf.all.disable_ipv6` et `default.disable_ipv6` avant de monter quoi que ce soit (sinon le noyau émet seul des paquets IPv6), crée `tap0` avec `Owner` et `Group` égaux à l'uid, persistant, avec la MAC `02:fc:00:00:00:01`, monte `lo` et laisse `tap0` DOWN.",
+    "`Delete(slot)` supprime le tap par son nom puis l'ancre en dernier (`netns.DeleteNamed`) ; si l'ancre n'est plus un montage (EINVAL), supprime le fichier ; un netns ou un tap absent n'est pas une erreur.",
+    "Lance le test en root sur la machine KVM : il doit passer sans qu'aucune VM démarre, et `/run/netns` doit être revenu à l'état d'avant."
+   ],
+   "ou": [
+    {
+     "nom": "internal/packages/sandboxmgr/jailer.go:69",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/jailer.go#L69",
+     "note": "l'uid de base : l'uid de test s'en déduit"
+    },
+    {
+     "nom": "internal/app/orchestrator.go:53",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/orchestrator.go#L53",
+     "note": "`MaxAttempts: 5` : le job de création est rejoué"
+    },
+    {
+     "nom": "docs/ARCHITECTURE.md:61",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L61",
+     "note": "le jailer n'est pas idempotent, la création reconstruit tout"
+    }
+   ],
+   "deps": [
+    "6.1"
+   ],
+   "notions": [
+    "netns",
+    "tap"
+   ],
+   "apres": "Un tap qui appartient à l'uid d'une VM existe dans un netns nommé, et la création comme la suppression se rejouent sans erreur.",
+   "preuve": {
+    "commandes": "gt() { sudo -E env \"PATH=$PATH\" \"HOME=$HOME\" \"GOCACHE=$(go env GOCACHE)\" \"GOMODCACHE=$(go env GOMODCACHE)\" go test \"$@\"; }\necho \"== netns nomme et tap persistant\"\ngt -count=1 -v -run '^TestNetnsTapOwner$' ./internal/packages/vmnet 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)|_test\\.go'\necho \"== ancres restantes\"\necho \"ancres_restantes=$(ls /run/netns 2>/dev/null | grep -c '^fire2-')\"",
+    "avant": "Sur la machine KVM (celle de `FIRE2_HOTE`), dans un clone de fire2 : `git clone`, puis `go version`. Lance `sudo -v` avant de coller : le mot de passe se tape avant, pas pendant. Le test a besoin de root et ne démarre aucune VM.",
+    "attendu": "Le test passe : le netns a son ancre, le tap est persistant, son uid et son gid sont ceux de la VM, un second `Create` et deux `Delete` ne cassent rien, et aucune ancre `fire2-*` ne reste.",
+    "controles": [
+     {
+      "libelle": "le test passe (il n'est pas sauté)",
+      "motif": "^--- PASS: TestNetnsTapOwner\\b",
+      "aide": "Un SKIP veut dire que le test n'a pas tourné en root : relance avec sudo."
+     },
+     {
+      "libelle": "l'ancre du netns existe et le tap est persistant",
+      "motif": "ancre=oui tap0 persistant=oui",
+      "aide": "Le tap doit être créé persistant, sinon il disparaît quand Firecracker ferme son fichier."
+     },
+     {
+      "libelle": "le tap appartient à l'uid et au gid de la VM, pas à root",
+      "motif": "tap0 uid=([1-9]\\d+) gid=\\1 attendu=\\1\\b",
+      "aide": "uid=0 gid=0 : Owner et Group n'ont pas été renseignés, Firecracker ne pourra pas ouvrir ce tap."
+     },
+     {
+      "libelle": "créer et supprimer deux fois ne casse rien",
+      "motif": "rejeu create=ok delete=ok delete_deux_fois=ok",
+      "aide": "Une suppression d'un netns ou d'un tap absent doit réussir, une création doit réclamer un reste."
+     },
+     {
+      "libelle": "aucune ancre ne reste dans /run/netns",
+      "motif": "ancres_restantes=(\\d+)",
+      "max": 0,
+      "aide": "L'ancre est supprimée en dernier : si le tap ou le veth part en erreur, elle reste."
+     }
+    ]
+   },
+   "question": {
+    "q": "Pourquoi l'ancre du netns est-elle supprimée en dernier, et seulement si le reste est parti ?",
+    "points": [
+     "L'ancre est la seule trace qui permet de retrouver un morceau resté après un crash",
+     "Un tap persistant n'est détruit par personne tant qu'on ne le supprime pas",
+     "Supprimer l'ancre d'abord ferait perdre le nom du netns et laisserait des liens que plus rien ne désigne"
+    ]
+   },
+   "indices": [
+    "Où regarder : les champs `Owner`, `Group` et `NonPersist` de `netlink.Tuntap`, et `netns.NewNamed` / `netns.DeleteNamed` dans la documentation du paquet `vishvananda/netns`.",
+    "La notion : un tap persistant (`TUNSETPERSIST`) survit à la fermeture de son descripteur, et `TUNSETOWNER` / `TUNSETGROUP` décident qui peut l'ouvrir.",
+    "Une question : que lit `/sys/class/net/tap0/owner` si tu l'ouvres depuis l'hôte sans entrer dans le netns ?"
+   ],
+   "exemple_sortie": "== netns nomme et tap persistant\n    netns_test.go:52: netns fire2-7 ancre=oui tap0 persistant=oui\n    netns_test.go:58: tap0 uid=700000007 gid=700000007 attendu=700000007 mac_passerelle=02:fc:00:00:00:01\n    netns_test.go:66: rejeu create=ok delete=ok delete_deux_fois=ok\n--- PASS: TestNetnsTapOwner (0.05s)\nok  \tgithub/nallanos/fire2/internal/packages/vmnet\t0.061s\n== ancres restantes\nancres_restantes=0",
+   "exemple_rate": "== netns nomme et tap persistant\n    netns_test.go:52: netns fire2-7 ancre=oui tap0 persistant=oui\n    netns_test.go:58: tap0 uid=0 gid=0 attendu=700000007 mac_passerelle=02:fc:00:00:00:01\n--- FAIL: TestNetnsTapOwner (0.05s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/vmnet\t0.061s\n== ancres restantes\nancres_restantes=1"
+  },
+  {
+   "id": "6.3",
+   "titre": "Relier le netns à l’hôte par un veth",
+   "minutes": 75,
+   "piece": "v.eth",
+   "but": "`Create` ajoute au netns une paire veth /31 vers l'hôte, l'adresse de la passerelle sur `tap0` et `ip_forward=1` dans le netns seulement ; tous les liens restent DOWN, donc rien ne circule encore ; `Delete` retire d'abord le veth par son nom.",
+   "pourquoi": "Un veth recréé sous le même nom juste après la suppression d'un netns peut entrer en course avec la destruction asynchrone de l'ancien (recherche 30 §5, vu chez E2B) : le bout hôte se supprime par son nom, avant le netns. Et `ip_forward` global ferait de l'hôte un routeur pour toutes ses interfaces : la valeur de l'hôte ne bouge pas dans cette étape.",
+   "pas": [
+    "Écris `TestVethPair` d'abord, dans `internal/packages/vmnet/veth_test.go` (root) : après `Create` du slot 7, il lit avec `ip`, sans ta bibliothèque, l'adresse de `veth-f2-7` sur l'hôte, celles de `vpeer` et de `tap0` dans le netns, leur état, `net.ipv4.ip_forward` dans le netns et sur l'hôte avant et après, `disable_ipv6` du netns, puis il appelle `Delete` et compte ce qui reste.",
+    "Dans `Create`, crée la paire depuis l'hôte : bout hôte `veth-f2-<slot>` avec la première adresse du /31 du slot, bout `vpeer` créé directement dans le netns avec la seconde. Le préfixe `veth` compte : la trousse `f2 inv` compte les liens dont le nom commence par `veth` ou `tap`, et ne verrait pas une fuite sous un autre nom.",
+    "Pose `172.30.0.1/30` sur `tap0` et écris `1` dans `net.ipv4.ip_forward` à l'intérieur du netns seulement (thread verrouillé dans le netns, ou `ip netns exec`). Relis la valeur de l'hôte : elle ne doit pas avoir changé.",
+    "Ne monte aucun lien : `Create` rend un netns où tout est DOWN. La montée vient à la tâche 6.5, après les règles.",
+    "`Delete` supprime le veth par son nom côté hôte, puis le tap, puis l'ancre ; un veth du même nom sans netns (reste d'un crash) part aussi."
+   ],
+   "ou": [
+    {
+     "nom": "internal/packages/runtime/jail.go:95",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/jail.go#L95",
+     "note": "`buildJail` : le jailer n'est pas idempotent, tout est refait à chaque tentative"
+    },
+    {
+     "nom": "docs/ARCHITECTURE.md:61",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L61",
+     "note": "la création est rejouée jusqu'à 5 fois"
+    }
+   ],
+   "deps": [
+    "6.2"
+   ],
+   "notions": [
+    "veth",
+    "netns",
+    "tap"
+   ],
+   "apres": "Le câblage complet d'une VM existe et se défait sans reste, mais il est éteint : sans règle posée, rien ne peut encore le traverser.",
+   "preuve": {
+    "commandes": "gt() { sudo -E env \"PATH=$PATH\" \"HOME=$HOME\" \"GOCACHE=$(go env GOCACHE)\" \"GOMODCACHE=$(go env GOMODCACHE)\" go test \"$@\"; }\necho \"== paire veth, adresses, forward\"\ngt -count=1 -v -run '^TestVethPair$' ./internal/packages/vmnet 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)|_test\\.go'",
+    "avant": "Même terminal que la tâche 6.2, sur la machine KVM, avec `sudo` encore en cache. Aucune VM ne démarre.",
+    "attendu": "Le test passe : le bout hôte et le bout netns du veth ont chacun une adresse d'un même /31, tout est DOWN, `ip_forward` vaut 1 dans le netns et n'a pas bougé sur l'hôte, et `Delete` ne laisse ni veth ni netns.",
+    "controles": [
+     {
+      "libelle": "le test passe (il n'est pas sauté)",
+      "motif": "^--- PASS: TestVethPair\\b",
+      "aide": "Un SKIP veut dire que le test n'a pas tourné en root."
+     },
+     {
+      "libelle": "les deux bouts du veth sont dans un même /31 et éteints",
+      "motif": "hote veth-f2-\\d+ 10\\.200\\.\\d+\\.\\d+/31 pair vpeer 10\\.200\\.\\d+\\.\\d+/31 etat=down",
+      "aide": "Le bout hôte doit porter la première adresse du /31, `vpeer` la seconde, et rien ne doit être monté."
+     },
+     {
+      "libelle": "la passerelle est sur tap0 et le transfert n'est activé que dans le netns",
+      "motif": "tap0 172\\.30\\.0\\.1/30 etat=down lo=up ip_forward netns=1 hote_avant=(\\d) hote_apres=\\1",
+      "aide": "hote_avant et hote_apres diffèrent : tu as écrit ip_forward depuis le netns de l'hôte."
+     },
+     {
+      "libelle": "la suppression ne laisse ni veth ni netns",
+      "motif": "delete veth_restants=0 netns_restants=0",
+      "aide": "Supprime le veth par son nom côté hôte avant l'ancre du netns."
+     },
+     {
+      "libelle": "l'IPv6 est coupé dans le netns",
+      "motif": "ipv6_netns=coupe",
+      "aide": "Écris disable_ipv6=1 dans le netns à sa création (tâche 6.2), avant de monter un lien."
+     }
+    ]
+   },
+   "question": {
+    "q": "Pourquoi `Create` laisse-t-il tous les liens DOWN ?",
+    "points": [
+     "Une interface montée avant ses règles laisse passer ce que les règles auraient refusé, même quelques millisecondes",
+     "Les règles se posent sur un netns qui existe déjà : le netns naît d'abord, les liens montent après",
+     "La route par défaut ne s'ajoute qu'une fois le lien monté : elle vient avec `Up`"
+    ]
+   },
+   "indices": [
+    "Où regarder : `ip -n fire2-7 -br addr` pour le netns, `ip -br addr show veth-f2-7` pour l'hôte, et `sysctl -n net.ipv4.ip_forward` des deux côtés.",
+    "La notion : `ip_forward` est un réglage par netns, un netns neuf part à 0 (non vérifié ici : relis la valeur dans ton test avant de l'écrire).",
+    "Une question : que se passe-t-il pour l'hôte si tu écris `ip_forward` depuis le thread resté dans le netns de l'hôte ?"
+   ],
+   "exemple_sortie": "== paire veth, adresses, forward\n    veth_test.go:61: hote veth-f2-7 10.200.0.14/31 pair vpeer 10.200.0.15/31 etat=down\n    veth_test.go:66: tap0 172.30.0.1/30 etat=down lo=up ip_forward netns=1 hote_avant=1 hote_apres=1\n    veth_test.go:70: ipv6_netns=coupe\n    veth_test.go:74: delete veth_restants=0 netns_restants=0\n--- PASS: TestVethPair (0.07s)\nok  \tgithub/nallanos/fire2/internal/packages/vmnet\t0.081s",
+   "exemple_rate": "== paire veth, adresses, forward\n    veth_test.go:61: hote veth-f2-7 10.200.0.14/31 pair vpeer 10.200.0.15/31 etat=down\n    veth_test.go:66: tap0 172.30.0.1/30 etat=down lo=up ip_forward netns=1 hote_avant=0 hote_apres=1\n--- FAIL: TestVethPair (0.07s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/vmnet\t0.081s"
+  },
+  {
+   "id": "6.4",
+   "titre": "Écrire et poser les règles de refus",
+   "minutes": 90,
+   "piece": "n.mur",
+   "but": "Deux tables nftables, `fire2_vm` dans chaque netns et `fire2_guard` sur l'hôte, se génèrent en texte, passent `nft -c` et se posent de façon atomique et rejouable, sans monter aucun lien.",
+   "pourquoi": "Une règle d'`input` sur l'hôte est la seule chose qui sépare une VM du port gRPC du worker sur l'IP Tailscale : Linux livre à l'hôte un paquet adressé à n'importe laquelle de ses adresses, quelle que soit l'interface d'arrivée (recherche 32 §6.5, déduction que la tâche suivante confirme). Les règles de Tailscale sont dans d'autres tables et ne protègent pas les VM.",
+   "pas": [
+    "Écris `TestRulesRender` d'abord, dans `internal/packages/vmnet/rules_test.go` (root : `nft -c` a besoin des droits réseau, non vérifié ici sans) : `Rules(plan)` rend la table du netns et `HostRules()` celle de l'hôte, le test passe les deux à `nft -c -f -` et vérifie le texte : `policy drop` sur `input` et `forward` du netns, aucun `accept` vers `100.64.0.0/10`, et les commentaires `vm-passerelle`, `vm-ipv6`, `vm-smtp`, `vm-interne`, `vm-defaut` (netns) puis `vm-hote`, `vm-vm`, `vm-sortie`, `vm-vers-vm` (hôte).",
+    "Table du netns `inet fire2_vm` : `input` en `policy drop` qui accepte `lo` et seulement l'écho ICMP vers la passerelle ; `forward` en `policy drop` avec, dans cet ordre, `meta nfproto ipv6` (`vm-ipv6`), `tcp dport {25, 465, 587}` (`vm-smtp`), `ip daddr @deny4` (`vm-interne`), puis un `counter drop` final (`vm-defaut`) : l'étape 7 y insérera l'accès Internet avant lui. `deny4` : `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.168.0.0/16`, `224.0.0.0/3`.",
+    "Table de l'hôte `inet fire2_guard`, priorité -10, qui n'ajoute rien aux chaînes de Tailscale ni de Docker : `input` jette ce qui arrive par `veth-f2-*` (`vm-hote`) ; `forward` jette veth vers veth (`vm-vm`), tout ce qui vient d'un veth (`vm-sortie`) et tout ce qui va vers un veth (`vm-vers-vm`). Écris dans l'ADR (`## Hors de cette étape`) que l'étape 7 remplace `vm-sortie` et `vm-vers-vm` dans cette table, avec le SNAT du netns : un `accept` d'une autre table ne lèverait pas ces `drop`.",
+    "Pose chaque table par un seul `nft -f` atomique : `add table`, `delete table`, puis la définition complète, pour qu'un rejeu remplace sans jamais laisser une fenêtre sans règle. Dans le netns, passe par `ip netns exec <netns> nft -f -`.",
+    "`Guard(slot)` pose la table du netns ; `EnsureHost()` pose celle de l'hôte et ne la supprime jamais. Ajoute `iproute2` et `nftables` aux paquets d'`ansible/roles/fire2_worker/tasks`, sur le modèle de `thinpool.yml` : aucun des deux n'y figure aujourd'hui.",
+    "Écris `TestGuardApplied` dans `internal/packages/vmnet/guard_test.go` (root) : `Create`, deux `Guard`, `EnsureHost`, puis lis `nft -j list ruleset` des deux côtés : une table chacune, tous les compteurs à 0, aucun lien autre que `lo` en UP (`liens_up` les compte)."
+   ],
+   "ou": [
+    {
+     "nom": "ansible/roles/fire2_worker/tasks/thinpool.yml:15",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/tasks/thinpool.yml#L15",
+     "note": "un exemple de tâche `apt` à copier"
+    },
+    {
+     "nom": "internal/packages/sandboxmgr/jailer.go:114",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/jailer.go#L114",
+     "note": "`Config.Validate` : où le worker refuse de démarrer, modèle pour la tâche 6.11"
+    }
+   ],
+   "deps": [
+    "6.3"
+   ],
+   "notions": [
+    "nftables",
+    "netns"
+   ],
+   "apres": "Les règles de refus existent, sont valides pour nftables, se posent d'un bloc et se rejouent, avant que le moindre lien soit monté.",
+   "preuve": {
+    "commandes": "gt() { sudo -E env \"PATH=$PATH\" \"HOME=$HOME\" \"GOCACHE=$(go env GOCACHE)\" \"GOMODCACHE=$(go env GOMODCACHE)\" go test \"$@\"; }\necho \"== regles : syntaxe, contenu, pose dans un vrai netns\"\ngt -count=1 -v -run '^(TestRulesRender|TestGuardApplied)$' ./internal/packages/vmnet 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)|_test\\.go'",
+    "avant": "Machine KVM, `sudo` en cache, avec les paquets `iproute2` et `nftables` installés. Aucune VM ne démarre.",
+    "attendu": "Les deux tests passent : `nft -c` accepte les deux tables, le netns a une table et l'hôte une table, rejouer `Guard` n'en crée pas une deuxième, les compteurs sont à 0 et aucun lien autre que `lo` n'est UP.",
+    "controles": [
+     {
+      "libelle": "le rendu des règles passe le test",
+      "motif": "^--- PASS: TestRulesRender\\b",
+      "aide": "Un SKIP veut dire que le test n'a pas tourné en root, ou que nft est absent."
+     },
+     {
+      "libelle": "la pose dans un vrai netns passe le test",
+      "motif": "^--- PASS: TestGuardApplied\\b",
+      "aide": "Lis le message du test : table en double, compteur non nul ou lien déjà monté."
+     },
+     {
+      "libelle": "nft accepte les tables, politique drop, aucun accept vers le tailnet",
+      "motif": "nft_check=ok policy_netns=drop accept_tailnet=0",
+      "aide": "nft -c a refusé le texte, ou une règle accepte 100.64.0.0/10."
+     },
+     {
+      "libelle": "une table par côté, compteurs à zéro",
+      "motif": "guard tables netns=1 hote=1 compteurs_non_nuls=0",
+      "aide": "La pose doit créer une table du netns et une table de l'hôte, sans paquet compté."
+     },
+     {
+      "libelle": "rejouer la pose ne double rien et ne monte aucun lien (hors `lo`)",
+      "motif": "apres_deux_poses tables netns=1 hote=1 liens_up=0",
+      "aide": "Remplace la table d'un bloc (add, delete, définition) au lieu de l'ajouter."
+     }
+    ]
+   },
+   "question": {
+    "q": "Pourquoi la table de l'hôte est-elle une table à part, et pas une règle ajoutée dans `FORWARD` ou dans les chaînes de Tailscale ?",
+    "points": [
+     "Tailscale réinsère ses propres sauts au démarrage : une règle ajoutée dans ses chaînes serait déplacée ou perdue",
+     "Un `accept` d'une autre table n'annule pas notre `drop` : chaque table décide pour elle",
+     "Une table à nous se remplace d'un bloc sans toucher à celles des autres"
+    ]
+   },
+   "indices": [
+    "Où regarder : le manuel de `nft` (`nft -c -f` et le statement `comment`) et le jeu de règles de la recherche 32 §6.5.",
+    "La notion : les chaînes d'un même hook passent par priorité croissante, et un `drop` termine l'évaluation de tout le jeu de règles.",
+    "Une question : si tu supprimes puis recrées une table en deux commandes `nft`, que voit un paquet qui arrive entre les deux ?"
+   ],
+   "exemple_sortie": "== regles : syntaxe, contenu, pose dans un vrai netns\n    rules_test.go:44: rules nft_check=ok policy_netns=drop accept_tailnet=0\n--- PASS: TestRulesRender (0.03s)\n    guard_test.go:63: guard tables netns=1 hote=1 compteurs_non_nuls=0\n    guard_test.go:70: guard apres_deux_poses tables netns=1 hote=1 liens_up=0\n--- PASS: TestGuardApplied (0.09s)\nok  \tgithub/nallanos/fire2/internal/packages/vmnet\t0.131s",
+   "exemple_rate": "== regles : syntaxe, contenu, pose dans un vrai netns\n    rules_test.go:44: rules nft_check=erreur ligne 12: ip daddr @deny4: set not found\n--- FAIL: TestRulesRender (0.03s)\n    guard_test.go:63: guard tables netns=1 hote=1 compteurs_non_nuls=0\n    guard_test.go:70: guard apres_deux_poses tables netns=2 hote=1 liens_up=0\n--- FAIL: TestGuardApplied (0.09s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/vmnet\t0.131s"
+  },
+  {
+   "id": "6.5",
+   "titre": "Monter les liens et voir passer un paquet",
+   "minutes": 90,
+   "piece": "v.eth",
+   "but": "`Up` monte les liens et ajoute la route par défaut, `Setup` enchaîne `Create`, `Guard`, `Up`, et un test sonde depuis un faux invité : sans règles un paquet sort du netns, avec la table de l'hôte seule la sonde de l'hôte est jetée et comptée. Une mesure donne le coût de `Setup`.",
+   "pourquoi": "Un refus peut venir d'une route absente et ne rien prouver. Le test compte donc les paquets qui sortent du netns (`/sys/class/net/vpeer/statistics/tx_packets`) : la phase sans règles montre que la sonde sait voir un paquet qui passe. Aucune connexion n'aboutit ici : le paquet garde la source `172.30.0.2` et l'hôte n'a pas de route de retour (le SNAT vient à l'étape 7).",
+   "pas": [
+    "Écris le test d'abord, dans `internal/packages/vmnet/probes_test.go`, il est rouge : `fauxInvite(t, slot)` remplace le tap persistant par un veth nommé `tap0` (même adresse, même MAC) dont l'autre bout, `eth0`, vit dans un troisième netns avec l'IP `172.30.0.2/30`, la MAC invitée et une route par défaut vers `172.30.0.1`. Les règles ne regardent que le nom `tap0` : elles voient ce faux invité comme le vrai. `TestProbesGap` porte les phases des pas 3 et 4.",
+    "Écris `Up(slot)` : monte `tap0`, `vpeer` et le veth hôte, puis ajoute dans le netns la route par défaut vers l'adresse hôte du veth. `Setup` appelle `Create`, `Guard`, `Up` dans cet ordre, et si `Guard` échoue il appelle `Delete` et rend l'erreur : un lien ne monte jamais sans ses règles. Teste-le avec un texte de règles cassé (`TestSetupGuardFails`, dans `setup_test.go`) : il affiche `setup garde_en_echec erreur=oui liens_up=0 netns_restants=0`.",
+    "Phase sans règles (le trou) : `Create` et `Up` sans `Guard`. Une sonde TCP vers l'adresse hôte du veth, une autre vers `192.0.2.1:80`, chacune par `ip netns exec <invité> timeout 0.5 bash -c 'exec 3<>/dev/tcp/IP/PORT'` (un seul SYN part : Linux le renvoie après 1 s). Aucune connexion n'aboutit, c'est normal : le test exige que `tx_packets` de `vpeer` monte d'au moins 1 et affiche `phase=sans_regles sonde=… sortie_du_netns=oui`. Si rien ne sort, le test ne prouve rien : corrige-le avant de continuer.",
+    "Phase hôte seule : `Delete` puis `Create` et `Up` du même slot, `EnsureHost` sans `Guard`. La sonde vers l'adresse hôte du veth doit être jetée et faire monter `vm-hote` de la table de l'hôte d'au moins 1. Mets `net.ipv4.conf.all.rp_filter` et celui du veth hôte à 0 le temps de cette phase, puis remets-les : en mode strict (1), le noyau jette un paquet de source `172.30.0.2` avant la table de l'hôte et le compteur ne monte pas. Note-le dans l'ADR. Les règles de transfert de l'hôte ne sont pas éprouvées ici : l'hôte ne transfère pas avant l'étape 7.",
+    "Mesure : `TestSetupLatency`, dans `latency_test.go` (root, sans VM), monte puis défait 10 réseaux avec `Setup` et `Delete`, et affiche la médiane et le p95 de `Setup`. Note la valeur dans l'ADR : c'est la référence pour la suite."
+   ],
+   "ou": [
+    {
+     "nom": "docs/ARCHITECTURE.md:87",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L87",
+     "note": "la commande des tests qui demandent root"
+    },
+    {
+     "nom": "internal/packages/sandboxmgr/vm.go:84",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/vm.go#L84",
+     "note": "le commentaire « Running about 75 ms after the spawn »"
+    }
+   ],
+   "deps": [
+    "6.4"
+   ],
+   "notions": [
+    "nftables",
+    "netns"
+   ],
+   "prediction": "Combien de millisecondes le montage du réseau d'une VM ajoute-t-il, à ton avis, face aux 75 ms que la VM met à passer `Running` après le spawn (`sandboxmgr/vm.go:84`) ? Écris ta valeur avant de lancer la mesure.",
+   "apres": "Un paquet sort du netns quand rien ne l'arrête, la table de l'hôte seule jette déjà ce qui vise l'hôte, et le montage d'un réseau a un coût mesuré.",
+   "preuve": {
+    "commandes": "gt() { sudo -E env \"PATH=$PATH\" \"HOME=$HOME\" \"GOCACHE=$(go env GOCACHE)\" \"GOMODCACHE=$(go env GOMODCACHE)\" go test \"$@\"; }\necho \"== le trou : sans regles, puis la table de l'hote seule\"\ngt -count=1 -v -run '^(TestProbesGap|TestSetupGuardFails|TestSetupLatency)$' ./internal/packages/vmnet 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)|_test\\.go'",
+    "avant": "Machine KVM, `sudo` en cache, avec `bash` sur l'hôte. Aucune VM ne démarre : le faux invité est un netns de plus.",
+    "attendu": "Sans règles, un paquet sort du netns pour chaque sonde. Avec la table de l'hôte seule, la sonde de l'hôte est jetée par `vm-hote`. Un `Setup` dont les règles échouent ne laisse aucun lien monté, et la médiane de `Setup` s'affiche.",
+    "controles": [
+     {
+      "libelle": "les trois tests passent (aucun n'est sauté)",
+      "compte": "^--- PASS: Test(ProbesGap|SetupGuardFails|SetupLatency)\\b",
+      "min": 3,
+      "aide": "Un SKIP veut dire que le test n'a pas tourné en root : relance avec sudo."
+     },
+     {
+      "libelle": "sans règles, chaque sonde fait sortir un paquet du netns (le trou est visible)",
+      "compte": "^[ \\t]*[a-z_.]+:\\d+: phase=sans_regles sonde=\\S+ sortie_du_netns=oui",
+      "min": 2,
+      "aide": "Si rien ne sort sans règles, le test ne prouve rien : le faux invité ou la route est mal monté."
+     },
+     {
+      "libelle": "la table de l'hôte seule jette la sonde et compte le paquet",
+      "motif": "phase=hote_seule sonde=hote sortie_du_netns=oui compteur=vm-hote\\+[1-9]",
+      "aide": "La règle input de fire2_guard doit jeter ce qui arrive par veth-f2-* et le compter. Un compteur à 0 : rp_filter strict a jeté le paquet avant."
+     },
+     {
+      "libelle": "un Setup dont les règles échouent ne laisse ni lien monté ni netns",
+      "motif": "setup garde_en_echec erreur=oui liens_up=0 netns_restants=0",
+      "aide": "Si Guard échoue, Setup doit appeler Delete avant de rendre l'erreur."
+     },
+     {
+      "libelle": "le montage du réseau se mesure",
+      "motif": "net_setup_ms p50=(\\d+)",
+      "max": 2000,
+      "aide": "La médiane dépasse 2 s : cherche un sleep ou un nft lancé plusieurs fois."
+     }
+    ],
+    "mesure": {
+     "cle": "net_setup_p50",
+     "nom": "Montage du réseau d'une VM, médiane sur 10",
+     "unite": "ms",
+     "motif": "net_setup_ms p50=(\\d+)"
+    }
+   },
+   "question": {
+    "q": "Pourquoi la phase sans règles fait-elle partie du test ?",
+    "points": [
+     "Sans elle, un refus peut venir d'une route absente ou d'un lien éteint",
+     "Elle montre que la sonde sait voir un paquet qui passe : un test qui ne peut pas échouer ne prouve rien",
+     "Elle fixe la référence : ce qui change entre les phases vient des règles"
+    ]
+   },
+   "indices": [
+    "Où regarder : `/sys/class/net/vpeer/statistics/tx_packets` dans le netns et `nft -j list table inet fire2_guard` sur l'hôte.",
+    "La notion : un SYN jeté en silence est renvoyé après 1 s, donc un compteur monte d'au moins 1 ; `rp_filter` en mode strict jette un paquet dont la source n'est pas joignable par l'interface d'arrivée.",
+    "Une question : pourquoi ne peux-tu pas prouver « la sonde passe » par une connexion qui aboutit ?"
+   ],
+   "exemple_sortie": "== le trou : sans regles, puis la table de l'hote seule\n    probes_test.go:96: phase=sans_regles sonde=hote sortie_du_netns=oui\n    probes_test.go:104: phase=sans_regles sonde=sortie-publique sortie_du_netns=oui\n    probes_test.go:122: phase=hote_seule sonde=hote sortie_du_netns=oui compteur=vm-hote+1\n--- PASS: TestProbesGap (2.31s)\n    setup_test.go:31: setup garde_en_echec erreur=oui liens_up=0 netns_restants=0\n--- PASS: TestSetupGuardFails (0.06s)\n    latency_test.go:38: net_setup_ms p50=34 p95=47 n=10\n--- PASS: TestSetupLatency (0.62s)\nok  \tgithub/nallanos/fire2/internal/packages/vmnet\t3.001s",
+   "exemple_rate": "== le trou : sans regles, puis la table de l'hote seule\n    probes_test.go:96: phase=sans_regles sonde=hote sortie_du_netns=non\n    probes_test.go:104: phase=sans_regles sonde=sortie-publique sortie_du_netns=non\n--- FAIL: TestProbesGap (2.31s)\n    setup_test.go:31: setup garde_en_echec erreur=oui liens_up=0 netns_restants=0\n--- PASS: TestSetupGuardFails (0.06s)\n    latency_test.go:38: net_setup_ms p50=34 p95=47 n=10\n--- PASS: TestSetupLatency (0.62s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/vmnet\t3.001s"
+  },
+  {
+   "id": "6.6",
+   "titre": "Prouver les sept refus, un par règle",
+   "minutes": 75,
+   "piece": "n.mur",
+   "but": "Avec les deux tables posées par `Setup`, chacune des sept sondes est jetée par sa règle, aucun paquet ne sort du netns, et la passerelle répond encore à l'ARP avec sa MAC fixe.",
+   "pourquoi": "Un `drop` silencieux et une route absente donnent le même délai dépassé : seul le compteur de la règle dit laquelle a agi. Sans cette tâche, l'étape 7 pourrait ouvrir un trou derrière un refus qui n'a jamais été attribué à sa règle.",
+   "pas": [
+    "Écris `TestGuardProbes` dans `internal/packages/vmnet/probes_test.go`, rouge : il réutilise `fauxInvite` de 6.5 et monte `Setup` pour deux slots (le second est « l'autre VM »). Pour chaque sonde, il lit avant et après les compteurs des règles et `tx_packets` de `vpeer`, et affiche `phase=avec_regles sonde=… joignable=non sortie_du_netns=non compteur=<règle>+N`.",
+    "Les sondes, par `ip netns exec <invité> timeout 0.5 bash -c 'exec 3<>/dev/tcp/IP/PORT'`, avec la règle attendue : adresse hôte du veth `:80` `vm-interne` ; première autre adresse non loopback de l'hôte `:80` `vm-interne` (`vm-defaut` si elle est publique) ; `169.254.169.254:80` `vm-interne` ; `vpeer` du second slot `:80` `vm-interne` ; `100.64.0.1:80` `vm-interne` ; `192.0.2.25:25` `vm-smtp` ; `192.0.2.1:80` `vm-defaut`.",
+    "Pour chaque sonde, exige que le compteur de la règle attendue monte d'au moins 1, que les autres ne bougent pas et que `tx_packets` de `vpeer` reste inchangé (l'IPv6 est coupé dans le netns depuis 6.2, rien d'autre n'y émet).",
+    "Ajoute la passerelle : un `ping -c1 -W1 172.30.0.1` depuis le faux invité, puis `ip neigh show 172.30.0.1` doit montrer la MAC `02:fc:00:00:00:01`. Affiche `phase=avec_regles sonde=passerelle arp=ok mac=…`."
+   ],
+   "ou": [
+    {
+     "nom": "internal/packages/sandboxmgr/jailer_e2e_test.go:111",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/jailer_e2e_test.go#L111",
+     "note": "`assertB1` : le modèle du « rien ne reste »"
+    }
+   ],
+   "deps": [
+    "6.5"
+   ],
+   "notions": [
+    "nftables",
+    "netns",
+    "arp"
+   ],
+   "prediction": "Pourquoi un refus sans compteur de règle et sans mesure de `tx_packets` ne prouverait rien ?",
+   "apres": "Chaque catégorie de refus est prouvée par sa propre règle, et la passerelle répond encore.",
+   "preuve": {
+    "commandes": "gt() { sudo -E env \"PATH=$PATH\" \"HOME=$HOME\" \"GOCACHE=$(go env GOCACHE)\" \"GOMODCACHE=$(go env GOMODCACHE)\" go test \"$@\"; }\necho \"== sondes depuis un faux invite (un veth nomme tap0)\"\ngt -count=1 -v -run '^TestGuardProbes$' ./internal/packages/vmnet 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)|_test\\.go'",
+    "avant": "Machine KVM, `sudo` en cache, avec `ping` et `bash` sur l'hôte. Aucune VM ne démarre. Compte une dizaine de secondes : chaque sonde jetée attend son délai.",
+    "attendu": "Avec les deux tables, au moins six sondes sont jetées chacune par sa règle, rien ne sort du netns, et la passerelle répond à l'ARP avec sa MAC fixe.",
+    "controles": [
+     {
+      "libelle": "le test passe (il n'est pas sauté)",
+      "motif": "^--- PASS: TestGuardProbes\\b",
+      "aide": "Un SKIP veut dire que le test n'a pas tourné en root."
+     },
+     {
+      "libelle": "au moins six sondes sont jetées par leur règle sans rien sortir du netns",
+      "compte": "phase=avec_regles sonde=\\S+ joignable=non sortie_du_netns=non compteur=vm-\\S+\\+[1-9]",
+      "min": 6,
+      "aide": "Une sonde passe, ou son compteur n'a pas monté : lis la ligne de la sonde manquante."
+     },
+     {
+      "libelle": "la passerelle répond à l'ARP avec sa MAC fixe",
+      "motif": "sonde=passerelle arp=ok mac=02:fc:00:00:00:01",
+      "aide": "Le tap de la passerelle doit avoir la MAC fixe de l'ADR, et l'input du netns doit accepter l'écho ICMP vers elle."
+     },
+     {
+      "libelle": "aucun test échoué ni sauté",
+      "absent": "^--- (FAIL|SKIP)|^FAIL|^panic",
+      "aide": "Un test échoue ou saute : lis son message."
+     }
+    ]
+   },
+   "question": {
+    "q": "Pourquoi lire le compteur de la règle, et pas seulement constater que la sonde échoue ?",
+    "points": [
+     "Un refus peut venir d'une route absente ou d'une mauvaise règle : seul le compteur dit laquelle a agi",
+     "Si la règle attendue ne compte rien alors que la sonde échoue, une autre règle ou le hasard a refusé à sa place",
+     "`tx_packets` inchangé montre que le paquet n'a même pas quitté le netns"
+    ]
+   },
+   "indices": [
+    "Où regarder : `nft -j list table inet fire2_vm` dans le netns et `nft -j list table inet fire2_guard` sur l'hôte.",
+    "La notion : un `drop` silencieux se voit comme un délai, un rejet actif comme une erreur immédiate ; le compteur de règle dit laquelle a agi.",
+    "Une question : comment savoir, pour une sonde jetée, que c'est telle règle qui l'a jetée et pas la suivante ?"
+   ],
+   "exemple_sortie": "== sondes depuis un faux invite (un veth nomme tap0)\n    probes_test.go:150: phase=avec_regles sonde=hote joignable=non sortie_du_netns=non compteur=vm-interne+1\n    probes_test.go:150: phase=avec_regles sonde=ip-hote joignable=non sortie_du_netns=non compteur=vm-interne+1\n    probes_test.go:150: phase=avec_regles sonde=metadonnees joignable=non sortie_du_netns=non compteur=vm-interne+1\n    probes_test.go:150: phase=avec_regles sonde=autre-vm joignable=non sortie_du_netns=non compteur=vm-interne+1\n    probes_test.go:150: phase=avec_regles sonde=tailnet joignable=non sortie_du_netns=non compteur=vm-interne+1\n    probes_test.go:150: phase=avec_regles sonde=smtp joignable=non sortie_du_netns=non compteur=vm-smtp+1\n    probes_test.go:150: phase=avec_regles sonde=sortie-publique joignable=non sortie_du_netns=non compteur=vm-defaut+1\n    probes_test.go:171: phase=avec_regles sonde=passerelle arp=ok mac=02:fc:00:00:00:01\n--- PASS: TestGuardProbes (4.31s)\nok  \tgithub/nallanos/fire2/internal/packages/vmnet\t4.352s",
+   "exemple_rate": "== sondes depuis un faux invite (un veth nomme tap0)\n    probes_test.go:150: phase=avec_regles sonde=hote joignable=oui sortie_du_netns=oui compteur=vm-interne+0\n    probes_test.go:150: phase=avec_regles sonde=metadonnees joignable=non sortie_du_netns=non compteur=vm-interne+1\n--- FAIL: TestGuardProbes (4.31s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/vmnet\t4.352s"
+  },
+  {
+   "id": "6.7",
+   "titre": "Passer le netns au jailer et déclarer la carte",
+   "minutes": 75,
+   "piece": "w.shim",
+   "but": "`jail.json` porte le chemin du netns, le jailer reçoit `--netns` avant le `--`, `vm.json` déclare l'interface `eth0` reliée à `tap0` avec la MAC invitée, et un `jail.json` écrit avant cette étape se lit toujours.",
+   "pourquoi": "Firecracker construit ses cartes réseau pendant la lecture de `vm.json` (`src/vmm/src/resources.rs:247` dans son dépôt), avant tout appel d'API, et le jailer ne rejoint le netns demandé qu'avant de fermer la prison (`src/jailer/src/env.rs:665`). Le tap doit donc exister avant le lancement. Le `CLONE_NEWNET` du shim reste : un `jail.json` sans netns donne un netns vide plutôt que celui de l'hôte.",
+   "pas": [
+    "Écris les trois tests d'abord, rouges : `TestJailArgsNetns` dans `internal/packages/shim/jail_test.go` (sur le modèle de `TestJailPathsAndArgs`), `TestReadJailWithoutNetns` (un `jail.json` sans clé `netns` se lit, `Netns` vide) et `TestVMConfigNetworkInterface` dans `internal/packages/runtime/client_test.go`.",
+    "Ajoute `Netns string` avec la balise `json:\"netns,omitempty\"` à `Jail` (`shim/jail.go:25`) et, dans `jailerArgs` (`jail.go:53`), `--netns <chemin>` avant le `--` quand il est renseigné.",
+    "Ajoute un champ `NetworkInterfaces` à `VMConfig` (`runtime/client.go:205`) : `iface_id` `eth0`, `host_dev_name` `tap0`, `guest_mac` (les noms de la section `network-interfaces` de la configuration de Firecracker, dans `docs/network-setup.md` de son dépôt). La clé est absente du JSON tant que la requête n'a pas d'interface.",
+    "Ajoute à `SpawnRequest` (`runtime/client.go:39`) un champ qui alimente `NetworkInterfaces` dans `buildJail` (`client.go:189`), vide par défaut.",
+    "Laisse `CLONE_NEWNET` à `shim/server.go:198` et corrige le commentaire au-dessus (« holds nothing but lo ») : ce netns anonyme est maintenant le garde-fou, celui où la VM tombe si `--netns` manque."
+   ],
+   "ou": [
+    {
+     "nom": "internal/packages/shim/jail.go:53",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/shim/jail.go#L53",
+     "note": "`jailerArgs` : la ligne de commande du jailer"
+    },
+    {
+     "nom": "internal/packages/runtime/client.go:205",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/client.go#L205",
+     "note": "`VMConfig` : le format du `--config-file`"
+    },
+    {
+     "nom": "internal/packages/shim/server.go:198",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/shim/server.go#L198",
+     "note": "le `CLONE_NEWNET` qui devient garde-fou"
+    },
+    {
+     "nom": "internal/packages/shim/jail_test.go:28",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/shim/jail_test.go#L28",
+     "note": "`TestJailPathsAndArgs` : le test à imiter"
+    },
+    {
+     "nom": "firecracker src/jailer/src/env.rs:665",
+     "url": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/src/jailer/src/env.rs#L665-L667",
+     "note": "le jailer rejoint le netns avant le chroot"
+    }
+   ],
+   "deps": [
+    "6.1"
+   ],
+   "notions": [
+    "jailer",
+    "netns",
+    "tap"
+   ],
+   "apres": "Le shim sait lancer le jailer dans un netns nommé et Firecracker sait quelle carte ouvrir, sans qu'aucun worker ne le demande encore.",
+   "preuve": {
+    "commandes": "echo \"== arguments du jailer, jail.json, config de la VM\"\ngo test -count=1 -v -run '^(TestJailArgsNetns|TestReadJailWithoutNetns|TestVMConfigNetworkInterface)$' ./internal/packages/shim ./internal/packages/runtime 2>&1 | grep -E '^(---|ok|FAIL|panic)|_test.go'",
+    "avant": "Pas besoin de root ni de KVM : ce sont des tests unitaires.",
+    "attendu": "Les trois tests passent. Le jailer reçoit `--netns /run/netns/fire2-7` avant le `--`, un ancien `jail.json` se lit encore, et `vm.json` déclare `eth0` sur `tap0` avec la MAC invitée, et ne contient aucune interface quand la requête n'en a pas.",
+    "controles": [
+     {
+      "libelle": "les trois tests passent",
+      "compte": "^--- PASS: Test(JailArgsNetns|ReadJailWithoutNetns|VMConfigNetworkInterface)\\b",
+      "min": 3,
+      "aide": "Un test manque ou échoue : lis son message."
+     },
+     {
+      "libelle": "`--netns` arrive avant le séparateur `--`",
+      "motif": "args_netns=--netns /run/netns/fire2-\\d+ avant_separateur=oui",
+      "aide": "Les options du jailer vont avant `--`, celles de Firecracker après."
+     },
+     {
+      "libelle": "un ancien jail.json sans netns se lit encore",
+      "motif": "jail\\.json_ancien netns=vide lecture=ok",
+      "aide": "Netns doit porter `omitempty` : un worker mis à jour doit relire les sandboxes déjà vivantes."
+     },
+     {
+      "libelle": "vm.json déclare eth0 sur tap0 avec la MAC invitée, et rien sans interface",
+      "motif": "vmconfig network-interfaces iface=eth0 tap=tap0 mac=06:00:AC:1E:00:02 sans_interface=absent",
+      "aide": "Les clés sont iface_id, host_dev_name et guest_mac ; la section manque quand il n'y a pas de carte."
+     },
+     {
+      "libelle": "aucun test échoué ni sauté",
+      "absent": "^--- (FAIL|SKIP)|^FAIL|^panic",
+      "aide": "Un test échoue ou saute : corrige-le avant de continuer."
+     }
+    ]
+   },
+   "question": {
+    "q": "Pourquoi garder `CLONE_NEWNET` dans le shim alors que le jailer rejoint déjà un netns nommé ?",
+    "points": [
+     "Si `--netns` manque (ancien `jail.json`, erreur du worker), la VM démarre dans le netns créé par le shim, qui ne contient que `lo`",
+     "Sans lui, Firecracker tournerait dans le netns de l'hôte, où un tap du même nom pourrait exister",
+     "Le jailer fait `setns` avant le chroot : quand `--netns` est là, le netns anonyme est simplement abandonné"
+    ]
+   },
+   "indices": [
+    "Où regarder : `docs/jailer.md` du dépôt Firecracker (`--netns`) et `shim/jail_test.go` pour le style des tests.",
+    "La notion : les options placées avant `--` sont celles du jailer, celles placées après sont passées à Firecracker.",
+    "Une question : que lit un worker mis à jour dans le `jail.json` d'une VM lancée par l'ancienne version ?"
+   ],
+   "exemple_sortie": "== arguments du jailer, jail.json, config de la VM\n    jail_test.go:60: jail args_netns=--netns /run/netns/fire2-7 avant_separateur=oui\n--- PASS: TestJailArgsNetns (0.00s)\n    jail_test.go:75: jail jail.json_ancien netns=vide lecture=ok\n--- PASS: TestReadJailWithoutNetns (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/shim\t0.021s\n    client_test.go:210: vmconfig network-interfaces iface=eth0 tap=tap0 mac=06:00:AC:1E:00:02 sans_interface=absent\n--- PASS: TestVMConfigNetworkInterface (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t0.034s",
+   "exemple_rate": "== arguments du jailer, jail.json, config de la VM\n    jail_test.go:60: jail args_netns=--netns /run/netns/fire2-7 avant_separateur=non\n--- FAIL: TestJailArgsNetns (0.00s)\n    jail_test.go:75: jail jail.json_ancien netns=vide lecture=ok\n--- PASS: TestReadJailWithoutNetns (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/shim\t0.021s\n--- FAIL: TestVMConfigNetworkInterface (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/runtime\t0.034s"
+  },
+  {
+   "id": "6.8",
+   "titre": "Câbler le réseau dans la création d’une VM",
+   "minutes": 90,
+   "piece": "w.jailer",
+   "but": "Une sandbox créée par le worker reçoit son netns, son tap et ses règles avant le jailer, démarre dans son netns avec `tap0` ouvert, répond à `exec` et ne laisse rien après sa suppression ; un `jail.json` sans netns refuse de démarrer au lieu d'ouvrir un tap sur l'hôte.",
+   "pourquoi": "`firecrackerVM.Create` (`sandboxmgr/vm.go:298`) acquiert l'UID, construit le jail et lance le shim sans rien préparer côté réseau. Le slot vient de l'UID : le réseau se crée juste après `UIDs.Acquire` et avant `Spawn`, et `Cleanup` (`vm.go:365`) le défait avant de rendre l'UID.",
+   "pas": [
+    "Écris `TestJailerNet` et `TestJailerNetGuard` d'abord (tag `jailer_e2e`, dans `internal/packages/sandboxmgr/jailer_e2e_test.go`, avec `e2eManager`, `e2eCreate` et `e2eExec`). La première crée une VM, relève `ip netns identify` du pid de Firecracker, l'état et la porteuse de `tap0`, puis lance un `exec`. Lis l'état dans les drapeaux de `ip link` (`UP`) et la porteuse dans `/sys/class/net/tap0/carrier` : le champ `state` d'un tap affiche souvent `UNKNOWN`. La seconde coupe l'appel à `vmnet.Setup` par un réglage de test et exige que le démarrage soit refusé et qu'aucun `tap0` n'apparaisse sur l'hôte.",
+    "Ajoute à `Config` (`vm.go:90`) les plages lues par `FIRE2_NET_GUEST_CIDR` et `FIRE2_NET_VETH_CIDR` (défauts de l'ADR), sur le modèle de `jailerFromEnv` (`jailer.go:63`). Dans `Create`, juste après `UIDs.Acquire` (`vm.go:318`) : slot = uid moins `UIDBase`, `vmnet.Setup`, puis le netns dans le jail et l'interface dans la requête de `Spawn`.",
+    "`Cleanup` (`vm.go:365`) : après `RemoveJail`, lis l'UID par `f.cfg.Jailer.UIDs.Lookup(f.in.ID)` et, s'il existe, appelle `vmnet.Delete(uid - UIDBase)` avant `releaseUID`. N'utilise pas `client.Jail()` : il vaut nil quand `Create` échoue avant `Spawn`, et ce chemin passe aussi par `Cleanup`. Vérifie-le avec un `Setup` qui réussit suivi d'un `Spawn` qui échoue.",
+    "Dans `cmd/worker/main.go`, appelle `vmnet.EnsureHost()` juste après `Validate` (`main.go:77`), pour que la table de l'hôte existe avant la première VM.",
+    "Étends `assertB1` (`jailer_e2e_test.go:111`) : il construit son jail avec l'UID 0, donc ne déduis rien de ses arguments. Relève les `/run/netns/fire2-*` et les liens `veth-f2-*` de tout l'hôte (ces tests ne lancent pas d'autre VM), et dis-le dans son message final. Corrige la ligne « network (only `lo`) » de `docs/ARCHITECTURE.md:39`."
+   ],
+   "ou": [
+    {
+     "nom": "internal/packages/sandboxmgr/vm.go:298",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/vm.go#L298",
+     "note": "`Create` : où poser le réseau"
+    },
+    {
+     "nom": "internal/packages/sandboxmgr/vm.go:365",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/vm.go#L365",
+     "note": "`Cleanup` : où le défaire"
+    },
+    {
+     "nom": "internal/packages/sandboxmgr/jailer.go:63",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/jailer.go#L63",
+     "note": "`jailerFromEnv` : le modèle pour lire les plages"
+    }
+   ],
+   "deps": [
+    "6.6",
+    "6.7"
+   ],
+   "notions": [
+    "jailer",
+    "netns",
+    "tap",
+    "slot"
+   ],
+   "apres": "Une VM démarre dans son netns avec sa carte ouverte, et sa suppression défait son réseau comme son disque.",
+   "preuve": {
+    "commandes": "gt() { sudo -E env \"PATH=$PATH\" \"HOME=$HOME\" \"GOCACHE=$(go env GOCACHE)\" \"GOMODCACHE=$(go env GOMODCACHE)\" go test \"$@\"; }\necho \"== une VM demarre dans son netns avec sa carte\"\ngt -tags jailer_e2e -count=1 -v -run '^(TestJailerNet|TestJailerNetGuard)$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)|_test\\.go'",
+    "avant": "Machine KVM avec l'environnement d'un worker (voir `docs/ARCHITECTURE.md`, « Running the integration tests »), `sudo` en cache, un pool thin et un noyau invité avec `CONFIG_VIRTIO_NET` (étape 4). La VM n'a pas encore d'adresse : elle ouvre sa carte, rien de plus.",
+    "attendu": "Les deux tests passent. Firecracker tourne dans le netns `fire2-<slot>`, `tap0` est UP avec une porteuse (Firecracker l'a ouvert), `exec` répond, une VM sans netns refuse de démarrer sans toucher à l'hôte, et `assertB1` ne trouve plus ni netns ni veth.",
+    "controles": [
+     {
+      "libelle": "les deux tests de VM passent",
+      "compte": "^--- PASS: Test(JailerNet|JailerNetGuard)\\b",
+      "min": 2,
+      "aide": "Un SKIP veut dire que le test n'a pas tourné en root ou sans l'environnement du worker."
+     },
+     {
+      "libelle": "Firecracker tourne dans son netns, ouvre tap0, et `exec` répond",
+      "motif": "firecracker_dans_netns=oui tap0=UP carrier=1 exec=ok",
+      "aide": "carrier=0 : personne n'a ouvert le tap. Lis firecracker.log du sandbox : l'erreur de TUNSETIFF y est."
+     },
+     {
+      "libelle": "sans netns, la VM refuse de démarrer et rien n'apparaît sur l'hôte",
+      "motif": "garde_fou sans_netns demarrage=refuse tap0_sur_hote=non",
+      "aide": "Le CLONE_NEWNET du shim est parti ou le jail.json donne un chemin vide au jailer."
+     },
+     {
+      "libelle": "rien ne reste après la suppression : ni netns ni veth",
+      "motif": "B1 \\S+: .*netns nor veth left",
+      "aide": "Cleanup doit appeler Delete après RemoveJail et avant de rendre l'UID."
+     }
+    ]
+   },
+   "question": {
+    "q": "Pourquoi le réseau est-il créé après `UIDs.Acquire` mais avant `Spawn` ?",
+    "points": [
+     "Le slot, donc tous les noms et adresses, vient de l'UID",
+     "Firecracker lit `vm.json` et ouvre le tap au démarrage : le tap doit exister avant",
+     "En cas d'échec, `Cleanup` défait le réseau avec l'UID qu'il tient encore, avant de le rendre"
+    ]
+   },
+   "indices": [
+    "Où regarder : `Create` et `Cleanup` dans `sandboxmgr/vm.go`, et `TestJailerB5SameIDAgain` (`jailer_e2e_test.go:524`) pour le rejeu d'un même ID.",
+    "La notion : le jailer rejoint le netns donné par `--netns` avant le chroot, puis Firecracker ouvre le tap par son nom.",
+    "Une question : que doit faire `Setup` si le netns du même slot existe déjà ?"
+   ],
+   "exemple_sortie": "== une VM demarre dans son netns avec sa carte\n    jailer_e2e_test.go:1012: net sandbox=5b1a netns=fire2-0 firecracker_dans_netns=oui tap0=UP carrier=1 exec=ok\n    jailer_e2e_test.go:1024: B1 5b1a: no process, jail, cgroup, volume, directory, netns nor veth left\n--- PASS: TestJailerNet (2.41s)\n    jailer_e2e_test.go:1051: net garde_fou sans_netns demarrage=refuse tap0_sur_hote=non\n--- PASS: TestJailerNetGuard (1.20s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t3.690s",
+   "exemple_rate": "== une VM demarre dans son netns avec sa carte\n    jailer_e2e_test.go:1012: net sandbox=5b1a netns=fire2-0 firecracker_dans_netns=oui tap0=UP carrier=0 exec=ok\n--- FAIL: TestJailerNet (2.41s)\n    jailer_e2e_test.go:1051: net garde_fou sans_netns demarrage=refuse tap0_sur_hote=non\n--- PASS: TestJailerNetGuard (1.20s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t3.690s"
+  },
+  {
+   "id": "6.9",
+   "titre": "Configurer l’interface de l’invité par l’agent",
+   "minutes": 90,
+   "piece": "v.eth",
+   "but": "L'agent, init de la VM, lit `fire2.ip` et `fire2.gw` sur la ligne de commande du noyau, donne à `eth0` son adresse et sa route par défaut, coupe l'IPv6 de cette interface et la monte ; une VM sans ces arguments démarre comme avant.",
+   "pourquoi": "Firecracker donne la MAC et rien d'autre : l'adresse, la route et l'IPv6 sont l'affaire de l'invité. L'agent est déjà PID 1 et monte `lo` (`cmd/agent/init_linux.go:69`). L'option `ip=` du noyau règle l'adresse mais ni la MAC ni la MTU, et demande `CONFIG_IP_PNP` dans le noyau (recherche 30 §6) : l'agent évite cette dépendance.",
+   "pas": [
+    "Écris `TestParseNetArgs` d'abord, dans `cmd/agent/init_test.go` (modèle : `TestHostnameFrom`, ligne 128) : une ligne de commande avec `fire2.ip=172.30.0.2/30 fire2.gw=172.30.0.1` donne une configuration ; sans ces arguments, ou avec une adresse invalide, le résultat est vide, sans panique.",
+    "Côté worker, `Config.bootArgs()` (`sandboxmgr/vm.go:135`) ajoute `fire2.ip=172.30.0.2/30` et `fire2.gw=172.30.0.1`, les constantes de l'ADR : elles sont les mêmes pour tous les slots, `bootArgs` n'en connaît aucun. Seulement quand `Config` porte les plages réseau de 6.8 : les tests de `vm_test.go:87` ne doivent pas changer. Relis le second appel, `vm.go:187`.",
+    "Côté agent, à côté de l'appel `loopbackUp()` (`init_linux.go:69`) : lis `/proc/cmdline`, écris `1` dans `/proc/sys/net/ipv6/conf/eth0/disable_ipv6` (l'IPv6 est coupé sur `eth0` seulement, `::1` reste), ajoute l'adresse, monte `eth0`, ajoute la route par défaut. Un échec se journalise comme celui de `lo` et ne bloque pas le boot. Pour l'adresse et la route, recommandé : `github.com/vishvananda/netlink`, déjà dans `go.mod` depuis 6.2 ; relève `ls -l dist/agent` avant et après et note-la dans l'ADR. Si l'agent grossit de plus de 1 Mio, passe aux appels `unix.IoctlIfreq` comme `loopbackUp` (`SIOCSIFADDR`, `SIOCSIFNETMASK`) et à `SIOCADDRT` avec une `rtentry` écrite à la main (non vérifié ici : `x/sys/unix` n'en expose pas le type).",
+    "Reconstruis l'agent et le rootfs (`make agent` puis `make rootfs ROOTFS_BASE=…`, `Makefile:116`), importe le rootfs dans le pool du worker d'essai, et redéploie le worker (`make sandbox-worker`, `make/sandbox.mk:37`, ou ton rôle ansible) : l'agent vit dans l'image, et le worker porte 6.7 et 6.8. Sans cela rien ne change dans la VM.",
+    "Lance la preuve et lis la sortie : adresse, route, MAC et IPv6 doivent être ceux de l'ADR."
+   ],
+   "ou": [
+    {
+     "nom": "cmd/agent/init_linux.go:69",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/agent/init_linux.go#L69",
+     "note": "où `lo` est monté : la configuration d'`eth0` vient à côté"
+    },
+    {
+     "nom": "cmd/agent/init_test.go:128",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/agent/init_test.go#L128",
+     "note": "`TestHostnameFrom` : le style de test à imiter"
+    },
+    {
+     "nom": "internal/packages/sandboxmgr/vm.go:135",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/vm.go#L135",
+     "note": "`bootArgs` : la ligne de commande du noyau"
+    },
+    {
+     "nom": "Makefile:116",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/Makefile#L116",
+     "note": "`make agent` et `make rootfs`"
+    },
+    {
+     "nom": "go.mod:17",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/go.mod#L17",
+     "note": "`golang.org/x/sys` est là ; netlink arrive avec 6.2"
+    }
+   ],
+   "deps": [
+    "6.8"
+   ],
+   "notions": [
+    "netns"
+   ],
+   "apres": "Chaque VM sait son adresse, sa route et sa MAC dès le boot, et son IPv6 est coupé : la même carte sera prête pour les snapshots.",
+   "preuve": {
+    "commandes": "echo \"== configuration de l'invite\"\nid=$(f2 new)\nf2 run $id 'ip -4 -o addr show eth0; ip route show default; cat /sys/class/net/eth0/address; cat /proc/sys/net/ipv6/conf/eth0/disable_ipv6'\nf2 rm $id",
+    "avant": "Le worker d'essai tourne avec les tâches 6.1 à 6.8 déployées et le rootfs reconstruit, le noyau invité a `CONFIG_VIRTIO_NET` et l'image a `ip` (étape 4). Charge la trousse : `source ../fire2-roadmap/outils/f2.sh` après avoir réglé `API_HOST` et `FIRE2_HOTE`.",
+    "attendu": "La VM voit `eth0` avec `172.30.0.2/30`, une route par défaut vers `172.30.0.1`, la MAC `06:00:ac:1e:00:02` et l'IPv6 coupé sur `eth0`.",
+    "controles": [
+     {
+      "libelle": "eth0 a l'adresse invitée de l'ADR",
+      "motif": "inet 172\\.30\\.0\\.2/30",
+      "aide": "Pas d'adresse sur eth0 : l'agent n'a pas lu fire2.ip, ou le rootfs n'a pas été reconstruit."
+     },
+     {
+      "libelle": "la route par défaut passe par la passerelle",
+      "motif": "^default via 172\\.30\\.0\\.1 dev eth0",
+      "aide": "L'agent doit ajouter la route après avoir monté eth0."
+     },
+     {
+      "libelle": "la MAC est celle que Firecracker a reçue",
+      "motif": "^06:00:ac:1e:00:02$",
+      "aide": "La MAC vient de guest_mac dans vm.json : relis la tâche 6.7."
+     },
+     {
+      "libelle": "l'IPv6 est coupé sur eth0",
+      "motif": "^1$",
+      "aide": "disable_ipv6 doit valoir 1 sur eth0, écrit avant de monter l'interface."
+     },
+     {
+      "libelle": "la commande dans la VM a réussi",
+      "motif": "^exit=0$",
+      "aide": "Une des commandes a échoué : eth0 n'existe pas, ou ip manque dans l'image."
+     }
+    ]
+   },
+   "question": {
+    "q": "Pourquoi passer l'adresse par la ligne de commande du noyau, lue par l'agent, plutôt que par un appel gRPC après le boot ?",
+    "points": [
+     "La carte doit être prête avant que quiconque appelle l'agent : la ligne de commande est là dès le premier instant",
+     "Elle ne demande aucun changement de `agent.proto` ni de connexion vsock",
+     "Une VM restaurée garde la même adresse : rien à reconfigurer après un snapshot"
+    ]
+   },
+   "indices": [
+    "Où regarder : `/proc/cmdline` dans la VM, et `openConsole` et `loopbackUp` dans `cmd/agent/init_linux.go` pour le style des appels système de l'init.",
+    "La notion : `disable_ipv6` se règle par interface, sous `/proc/sys/net/ipv6/conf/<interface>/`.",
+    "Une question : que doit faire l'agent si `eth0` n'existe pas, par exemple sur un noyau sans `CONFIG_VIRTIO_NET` ?"
+   ],
+   "exemple_sortie": "== configuration de l'invite\n2: eth0    inet 172.30.0.2/30 brd 172.30.0.3 scope global eth0\ndefault via 172.30.0.1 dev eth0\n06:00:ac:1e:00:02\n1\nexit=0\nsuppression http=202",
+   "exemple_rate": "== configuration de l'invite\nDevice \"eth0\" does not exist.\ncat: can't open '/sys/class/net/eth0/address': No such file or directory\ncat: can't open '/proc/sys/net/ipv6/conf/eth0/disable_ipv6': No such file or directory\nexit=1\nsuppression http=202"
+  },
+  {
+   "id": "6.10",
+   "titre": "Défaire le réseau à la suppression et au crash",
+   "minutes": 90,
+   "piece": "w.jailer",
+   "but": "Le réseau d'une VM disparaît à sa suppression, à l'échec de sa création, quand son `jail.json` est perdu et quand elle est tuée sans le worker.",
+   "pourquoi": "`ReapSandbox` (`runtime/reconcile.go:82`) défait déjà le jail, le volume et le dossier d'une sandbox, mais pas son réseau : sans cette tâche, chaque sandbox reapée laisse un netns. Le job de création est rejoué jusqu'à 5 fois (`internal/app/orchestrator.go:53`) : un échec en cours ne doit rien laisser derrière lui.",
+   "pas": [
+    "Écris les trois tests d'abord, rouges (tag `jailer_e2e`, dans `internal/packages/sandboxmgr/jailer_e2e_test.go`, noms exacts) : `TestJailerNetF1PartialSetup` (netns et tap créés à la main pour un slot, ni VM ni dossier : l'audit les retire), `TestJailerNetF2ReplayCreate` (le même ID créé deux fois après un échec : un netns, un tap, une VM, sur le modèle de `TestJailerB5SameIDAgain`) et `TestJailerNetF3CgroupKill` (VM tuée par `cgroup.kill` : plus de veth ni d'ancre).",
+    "Passe à `ReapSandbox` un rappel `removeNet func(jail shim.Jail) error`, comme `removeVolume` ; `Config.reap` (`vm.go:223`) le construit avec `UIDBase` : slot = `jail.UID - UIDBase`. Appelle-le après `removeJail` et avant la suppression du dossier, seulement quand `jail.json` a été lu : un jail reconstruit par la disposition conventionnelle n'a pas d'UID. Adapte les deux appels de `runtime/jail_test.go` (lignes 136 et 157).",
+    "Balayage des orphelins : liste les `/run/netns/fire2-*` et les liens `veth-f2-*`, et supprime ceux dont le slot n'est tenu par aucun UID du pool. Ajoute à `UIDPool` (`runtime/jail.go:173`) une méthode qui dit si un UID est tenu. `Scan` retrouve l'UID par le propriétaire de la racine du jail même sans `jail.json` : seul un netns sans VM, sans dossier et sans jail est un orphelin. Appelle le balayage depuis `reconcileDisk` (`audit.go:64`), jamais avant `Recover` et `scanUIDs` (`vm.go:239`).",
+    "Lance les trois tests sur la machine KVM, puis relis `nft list ruleset` sur l'hôte : la table `fire2_guard` est toujours là."
+   ],
+   "ou": [
+    {
+     "nom": "internal/packages/runtime/reconcile.go:82",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/reconcile.go#L82",
+     "note": "`ReapSandbox` : tout ce qu'un sandbox a laissé"
+    },
+    {
+     "nom": "internal/packages/sandboxmgr/audit.go:64",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/audit.go#L64",
+     "note": "`reconcileDisk` : où brancher le balayage"
+    },
+    {
+     "nom": "internal/packages/runtime/jail.go:246",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/jail.go#L246",
+     "note": "`Scan` : retrouve l'UID sans `jail.json`"
+    }
+   ],
+   "deps": [
+    "6.8"
+   ],
+   "notions": [
+    "netns",
+    "veth",
+    "slot"
+   ],
+   "apres": "Le réseau d'une VM ne survit ni à sa suppression, ni à l'échec de sa création, ni à son crash.",
+   "preuve": {
+    "commandes": "gt() { sudo -E env \"PATH=$PATH\" \"HOME=$HOME\" \"GOCACHE=$(go env GOCACHE)\" \"GOMODCACHE=$(go env GOMODCACHE)\" go test \"$@\"; }\necho \"== crash et nettoyage\"\ngt -tags jailer_e2e -count=1 -v -run '^(TestJailerNetF1PartialSetup|TestJailerNetF2ReplayCreate|TestJailerNetF3CgroupKill)$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)|_test\\.go'",
+    "avant": "Machine KVM avec l'environnement d'un worker (comme la tâche 6.8) et `sudo` en cache.",
+    "attendu": "Les trois scénarios passent : l'orphelin sans VM est retiré, le rejeu laisse un seul netns, un seul tap et une seule VM, et la VM tuée ne laisse ni veth ni ancre.",
+    "controles": [
+     {
+      "libelle": "aucun test n'échoue, ne saute ou ne panique",
+      "absent": "^--- (FAIL|SKIP)|^FAIL|^panic",
+      "aide": "Un scénario échoue ou n'a pas pu tourner : lis son message."
+     },
+     {
+      "libelle": "les trois scénarios passent",
+      "compte": "^--- PASS: TestJailerNetF[1-3]",
+      "min": 3,
+      "aide": "Un scénario manque : il n'a pas tourné jusqu'au bout."
+     },
+     {
+      "libelle": "un netns orphelin sans VM ni dossier est retiré par l'audit",
+      "motif": "F1 orphelin \\S+ retire=oui veth_restants=0",
+      "aide": "reconcileDisk doit aussi balayer les netns dont le slot n'est tenu par aucun UID."
+     },
+     {
+      "libelle": "rejouer la création laisse un netns, un tap, une VM",
+      "motif": "F2 rejeu netns=1 tap=1 vm=1",
+      "aide": "Create doit réclamer ce qu'une tentative précédente a laissé (Delete du même slot en premier)."
+     },
+     {
+      "libelle": "une VM tuée sans le worker ne laisse ni veth ni ancre",
+      "motif": "F3 cgroup\\.kill veth_restants=0 ancres_restantes=0",
+      "aide": "ReapSandbox doit appeler removeNet après removeJail."
+     }
+    ]
+   },
+   "question": {
+    "q": "Pourquoi `Create` commence-t-il par un `Delete` du même slot ?",
+    "points": [
+     "Le job de création est rejoué : la tentative précédente a pu laisser un netns ou un tap",
+     "Un `Create` qui échouerait parce que le nom existe déjà bloquerait toutes les tentatives suivantes",
+     "Le slot est dérivé de l'UID : le même ID retombe sur le même slot"
+    ]
+   },
+   "indices": [
+    "Où regarder : `ReapSandbox` (`reconcile.go:82`) pour ce qui est déjà défait, `reconcileDisk` (`audit.go:64`) pour ce qui est balayé.",
+    "La notion : supprimer un netns détruit le veth qu'il tient, mais un veth recréé sous le même nom juste après peut entrer en course avec cette destruction.",
+    "Une question : quand `jail.json` est perdu, comment retrouver le slot d'un netns orphelin ?"
+   ],
+   "exemple_sortie": "== crash et nettoyage\n    jailer_e2e_test.go:1104: F1 orphelin fire2-12 retire=oui veth_restants=0\n--- PASS: TestJailerNetF1PartialSetup (4.12s)\n    jailer_e2e_test.go:1127: F2 rejeu netns=1 tap=1 vm=1\n--- PASS: TestJailerNetF2ReplayCreate (3.10s)\n    jailer_e2e_test.go:1149: F3 cgroup.kill veth_restants=0 ancres_restantes=0\n--- PASS: TestJailerNetF3CgroupKill (3.40s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t10.810s",
+   "exemple_rate": "== crash et nettoyage\n    jailer_e2e_test.go:1104: F1 orphelin fire2-12 retire=non veth_restants=1\n--- FAIL: TestJailerNetF1PartialSetup (4.12s)\n    jailer_e2e_test.go:1127: F2 rejeu netns=1 tap=1 vm=1\n--- PASS: TestJailerNetF2ReplayCreate (3.10s)\n    jailer_e2e_test.go:1149: F3 cgroup.kill veth_restants=1 ancres_restantes=1\n--- FAIL: TestJailerNetF3CgroupKill (3.40s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t10.810s"
+  },
+  {
+   "id": "6.11",
+   "titre": "Survivre au redémarrage et refuser un hôte mal réglé",
+   "minutes": 90,
+   "piece": "w.jailer",
+   "but": "Un redémarrage du worker ne touche pas au réseau des VM vivantes ; le worker refuse de démarrer si `nft` ou `ip` manque, si une table d'essai ne se crée pas ou si la plage des veth chevauche l'hôte ou le tailnet.",
+   "pourquoi": "Les VM survivent au worker (`KillMode=process`, `fire2-worker.service.j2:34`) : au démarrage, `Recover` adopte les VM vivantes et reape les autres (`sandboxmgr/manager.go:77`). Le réseau suit la même règle : un balayage lancé trop tôt verrait les netns des VM vivantes comme des orphelins et couperait leur réseau.",
+   "pas": [
+    "Écris les deux tests d'abord, rouges : `TestJailerNetF4WorkerRestart` (tag `jailer_e2e`, dans `jailer_e2e_test.go` : trois VM, un processus worker de test tué par SIGKILL, les trois netns, la table de l'hôte et les trois `exec` survivent) et `TestValidateNet` (dans `internal/packages/sandboxmgr/validate_net_test.go`, sans root, avec des routes et des commandes simulées).",
+    "Écris `ValidateNet(probe NetProbe) error` dans `sandboxmgr/net.go`, appelée par `cmd/worker/main.go` juste après `Validate`. `NetProbe` regroupe ce qu'elle lit (outils présents, routes de l'hôte, essai de table) : le test lui passe des valeurs simulées. Elle refuse : `nft` ou `ip` absent, une table d'essai qui ne se crée pas (module absent), une plage de veth qui chevauche une route de l'hôte, la plage invitée ou `100.64.0.0/10`. N'ajoute rien à `Config.Validate` : ses tests (`vm_test.go:198`) tournent sans `nft` ni root.",
+    "Fais passer F4 : le balayage de 6.10 tourne après `Recover` et la lecture des UID, et `EnsureHost` ne supprime jamais la table de l'hôte. Si F4 échoue, c'est l'ordre.",
+    "Ajoute à `docs/state-divergence.md` une section `### F. Réseau` au format des sections A à E, avec F1 à F4 et leurs noms de tests ; F5 à F7 (slot réutilisé, Docker qui démarre, inondation de SYN) restent pour l'étape 7.",
+    "Lance les tests, puis relis un `nft list ruleset` de l'hôte : la table `fire2_guard` est toujours là."
+   ],
+   "ou": [
+    {
+     "nom": "ansible/roles/fire2_worker/templates/fire2-worker.service.j2:34",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/templates/fire2-worker.service.j2#L34",
+     "note": "`KillMode=process` : les VM survivent au worker"
+    },
+    {
+     "nom": "internal/packages/sandboxmgr/manager.go:77",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/manager.go#L77",
+     "note": "`Recover` : adopte ou reape au démarrage"
+    },
+    {
+     "nom": "internal/packages/sandboxmgr/jailer.go:114",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/jailer.go#L114",
+     "note": "`Config.Validate` : le modèle des refus au démarrage"
+    },
+    {
+     "nom": "docs/state-divergence.md:79",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/state-divergence.md#L79",
+     "note": "la fin de la section E : où ajouter la section F"
+    }
+   ],
+   "deps": [
+    "6.10"
+   ],
+   "notions": [
+    "netns",
+    "slot"
+   ],
+   "apres": "Les VM vivantes gardent leur réseau quand le worker redémarre, et un hôte mal réglé se voit au démarrage.",
+   "preuve": {
+    "commandes": "gt() { sudo -E env \"PATH=$PATH\" \"HOME=$HOME\" \"GOCACHE=$(go env GOCACHE)\" \"GOMODCACHE=$(go env GOMODCACHE)\" go test \"$@\"; }\necho \"== redemarrage du worker\"\ngt -tags jailer_e2e -count=1 -v -run '^TestJailerNetF4WorkerRestart$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)|_test\\.go'\necho \"== refus de demarrer\"\ngo test -count=1 -v -run '^TestValidateNet$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)|_test\\.go'",
+    "avant": "Machine KVM avec l'environnement d'un worker (comme la tâche 6.8) et `sudo` en cache. Le test F4 lance lui-même un processus worker qu'il tue : rien à démarrer à la main.",
+    "attendu": "Après la mort du worker, les trois VM gardent leur netns, la table de l'hôte et leur `exec`. Le worker refuse de démarrer sur une plage qui chevauche une route, le tailnet ou une commande absente, et accepte une configuration saine.",
+    "controles": [
+     {
+      "libelle": "aucun test n'échoue, ne saute ou ne panique",
+      "absent": "^--- (FAIL|SKIP)|^FAIL|^panic",
+      "aide": "Un scénario échoue ou n'a pas pu tourner : lis son message."
+     },
+     {
+      "libelle": "les deux tests passent",
+      "compte": "^--- PASS: Test(JailerNetF4WorkerRestart|ValidateNet)\\b",
+      "min": 2,
+      "aide": "Un test manque ou n'a pas tourné."
+     },
+     {
+      "libelle": "après la mort du worker, les trois VM gardent netns, table de l'hôte et exec",
+      "motif": "F4 worker_tue vm_vivantes=3 netns=3 table_hote=oui exec_ok=3",
+      "aide": "Le balayage a coupé un réseau vivant : il tourne avant Recover, ou la table de l'hôte a été supprimée."
+     },
+     {
+      "libelle": "le worker refuse les plages et les outils absents",
+      "motif": "validate plage_sur_route=refuse plage_tailnet=refuse nft_absent=refuse plages_saines=accepte",
+      "aide": "ValidateNet doit refuser les trois cas et accepter une configuration saine."
+     }
+    ]
+   },
+   "question": {
+    "q": "Pourquoi le balayage des orphelins ne tourne-t-il jamais avant `Recover` ?",
+    "points": [
+     "Les VM survivent au worker : au démarrage leurs netns existent et aucun Service ne les tient encore",
+     "Un balayage qui compare à la liste des Services verrait des orphelins et couperait des VM vivantes",
+     "`Recover` et la lecture des UID disent quels slots sont tenus"
+    ]
+   },
+   "indices": [
+    "Où regarder : `Recover` (`manager.go:77`) pour l'ordre au démarrage, `vm_test.go:198` pour le style des tests de `Validate`.",
+    "La notion : un processus tué par SIGKILL ne nettoie rien, et `KillMode=process` laisse les VM en vie : ce que le worker retrouve au redémarrage, c'est le disque et `/run/netns`.",
+    "Une question : comment un test de `ValidateNet` peut-il simuler un `nft` absent sans toucher au système ?"
+   ],
+   "exemple_sortie": "== redemarrage du worker\n    jailer_e2e_test.go:1186: F4 worker_tue vm_vivantes=3 netns=3 table_hote=oui exec_ok=3\n--- PASS: TestJailerNetF4WorkerRestart (7.85s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t7.900s\n== refus de demarrer\n    validate_net_test.go:52: validate plage_sur_route=refuse plage_tailnet=refuse nft_absent=refuse plages_saines=accepte\n--- PASS: TestValidateNet (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.011s",
+   "exemple_rate": "== redemarrage du worker\n    jailer_e2e_test.go:1186: F4 worker_tue vm_vivantes=3 netns=0 table_hote=oui exec_ok=0\n--- FAIL: TestJailerNetF4WorkerRestart (7.85s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t7.900s\n== refus de demarrer\n--- SKIP: TestValidateNet (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.011s"
+  },
+  {
+   "id": "6.12",
+   "titre": "Deux VM, même IP, tout refusé",
+   "minutes": 90,
+   "piece": "i.prive",
+   "but": "Deux sandboxes vivantes ont la même adresse invitée ; chacune voit sa passerelle et rien d'autre ; l'hôte, le tailnet, les métadonnées, l'autre VM, le réseau privé et le SMTP sont refusés par règle ; cent créations et suppressions ne laissent rien.",
+   "pourquoi": "Les tâches précédentes ont prouvé les règles avec un faux invité et le câblage avec des tests. Ici, de vraies VM passent par l'API, et c'est ce que verra un agent : si une sonde répond, le schéma a un trou que les tests n'ont pas vu.",
+   "pas": [
+    "Prépare un worker d'essai propre (aucune autre sandbox) avec les tâches 6.1 à 6.11 déployées (`make sandbox-worker` ou ton rôle ansible), le rootfs reconstruit, `curl` dans l'image et Tailscale actif sur la machine du worker. Charge la trousse : `export API_HOST=…` (ton orchestrateur d'essai), `export FIRE2_HOTE=…`, puis `source ../fire2-roadmap/outils/f2.sh`.",
+    "Lance la commande de preuve. Elle démarre un écouteur HTTP sur l'hôte (dans un dossier vide), crée deux sandboxes, sonde depuis la première, lit les compteurs des règles, fait 100 créations et suppressions comptées, attend la fin des nettoyages et compare l'hôte à son état d'avant. La suppression est asynchrone (202) : la commande attend que `/run/netns` soit vide avant de compter.",
+    "Si une sonde répond, lis la règle dont le compteur n'a pas bougé : `ip netns exec fire2-<slot> nft list table inet fire2_vm` pour le netns, `nft list table inet fire2_guard` pour l'hôte.",
+    "Si `residu` n'est pas 0, la ligne `pas rentré` dit quoi : un netns, une carte, un volume ou un processus. Relance les tests F1 à F4 des tâches 6.10 et 6.11 sur ce cas.",
+    "Ajoute à l'ADR une section `## Résultat` : la date, le commit et la valeur de `net_setup_ms` de la tâche 6.5."
+   ],
+   "ou": [
+    {
+     "nom": "internal/packages/sandboxmgr/vm.go:298",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/vm.go#L298",
+     "note": "`Create` : où le réseau est posé"
+    },
+    {
+     "nom": "internal/packages/sandboxmgr/audit.go:64",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/audit.go#L64",
+     "note": "`reconcileDisk` : le balayage qui rattrape un reste"
+    }
+   ],
+   "deps": [
+    "6.9",
+    "6.11"
+   ],
+   "notions": [
+    "netns",
+    "nftables",
+    "arp"
+   ],
+   "prediction": "Quand un paquet est jeté en silence, `curl -m3` rend le code 28 ; quand il n'y a pas de route, il rend 7 tout de suite. Quel code attends-tu pour chaque sonde, et pourquoi la preuve n'accepte-t-elle que 28 ?",
+   "demo": "Deux sandboxes naissent avec la même IP invitée `172.30.0.2/30`. Depuis la première, la passerelle répond à l'ARP avec sa MAC fixe, puis l'hôte, son IP Tailscale, les métadonnées `169.254.169.254`, l'autre VM, une adresse privée et le port 25 sont jetés en silence, chacun par sa règle dont le compteur monte. Cent créations et suppressions plus tard, `f2 inv apres` rend `residu=0`.",
+   "apres": "Deux VM ayant la même IP invitée coexistent, la seule chose qu'une VM atteint est sa passerelle, chaque refus est dû à une règle qui le compte, et cent cycles ne laissent rien sur l'hôte.",
+   "preuve": {
+    "commandes": "f2 inv avant >/dev/null\nHOTE=$(f2h \"ip -4 route get 1.1.1.1 | sed -n 's/.* src \\([0-9.]*\\).*/\\1/p'\")\nTS=$(f2h 'tailscale ip -4 2>/dev/null | head -1')\nf2h 'cd \"$(mktemp -d)\" && (setsid python3 -m http.server 9999 --bind 0.0.0.0 >/dev/null 2>&1 </dev/null &)'\nsleep 1\necho \"== ecouteur de l'hote, vu depuis l'hote\"\nf2h \"curl -s -m3 -o /dev/null -w 'ecoute_hote=%{http_code}\\n' http://$HOTE:9999/\"\nA=$(f2 new); B=$(f2 new)\necho \"== meme adresse invitee dans les deux VM\"\nfor v in $A $B; do f2 run $v 'ip -4 -o addr show eth0' | grep -o 'inet [0-9./]*'; done\necho \"== la passerelle repond\"\nf2 run $A 'curl -s -m1 -o /dev/null http://172.30.0.1:9/; ip neigh show 172.30.0.1' | head -1\nNSA=$(f2h 'ls /run/netns | grep ^fire2- | sort -V | head -1')\nNSB=$(f2h 'ls /run/netns | grep ^fire2- | sort -V | tail -1')\nVB=$(f2h \"ip netns exec $NSB ip -4 -o addr show vpeer\" | grep -o '10\\.[0-9.]*' | head -1)\nsonde() { echo \"sonde $1 exit=$(f2 run $A \"curl -s -m3 -o /dev/null $2; echo \\$?\" | head -1)\"; }\necho \"== sondes depuis la VM A (28 = paquet jete en silence)\"\nsonde hote \"http://$HOTE:9999/\"\nsonde tailnet=$TS \"http://$TS:9999/\"\nsonde metadonnees http://169.254.169.254/\nsonde autre-vm \"http://$VB/\"\nsonde prive http://192.168.1.1/\nsonde smtp http://192.0.2.25:25/\nsonde sortie http://192.0.2.1/\necho \"== compteurs des regles du netns de A\"\nf2h \"ip netns exec $NSA nft list table inet fire2_vm\" | grep -E 'counter packets [1-9]' | sed -E 's/.*packets ([0-9]+) bytes.*comment \"(vm-[a-z-]+)\".*/compteur \\2=\\1/'\necho \"hote_a_vu=$(f2h \"nft list table inet fire2_guard | grep -c 'counter packets [1-9]'\")\"\necho \"== 100 creations et suppressions\"\nn=0; for i in $(seq 100); do id=$(f2 new) && f2 rm $id >/dev/null && n=$((n+1)); done\necho \"cycles=$n\"\nf2h \"pkill -f '[h]ttp.server 9999'\"\nf2 clean >/dev/null\nfor i in $(seq 60); do [ \"$(f2h 'ls /run/netns 2>/dev/null | grep -c ^fire2-')\" = 0 ] && break; sleep 1; done\nf2 inv apres | grep -E '^(pas rentr|residu)'",
+    "avant": "Worker d'essai sans autre sandbox, avec `python3` et `curl` sur l'hôte, `curl` dans l'image (étape 4) et Tailscale actif sur la machine du worker : la sonde du tailnet exige une adresse `100.x`. `API_HOST` vise ton orchestrateur d'essai, jamais la production. Compte une à quatre minutes pour les cent cycles.",
+    "attendu": "Les deux VM affichent la même adresse, la passerelle répond avec sa MAC fixe et l'écouteur de l'hôte répond à l'hôte. Les sept sondes rendent 28 (jetées en silence). Les compteurs `vm-interne`, `vm-smtp` et `vm-defaut` du netns de la première VM ont monté, la table de l'hôte n'a rien compté (la première ligne a tout jeté), les cent cycles ont eu lieu et `residu=0`.",
+    "controles": [
+     {
+      "libelle": "les deux VM ont la même IP invitée, la passerelle répond avec sa MAC fixe, et l'écouteur de l'hôte répond à l'hôte (sinon la sonde de l'hôte ne prouve rien)",
+      "compte": "^(inet 172\\.30\\.0\\.2/30|172\\.30\\.0\\.1 dev eth0 lladdr 02:fc:00:00:00:01 \\w+|ecoute_hote=200)$",
+      "min": 4,
+      "aide": "Il manque une adresse invitée (agent, tâche 6.9), la réponse ARP de la passerelle (tap, tâche 6.2), ou l'écouteur n'a pas démarré : port 9999 pris, python3 absent, `HOTE` vide."
+     },
+     {
+      "libelle": "les sept sondes (hôte, tailnet, métadonnées, autre VM, privé, SMTP, sortie) sont jetées en silence",
+      "compte": "^sonde (hote|tailnet=100\\.\\d+\\.\\d+\\.\\d+|metadonnees|autre-vm|prive|smtp|sortie) exit=28$",
+      "min": 7,
+      "aide": "Un code 0 veut dire que la sonde a répondu, 7 qu'il n'y a pas de route : seul 28 prouve un drop. Un tailnet vide veut dire que Tailscale n'est pas actif sur l'hôte."
+     },
+     {
+      "libelle": "les règles du netns ont compté les paquets jetés, et la table de l'hôte n'a rien compté",
+      "compte": "^(compteur vm-(interne|smtp|defaut)=[1-9]\\d*|hote_a_vu=0)$",
+      "min": 4,
+      "aide": "Les compteurs du netns n'ont pas bougé (table fire2_vm absente), ou hote_a_vu n'est pas 0 : un paquet est sorti du netns, la table fire2_vm a un trou."
+     },
+     {
+      "libelle": "les cent créations et suppressions ont eu lieu",
+      "motif": "^cycles=(\\d+)$",
+      "min": 100,
+      "aide": "Une création a été refusée (capacité, jeton) : relance après avoir vidé le worker."
+     },
+     {
+      "libelle": "cent cycles ne laissent rien sur l'hôte",
+      "motif": "^residu=(\\d+)",
+      "max": 0,
+      "aide": "La ligne « pas rentré » dit quoi reste : un netns, une carte, un volume ou un processus."
+     }
+    ]
+   },
+   "question": {
+    "q": "Pourquoi les compteurs de la table de l'hôte restent-ils à zéro alors que la VM sonde l'hôte ?",
+    "points": [
+     "Les règles du netns jettent avant : le paquet ne sort pas de `vpeer`",
+     "La table de l'hôte est une seconde ligne : elle ne sert que si celle du netns manque ou échoue",
+     "Un compteur à zéro côté hôte avec un refus côté netns prouve que la première ligne tient"
+    ]
+   },
+   "indices": [
+    "Où regarder : `ip netns exec fire2-<slot> nft list table inet fire2_vm` pour les compteurs, `ip -n fire2-<slot> -br addr` pour les adresses.",
+    "La notion : un `drop` donne un délai dépassé (`curl` code 28), une route absente une erreur immédiate (code 7).",
+    "Une question : quelle sonde échouerait encore si tu retirais la route par défaut du netns au lieu des règles, et laquelle ne prouverait plus rien ?"
+   ],
+   "exemple_sortie": "== ecouteur de l'hote, vu depuis l'hote\necoute_hote=200\n== meme adresse invitee dans les deux VM\ninet 172.30.0.2/30\ninet 172.30.0.2/30\n== la passerelle repond\n172.30.0.1 dev eth0 lladdr 02:fc:00:00:00:01 REACHABLE\n== sondes depuis la VM A (28 = paquet jete en silence)\nsonde hote exit=28\nsonde tailnet=100.101.102.103 exit=28\nsonde metadonnees exit=28\nsonde autre-vm exit=28\nsonde prive exit=28\nsonde smtp exit=28\nsonde sortie exit=28\n== compteurs des regles du netns de A\ncompteur vm-smtp=1\ncompteur vm-interne=8\ncompteur vm-defaut=1\nhote_a_vu=0\n== 100 creations et suppressions\ncycles=100\nresidu=0",
+   "exemple_rate": "== ecouteur de l'hote, vu depuis l'hote\necoute_hote=200\n== meme adresse invitee dans les deux VM\ninet 172.30.0.2/30\ninet 172.30.0.2/30\n== la passerelle repond\n172.30.0.1 dev eth0 lladdr 02:fc:00:00:00:01 REACHABLE\n== sondes depuis la VM A (28 = paquet jete en silence)\nsonde hote exit=0\nsonde tailnet=100.101.102.103 exit=0\nsonde metadonnees exit=28\nsonde autre-vm exit=28\nsonde prive exit=28\nsonde smtp exit=28\nsonde sortie exit=28\n== compteurs des regles du netns de A\ncompteur vm-smtp=1\nhote_a_vu=0\n== 100 creations et suppressions\ncycles=61\npas rentré: netns +1\npas rentré: cartes +1\nresidu=2"
+  }
+ ],
+ "notions": {
+  "netns": {
+   "titre": "Espace réseau (netns)",
+   "texte": "Un netns est une copie isolée de la pile réseau de Linux : ses propres interfaces, routes et règles. Un processus placé dedans ne voit rien de celles de l'hôte. Nommé, il vit dans `/run/netns/<nom>` tant qu'on ne le supprime pas.",
+   "lien": "https://man7.org/linux/man-pages/man7/network_namespaces.7.html"
+  },
+  "tap": {
+   "titre": "Interface tap",
+   "texte": "Un tap est une interface réseau virtuelle dont l'autre bout est un fichier ouvert par un programme : ici Firecracker, qui y lit et y écrit les paquets de la carte de l'invité. Créé persistant, il survit à la fermeture du fichier, et seul son propriétaire (uid et gid) peut l'ouvrir sans être root.",
+   "lien": "https://docs.kernel.org/networking/tuntap.html"
+  },
+  "veth": {
+   "titre": "Paire veth",
+   "texte": "Une paire veth est un câble virtuel : deux interfaces reliées, ce qui entre par l'une sort par l'autre. On met un bout dans un netns et l'autre sur l'hôte. Supprimer un bout supprime l'autre.",
+   "lien": "https://man7.org/linux/man-pages/man4/veth.4.html"
+  },
+  "slot": {
+   "titre": "Slot",
+   "texte": "Le slot d'une VM est son numéro : son UID moins `FIRE2_JAILER_UID_BASE`. Il est unique parmi les VM vivantes, déjà écrit dans `jail.json`, et sert à dériver tous les noms et adresses du réseau."
+  },
+  "nftables": {
+   "titre": "nftables",
+   "texte": "nftables est le pare-feu de Linux : des tables contiennent des chaînes, des chaînes contiennent des règles. Une chaîne accrochée à un point du trajet d'un paquet (input pour l'hôte, forward pour ce qu'il transfère) décide de le laisser passer ou de le jeter. Un `drop` est silencieux : l'expéditeur attend jusqu'à son délai.",
+   "lien": "https://wiki.nftables.org/"
+  },
+  "adr": {
+   "titre": "ADR",
+   "texte": "Un ADR est une page courte qui écrit une décision d'architecture : le choix, les options écartées et la raison. Dans six mois, c'est elle qui dit pourquoi le schéma est comme il est."
+  },
+  "arp": {
+   "titre": "ARP",
+   "texte": "L'ARP est la question « quelle est l'adresse MAC de cette IP ? » posée sur le lien local avant tout paquet IP. Une machine qui répond existe au niveau du lien, même si elle jette ensuite les paquets TCP."
+  },
+  "jailer": {
+   "titre": "Jailer",
+   "texte": "Le jailer est le programme de Firecracker qui prépare la prison d'une VM (chroot, uid, cgroup, namespaces) puis lance Firecracker. Avec `--netns <chemin>`, il rejoint ce netns avant de fermer la prison.",
+   "lien": "https://github.com/firecracker-microvm/firecracker/blob/main/docs/jailer.md"
+  }
+ }
+}

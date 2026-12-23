@@ -6,6 +6,8 @@
 #   f2 new [json]            crée une sandbox (ttl 600 s), imprime son id
 #   f2 run ID 'commande'     lance la commande avec sh -c, imprime sa sortie puis exit=N
 #   f2 api METHODE CHEMIN [json]   appel brut, imprime le corps puis http=CODE
+#   f2 put CHEMIN FICHIER    envoie un fichier local tel quel, imprime http=CODE
+#   f2 get CHEMIN FICHIER    écrit la réponse brute dans un fichier local, imprime http=CODE
 #   f2 rm ID | f2 clean      supprime une sandbox | toutes celles créées par ce terminal
 #   f2 ms COMMANDE...        lance une commande, imprime ms=DURÉE
 #   f2 inv avant | f2 inv apres    compte ce qui vit sur le worker, puis dit ce qui n'est pas rentré (residu=N)
@@ -44,6 +46,10 @@ f2() {
   case "$verbe" in
     api) # METHODE CHEMIN [JSON]
       _f2_curl -X "$1" -w '\nhttp=%{http_code}\n' ${3:+--data "$3"} "http://$API_HOST$2" ;;
+    put) # CHEMIN FICHIER
+      _f2_curl -X PUT --data-binary "@$2" -o /dev/null -w 'http=%{http_code}\n' "http://$API_HOST$1" ;;
+    get) # CHEMIN FICHIER
+      _f2_curl -o "$2" -w 'http=%{http_code}\n' "http://$API_HOST$1" ;;
     new)
       local rep id
       rep=$(_f2_curl -X POST --data "${1:-{\"runtime\":\"node\",\"ttl\":600\}}" "http://$API_HOST/api/sandboxes") || return
@@ -72,7 +78,7 @@ f2() {
       echo "$etat" | sed 's/^/apres /'
       paste -d' ' <(echo "$F2_AVANT") <(echo "$etat") |
         awk '{split($1,a,"="); split($2,b,"="); d=b[2]-a[2]; if (d>0) {n+=d; print "pas rentré: " a[1] " +" d}} END {print "residu=" n+0}' ;;
-    *) sed -n '2,14p' "${BASH_SOURCE[0]}" ;;
+    *) sed -n '2,16p' "${BASH_SOURCE[0]}" ;;
   esac
 }
 
