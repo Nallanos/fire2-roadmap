@@ -1,0 +1,361 @@
+# fire2 : API, ordonnanceur, base, réconciliation, MCP, web
+
+Périmètre lu en entier : `cmd/api`, `cmd/mcp`, `cmd/devtoken`, `cmd/keepalive`, `internal/app`, `internal/db/migrations`, `internal/httputil`, `internal/logging`, `internal/packages/{orchestrator,auth,sandbox,pgxdb}`, `proto/orchestrator`, `web/src`, `docs/state-divergence.md`, plus le côté worker qui touche l'orchestrateur (heartbeat, capacité, exec). Commit fire2 : `3ab2f45` (2026-12-11). Commit E2B comparé : `1753014` (`e2b-dev/infra`).
+
+Étiquettes : **[code]** lu dans le code, **[doc]** affirmé par une doc, **[mesure locale]** reproduit par moi sans VM, **[déduction]**, **[incertain]**.
+
+## En bref
+
+- L'orchestrateur de fire2 est **plus rigoureux que son âge** sur la cohérence : machine à états dont chaque transition est gardée en SQL, jeton de fencing par incarnation de worker, inventaire complet à chaque heartbeat, 21 scénarios de dérive (`test/divergence`) qui rejouent le vrai code. Sur ce point précis il n'a rien à envier à E2B, dont le plan de contrôle repose sur Redis et un cache en mémoire.
+- Il est **très en retrait sur la surface produit** : pas de clés d'API, pas de quotas, pas de prolongation de TTL, pas de template (le champ `image` est stocké puis ignoré), pas de fichiers, pas de streaming, pas de proxy de ports, pas de pause. Le MCP n'expose que 5 outils.
+- **Réseau d'abord ou snapshots d'abord ?** Côté orchestrateur, aucun des deux n'est prêt. Le réseau demande un **plan de données** (proxy qui joint le worker) que l'architecture n'a pas : tout passe par gRPC non authentifié sur le tailnet. Les snapshots demandent de **toucher la machine à états** à une dizaine d'endroits où la liste `assigned|starting|running` est écrite en dur. Ma conclusion est dans la section « Ce qui bloquera » : l'ordre réseau puis snapshots tient, avec une condition (prolonger le TTL avant les snapshots) et deux pré-requis à corriger avant le réseau (authentification orchestrateur/worker, limite de sortie d'exec).
+- **5 vrais défauts avec preuve** : sortie d'exec supérieure à 4 Mio = HTTP 500 alors que la commande a tourné **[mesure locale]** ; timeout d'exec qui ne tue pas l'arbre de processus **[mesure locale]** ; inscription ouverte sans quota ni limite de débit ; gRPC worker et orchestrateur sans authentification avec repli sur « écouter partout » ; création qui n'a aucune borne côté HTTP malgré ce que disent le code et le MCP.
+- À ne pas copier d'E2B : sa pile de plan de contrôle (Redis, ClickHouse, Nomad, Consul, cluster multi-équipe), ses API « unstable/admin/management », sa tarification et ses quotas d'équipe.
+
+## 1. Vue d'ensemble : un flux de création
+
+```
+ client (web / MCP / curl)
+        | POST /api/sandboxes  (Bearer)                            http.go:101
+        v
+ API (Chi) ---- tx : INSERT sandboxes(pending) + INSERT job river   http.go:178-219
+        |                                                         
+        | attend : doneCh (signal local du job) OU événement River  http.go:243-288
+        v
+ River (queue default, 10 workers, 5 tentatives)                    orchestrator.go:40-45
+   create_sandbox : pending -> scheduling -> assigned -> starting -> running
+        |  stepAssign : List workers -> GetWorkerInfo (gRPC, 5 s)   create_sandbox_worker.go:191-246
+        |               scheduler (poids CPU/mémoire) -> AssignWorker (verrou ligne worker + compte de places)
+        |  stepStart  : gRPC CreateSandbox (45 s)                   create_sandbox_worker.go:248-302
+        v
+ Worker (gRPC, tailnet, sans auth) --> sandboxmgr --> shim --> jailer --> Firecracker
+        |
+        | toutes les 5 s : ReportWorkerHeartbeat (inventaire complet + jeton de fencing)
+        v
+ API gRPC :7001 : 1 transaction = fencing + MAJ worker + réconciliation d'inventaire + jobs orphelins/perdus
+```
+
+Trois processus côté orchestrateur, un seul binaire (`cmd/api`) : l'API HTTP (port 8080 par défaut, [config.go:68](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/config.go#L68) lit `PORT`), le serveur gRPC de heartbeats (7001) et le client River qui travaille les jobs ([main.go:44-58](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/api/main.go#L44)). Postgres est la **seule** source de vérité : pas de Redis, pas de cache.
+
+## 2. Machine à états d'une sandbox
+
+États ([model.go:7-17](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/model.go#L7)) : `pending`, `scheduling`, `assigned`, `starting`, `running`, `cleanup_pending`, puis terminaux `stopped` ou `failed`. `cleaned_up` existe mais **aucun code ne l'écrit** (seulement lu, [cleanup_sandbox_worker.go:44](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/cleanup_sandbox_worker.go#L44)) **[code]** : c'est un état mort.
+
+```
+pending -> scheduling -> assigned -> starting -> running
+   \           \            \          \          |
+    \___________\____________\__________\_________|--> cleanup_pending --> stopped (TTL, DELETE)
+                                                                     \--> failed  (liveness, échec, VM morte, abandon)
+```
+
+Règle de propriété ([CLAUDE.md orchestrateur](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/CLAUDE.md), vérifiée dans le code) :
+
+| Transition | Propriétaire | Garde SQL |
+|---|---|---|
+| `pending -> scheduling -> assigned -> starting -> running` | job `create_sandbox` | `UpdateStatus(..., allowedFrom)` : `UPDATE ... WHERE status IN (...)` ([repository_postgres.go:140-166](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_postgres.go#L140)) |
+| `scheduling -> assigned` | job, via `AssignWorker` | verrou `FOR UPDATE` sur la ligne `worker`, puis compte des sandboxes qui occupent déjà une place ([repository_postgres.go:177-231](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_postgres.go#L177)) |
+| `starting -> running` | job **ou** événement/inventaire, le premier arrivé | `status = 'starting'` ([repository_reconcile.go:166-174](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_reconcile.go#L166)) |
+| `* -> cleanup_pending` | réapeurs, inventaire (`DEAD`, `Lost`), `DELETE`, `maybeCleanup` | `FOR UPDATE SKIP LOCKED` pour les réapeurs ([repository_reconcile.go:71-76](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_reconcile.go#L71)) |
+| `cleanup_pending -> stopped/failed`, `worker_id = NULL` | job `cleanup_sandbox` | seulement après confirmation du retrait par le worker |
+
+Points qui méritent d'être compris :
+
+1. **Chaque étape du job est idempotente et relit le statut** ([create_sandbox_worker.go:96-136](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/create_sandbox_worker.go#L96)). River peut donc rejouer le job après n'importe quelle panne. `CreateSandbox` côté worker est idempotent aussi ([sandbox.go:24-33](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/sandbox.go#L24)).
+2. **`settled` et `movedUnder`** : si la sandbox a fini ailleurs (TTL, DELETE, liveness) pendant le job, celui-ci est **annulé** (`river.JobCancel`) et non terminé, sinon l'API répondrait `201` pour une sandbox `failed` ([create_sandbox_worker.go:138-170](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/create_sandbox_worker.go#L138)). C'est un bug réel que la suite de dérive avait trouvé (constat 5).
+3. **Dernière tentative** : `maybeCleanup` passe la sandbox en `cleanup_pending` et insère le job de nettoyage dans **sa propre** transaction ([create_sandbox_worker.go:330-366](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/create_sandbox_worker.go#L330)), puis annule le job.
+4. **Le `DELETE` est asynchrone** : `202` après passage à `cleanup_pending` et insertion du job ([http.go:429-508](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L429)). Un second `DELETE` sur un état terminal ou déjà en nettoyage rend `204`.
+5. **Le TTL est absolu, depuis la création** : `created_at + ttl` ([repository_reconcile.go:78-83](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_reconcile.go#L78)). Valeur par défaut 3600 s, aucun plafond côté API ([http.go:121-123](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L121)) ; le SQL borne seulement à 100 ans pour ne pas déborder.
+
+## 3. Jobs River, files et réapeurs
+
+| Job | File (MaxWorkers) | Déclenchement | Rôle |
+|---|---|---|---|
+| `create_sandbox` | `default` (10) | insertion dans la tx du `POST` | machine à états ci-dessus ; 5 tentatives, `JobTimeout` 80 s ([create_sandbox_worker.go:46-51](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/create_sandbox_worker.go#L46)) |
+| `cleanup_sandbox` | `cleanup` (5) | `DELETE`, réapeurs, inventaire, dernière tentative de création | retrait sur le worker (15 s par essai), puis statut terminal |
+| `remove_orphan_sandbox` | `cleanup` | inventaire d'un worker | retire une VM que la base n'attribue pas à ce worker ; **unique** par (worker, sandbox) tant qu'il est en attente ([remove_orphan_worker.go:22-38](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/remove_orphan_worker.go#L22)) |
+| `reap_workers` | `default`, périodique 10 s, `RunOnStart` | | marque `inactive` les workers sans heartbeat depuis 15 s, pose `inactive_since` |
+| `reap_sandbox` | `reap_sandbox` (1), périodique 1 min, `RunOnStart` | | réclame TTL, liveness, création bloquée > 5 min |
+
+Retry : backoff exponentiel `2^n` s plafonné à 30 s ([retry_policy.go:13-19](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/retry_policy.go#L13)). `RetryPolicy` est posée sur le **client** River ([orchestrator.go:54](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/orchestrator.go#L54)), donc, sauf dérogation par job, elle vaut pour toutes les files, y compris `cleanup` ; le commentaire de `NewRiverClient` parle de « the default queue's jobs » ([orchestrator.go:21-25](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/orchestrator.go#L21)), ce qui est inexact. **[déduction]** d'après la structure de `river.Config`, non vérifiée dans le source de River.
+
+Pourquoi ce choix de River (jobs dans Postgres) est bon pour fire2 : une seule dépendance déjà nécessaire, insertion de job **dans la même transaction** que la ligne métier (outbox gratuit, [http.go:206](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L206)), exactement-une-fois pour les réapeurs, et un seul binaire à déployer. E2B n'a pas ce besoin parce que son API appelle directement le worker de façon synchrone.
+
+## 4. Ordonnanceur : score, capacité
+
+**Choix du worker** ([scheduler.go:49-82](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/scheduler.go#L49)) :
+
+1. Les candidats sont les workers dont le heartbeat date de moins de 15 s **et** qui répondent à `GetWorkerInfo` en moins de 5 s au total ([create_sandbox_worker.go:372-415](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/create_sandbox_worker.go#L372)). Le délai de 15 s est écrit en dur (`HeartbeatExpired(..., 0)`, ligne 383), il ignore `HEARTBEAT_TIMEOUT` (constat 1 de la doc, toujours ouvert).
+2. Filtre : actif et `cpu_usage/100 < 1` et `mem_usage/mem_budget < 1` ([scheduler.go:178-183](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/scheduler.go#L178)).
+3. **Tirage aléatoire pondéré** par `0,7 × (1 - charge CPU) + 0,3 × (1 - charge mémoire)` ([scheduler.go:167-176](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/scheduler.go#L167)). Pas le « moins chargé » malgré le nom `ChooseLeastUsedWorker` : le hasard évite que tous les créations simultanées visent le même worker, car la charge est un instantané.
+4. Si tous les actifs sont pleins : `ErrClusterFull`, traité comme **final** (pas de retry), `503` + `Retry-After: 30` ([http.go:234-241](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L234)).
+
+**Capacité = nombre de places** (slots), seule vérité faisant autorité. Un worker annonce `capacity = min(cœurs / 1, (RAM - 384 Mio) / (256 + 64 Mio))` ([monitoring.go:82-94](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/monitoring.go#L82)) ; `AssignWorker` refuse au-delà en comptant les sandboxes `assigned|starting|running|cleanup_pending` du worker sous verrou ([repository_postgres.go:199-206](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_postgres.go#L199)). Si le choix était périmé, l'orchestrateur retire ce worker et retire au sort parmi les autres ([create_sandbox_worker.go:209-239](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/create_sandbox_worker.go#L209)). Le worker refuse aussi lui-même (`ErrAtCapacity`, [manager.go:147-153](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/manager.go#L147)) : double garde.
+
+**Ce que l'ordonnanceur ne sait pas faire** (chacun bloque une étape de la roadmap) :
+
+| Manque | Preuve | Pourquoi E2B le fait |
+|---|---|---|
+| tailles variables | une place = 1 vCPU / 256 Mio, refus au-dessus ([monitoring.go:63-77](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/monitoring.go#L63)) | le score d'E2B prend les ressources demandées ([placement_best_of_K.go:36-80](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/api/internal/orchestrator/placement/placement_best_of_K.go#L36)) |
+| affinité (template en cache, snapshot présent) | `CreateSandboxRequest` n'a ni template ni snapshot ([worker.proto:29-38](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/proto/worker/v1/worker.proto#L29)) | filtres de compatibilité CPU, fonctionnalités, mémoire, labels ([dossier placement](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/api/internal/orchestrator/placement)) |
+| drainer un worker (maintenance) | le statut envoyé est toujours `active` ([monitoring.go:215](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/monitoring.go#L215)) | nœuds avec statut et API `/nodes` ([openapi.yml:7930](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/spec/openapi.yml#L7930)) |
+| ne pas viser un worker inactif | repli sur « n'importe quel candidat » si aucun actif ([scheduler.go:76](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/scheduler.go#L76)) ; connu, noté en constat 1 | refus/backoff dédiés ([backoff.go](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/api/internal/orchestrator/placement/backoff.go)) |
+
+Charge CPU : `loadavg 1 min / nb cœurs`, plafonné à 100 ([monitoring.go:117-142](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/monitoring.go#L117)). La charge moyenne d'une minute réagit lentement : dix créations en rafale voient la même valeur. Le tirage aléatoire et `AssignWorker` compensent. **[déduction]** : acceptable pour une flotte de 2 à 5 workers.
+
+## 5. Heartbeats, fencing, inventaire
+
+**Heartbeat toutes les 5 s** (3 s de délai d'appel, [worker_service.go:9-10](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/worker_service.go#L9)), avec la liste complète des sandboxes et leur état (`STARTING|RUNNING|PAUSED|UNKNOWN|DEAD`, [orchestrator.proto:41-53](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/proto/orchestrator/v1/orchestrator.proto#L41)). Le worker est considéré `inactive` après 15 s, et ses sandboxes ne sont échouées qu'après **2 min** d'inactivité ([config.go:57-62](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/config.go#L57)).
+
+**Fencing** : `RegisterWorker` donne un jeton `GREATEST(base, présenté) + 1` ([repository.go:114-138](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/repository.go#L114)). Tout heartbeat, événement et mise à jour de statut porte ce jeton et est refusé s'il n'est plus courant (`UPDATE ... WHERE fencing_token = $n`, [repository.go:169-191](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/repository.go#L169) ; l'insertion d'événement est fencée dans le `INSERT` lui-même, [event_repository.go:50-69](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/event_repository.go#L50)). Deux refus distincts :
+
+| Réponse gRPC | Cause | Réaction du worker |
+|---|---|---|
+| `FailedPrecondition` | jeton en base **plus grand** : un processus plus récent existe | définitif ; au bout de 10 min de refus il sort avec le code 78, que systemd ne relance pas ([heartbeat.go:16-30](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/heartbeat.go#L16)) |
+| `NotFound` | ligne absente ou jeton en base **plus petit** : la base est en retard (sauvegarde restaurée) | se réenregistre ([monitoring.go:255-262](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/monitoring.go#L255)) |
+
+**Réconciliation** : une seule transaction ([event_grpc.go:185-230](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/event_grpc.go#L185)) : mise à jour fencée du worker, `ClaimInventory` (vrai une seule fois par jeton), puis `ReconcileInventory` ([repository_reconcile.go:133-195](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_reconcile.go#L133)) :
+
+- listées vivantes : `last_seen_at = now()` ; `RUNNING` fait passer `starting -> running` ;
+- `DEAD` : `cleanup_pending` immédiat (job de nettoyage inséré dans la même transaction) ;
+- **premier inventaire d'un nouveau jeton** : toute sandbox active non listée et vue avant `registered_at` est « perdue » (la VM est morte avec l'ancien processus), passée en `cleanup_pending` tout de suite ;
+- listées mais inconnues de la base : **orphelines**, job `remove_orphan_sandbox`.
+
+**Liveness** : l'horloge de référence est celle du **worker** et de la base, jamais celle de l'orchestrateur ([repository_reconcile.go:85-121](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_reconcile.go#L85)). Une panne de l'API ne fait donc échouer aucune sandbox saine (scénario A6). C'est la décision de conception la plus intéressante du projet, et elle est démontrée par un test rouge puis vert, pas seulement affirmée.
+
+**Évaluation** : meilleur que E2B sur la démonstration de cohérence (suite de scénarios, contre-épreuves par neutralisation du mécanisme, [state-divergence.md](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/state-divergence.md)). Équivalent sur le fond à ce que fait E2B avec ses nœuds (état synchronisé périodiquement) **[déduction]** ; je n'ai pas relu le code de synchronisation d'E2B pour ce document.
+
+Deux limites à connaître :
+
+1. **Les événements sont du « best effort »** ([event_reporter.go:31-35](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/event_reporter.go#L31)), un `INSERT` en double renvoie `Internal` (constat 4). Sans conséquence aujourd'hui.
+2. **`sandbox_events` n'est jamais purgée** : une ligne par changement d'état, aucun `DELETE` ni partition (`grep DELETE FROM` ne trouve que `sessions` et `Delete` de `sandboxes`, jamais appelé en production, [repository_postgres.go:239-243](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_postgres.go#L239)). Idem `sandboxes` et `sessions` expirées. **[code]** À traiter avant que la base ne grossisse, pas urgent.
+
+## 6. Modèle de données
+
+Migrations dbmate 001-014 ([dossier](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/db/migrations)), tables River créées au démarrage par `rivermigrate` ([main.go:34-42](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/api/main.go#L34)).
+
+| Table | Colonnes notables | Remarque |
+|---|---|---|
+| `sandboxes` | `id` TEXT (UUID), `status` TEXT **sans CHECK**, `ttl`, `created_at`, `worker_id` FK, `user_id` FK **nullable**, `vcpu_count`, `mem_size_mib`, `last_seen_at`, `image`, `runtime`, `port`, `preview_url` | `image`, `runtime`, `port`, `preview_url` : stockés, **jamais utilisés pour démarrer la VM** (voir 7). Pas d'index sur `status` (les réapeurs balaient la table toutes les minutes). |
+| `worker` | `id`, `status`, `address`, `port` nullable, `capacity`, `cpu/mem_budget/usage`, `last_heartbeat`, `fencing_token`, `inventory_token`, `registered_at`, `inactive_since` | `address` est **envoyée par le worker** et l'orchestrateur s'y connecte (voir 11) |
+| `sandbox_events` | `id`, `sandbox_id`, `worker_id`, `state`, `occurred_at` | journal sans fin |
+| `users` | `email` UNIQUE, `password_hash` bcrypt | |
+| `sessions` | `token` PK en **clair**, `user_id` CASCADE, `expires_at` nullable | [008](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/db/migrations/008_users_and_sessions.sql#L12), [010](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/db/migrations/010_nullable_session_expiry.sql#L5) |
+
+Il n'y a ni table de snapshots, ni de templates, ni de clés d'API, ni de quotas, ni d'équipes.
+
+## 7. API publique
+
+Routes ([http.go:52-60](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L52), [auth_http.go:25-31](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/auth_http.go#L25)) : `POST/GET /api/sandboxes`, `GET/DELETE /api/sandboxes/{id}`, `POST /api/sandboxes/{id}/exec`, `POST /api/auth/{signup,login,logout}`, `GET /health`. C'est tout. Pas de version dans l'URL, pas d'OpenAPI.
+
+| Sujet | État dans fire2 | E2B |
+|---|---|---|
+| Authentification | email + mot de passe, jeton de session opaque 256 bits, 30 jours ([service.go:15-23](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/auth/service.go#L15), [service.go:146-154](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/auth/service.go#L146)) | clé d'API `X-API-Key` + jetons d'équipe ([openapi.yml:10-35](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/spec/openapi.yml#L10)) |
+| Clés d'API | **aucune** : un agent doit garder email et mot de passe (`FIRE2_EMAIL/PASSWORD`) ou un jeton qui n'expire jamais (`devtoken`) ([main.go MCP:6-11](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/main.go#L6), [service.go:113-118](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/auth/service.go#L113)) | oui |
+| Quotas, limites par utilisateur | **aucun** : ni nombre de sandboxes, ni TTL maximal, ni débit | limites par équipe (`/teams/{id}/limits`, [openapi.yml:5403](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/spec/openapi.yml#L5403)) |
+| Prolonger le TTL | **non**. Le TTL court depuis `created_at` et ne bouge pas | `POST /sandboxes/{id}/timeout` repart de « maintenant » à chaque appel ([openapi.yml:6355-6360](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/spec/openapi.yml#L6355)) |
+| Pause / reprise / snapshot / fork | non | oui ([6027](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/spec/openapi.yml#L6027), [6071](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/spec/openapi.yml#L6071), [6498](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/spec/openapi.yml#L6498), [6123](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/spec/openapi.yml#L6123)) |
+| Se reconnecter à une sandbox | non (mais `GET /{id}` suffit) | `connect` ([6238](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/spec/openapi.yml#L6238)) |
+| Réseau / ports | `port` et `preview_url` acceptés puis ignorés ; `defaultSandboxPort()` tire un nombre au hasard entre 10000 et 59999 ([http.go:635-637](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L635)) | `/network`, hôte `<port>-<id>.<domaine>` ([index.ts:553](https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/packages/js-sdk/src/sandbox/index.ts#L553)) |
+| Templates | `image` et `runtime` acceptés ; `defaultImageForRuntime` renvoie `node:20-alpine` & co. ([http.go:622-633](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L622)) mais **le worker ne reçoit jamais l'image à booter** : `CreateSandbox` du worker ne transmet que l'id et la taille ([sandbox.go:26-33](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/sandbox.go#L26)). Le MCP l'avoue : « every sandbox boots the same root filesystem » ([tools.go:17](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/tools.go#L17)) | gabarits construits, versionnés, étiquetés ([6648](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/spec/openapi.yml#L6648)) |
+| Métriques, logs | non | oui ([5771](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/spec/openapi.yml#L5771), [5945](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/spec/openapi.yml#L5945)) |
+| Pagination, filtres | non : `GET /api/sandboxes` renvoie tout | oui (`/v2/sandboxes`) |
+
+**Format des erreurs** : texte brut via `http.Error` ([http.go:104](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L104) et partout). Le paquet `httputil` (JSON `{"error": ...}`) existe mais **n'est utilisé par aucun handler** **[code]** : `grep` ne trouve aucun import de `httputil` dans `internal/packages/orchestrator`. Le client MCP le sait et fait avec du texte ([client.go:31](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/client.go#L31)).
+
+**Codes de retour utiles à connaître** : `201` création ; `503` + `Retry-After: 30` cluster plein ; `503` aucun worker enregistré ([http.go:141-144](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L141)) ; `502` création échouée ; `404` aussi pour la sandbox d'un autre utilisateur (ne confirme pas l'existence, bon réflexe, [http.go:343-348](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L343)) ; exec : 400 / 404 / 503 / 504 / 500 ([http.go:602-620](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L602)).
+
+**Délais** :
+
+| Appel | Borne | Source |
+|---|---|---|
+| lecture des en-têtes HTTP | 5 s | [main.go:65](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/api/main.go#L65) ; **ni** `ReadTimeout`, **ni** `WriteTimeout`, **ni** `IdleTimeout` |
+| `POST /sandboxes` | **aucune** : attend jusqu'à la fin du job (jusqu'à 5 tentatives de 80 s + backoff, soit ~4,5 min **[déduction]**) ou le départ du client | [http.go:243-288](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L243) |
+| `exec` | 4 min, fixées dans le runtime, non réglables par requête | [client.go:82](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/client.go#L82), [client.go:362](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/client.go#L362) |
+| liste des sandboxes | 3 s par worker | [http.go:29](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L29) |
+
+Incohérence à corriger : `Config.SandboxWaitTimeout` est documentée comme « le défaut de 45 secondes du handler de création » mais **aucun code ne la lit** ([config.go:21-23](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/config.go#L21), `grep SandboxWaitTimeout` : une seule occurrence). Le commentaire de la politique de retry parle d'une « fenêtre HTTP de 45 s » ([retry_policy.go:10](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/retry_policy.go#L10)) et le MCP annonce « up to about 45 s » ([tools.go:96](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/tools.go#L96)). Cette fenêtre n'existe pas ; la 45 s est celle d'un seul appel gRPC `CreateSandbox`.
+
+**`GET /api/sandboxes` ne lit pas la base** : il interroge **chaque worker actif** (3 s) et fait un `GetByID` par sandbox listée ([http.go:354-422](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L354)). Conséquences **[code]** : (1) les sandboxes d'un worker injoignable disparaissent de la liste ; (2) une sandbox `pending`/`scheduling` ou terminée n'apparaît pas ; (3) coût N+1 ; (4) la méthode `ListByUserID`, qui ferait cela en une requête, existe et **n'est appelée nulle part** ([repository_postgres.go:115](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_postgres.go#L115)). Le MCP documente le contournement : « List ... that are running on a worker » ([tools.go:68](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/tools.go#L68)) et propose `get_sandbox` pour tout statut.
+
+**Délai de bootstrap** : le MCP dit qu'une sandbox est `running` quelques secondes avant que l'agent réponde, d'où un `503` à retenter ([tools.go:60-63](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/tools.go#L60)). C'est un trou de **readiness** : « running » signifie « Firecracker tourne », pas « l'agent répond ». E2B attend envd avant de répondre.
+
+## 8. Authentification et sessions
+
+- Inscription ouverte à tous : une adresse contenant `@` et 8 caractères suffisent ([auth_http.go:53-58](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/auth_http.go#L53)). Aucune vérification d'email, limite de débit ni quota derrière.
+- Jeton de session : 32 octets aléatoires, hex ([service.go:148-154](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/auth/service.go#L148)), bon. Stocké **en clair** comme clé primaire ([repository_postgres.go:71-79](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/auth/repository_postgres.go#L71)) : une fuite de la base (sauvegarde, dump) donne tous les accès. Stocker `sha256(jeton)` suffit puisque le jeton est déjà aléatoire.
+- `Authenticate` : `GetSession` puis `GetUserByID`, deux allers-retours par requête ([service.go:74-83](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/auth/service.go#L74)) ; une jointure suffirait. Pas de purge des sessions expirées.
+- La connexion renvoie `ErrInvalidCreds` sans calcul bcrypt si l'email n'existe pas ([service.go:51-57](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/auth/service.go#L51)) : fuite par chronométrage, mais l'inscription répond déjà « email already registered » (409), donc rien de plus à protéger tant que l'inscription est ouverte.
+- **Mot de passe de plus de 72 octets : `500 signup failed`** au lieu d'un `400`. `bcrypt.GenerateFromPassword` renvoie `ErrPasswordTooLong` (`bcrypt.go:96-97` de `x/crypto` v0.58.0, appelé en [service.go:27](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/auth/service.go#L27)) que le handler classe en erreur interne ([auth_http.go:68-70](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/auth_http.go#L68)). **[code]**, comportement lu dans `golang.org/x/crypto@v0.58.0/bcrypt/bcrypt.go:85-97` ; non exécuté.
+- CORS : toutes origines, sans cookies ([app.go:35-42](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/app.go#L35)) ; correct avec un Bearer. Le front garde le jeton dans `localStorage` ([AuthContext.tsx:8](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/web/src/auth/AuthContext.tsx#L8)) : exposé au XSS, acceptable pour un tableau de bord sans HTML tiers.
+- Autorisation : chaque handler vérifie `sbx.UserID == user.ID` et répond 404 sinon ([http.go:345](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L345), [405](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L405), [451](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L451), [545](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L545)). Répété quatre fois à la main : un handler oublié serait un IDOR. À factoriser en middleware ou en méthode du dépôt (`GetOwned(id, user)`).
+
+## 9. Serveur MCP (`cmd/mcp`)
+
+Transport stdio, SDK `modelcontextprotocol/go-sdk` 1.9.1 ([main.go:23](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/main.go#L23)). C'est un **client de l'API HTTP**, jamais de la base : bon découpage. Config par variables d'environnement, reconnexion automatique sur 401 ([client.go:118-136](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/client.go#L118)). Cinq outils ([tools.go:66-136](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/tools.go#L66)) :
+
+| Outil | Remarque |
+|---|---|
+| `list_sandboxes` | ne montre que les sandboxes vues par un worker (voir 7) |
+| `get_sandbox` | tout statut |
+| `create_sandbox` | bloque jusqu'à `running` |
+| `delete_sandbox` | asynchrone, idempotent |
+| `exec_command` | argv sans shell, sortie complète en une fois, 4 min max |
+
+Les annotations (`ReadOnlyHint`, `DestructiveHint`, `IdempotentHint`) sont posées avec soin, et les messages d'erreur disent quoi faire (« retry in a few seconds »). C'est mieux fait que bien des serveurs MCP.
+
+**Ce qu'il manque à un agent de développement** (Claude Code, Codex) pour travailler dans la sandbox, ordre de valeur décroissante :
+
+1. **Lire et écrire des fichiers** (`read_file`, `write_file`, `list_dir`) sans passer par `sh -c "cat <<EOF"`. Aujourd'hui l'écriture d'un fichier binaire ou de plus de quelques Mio passe par exec et son encodage. E2B a une API fichiers dédiée dans envd.
+2. **Prolonger la durée de vie** (`set_timeout`) : un agent qui travaille 2 h sur 1 h de TTL perd tout son état.
+3. **Processus longs en arrière-plan** : lancer un serveur de dev, lire ses logs, l'arrêter. Aujourd'hui `exec` bloque jusqu'à la fin ou 4 min.
+4. **Sortie en flux** pour que l'agent voie une commande lente avancer, et pour dépasser la limite de 4 Mio (voir 11).
+5. **URL de prévisualisation** d'un port (dépend du réseau).
+6. **Pause / reprise** (dépend des snapshots).
+7. **Cloner un dépôt Git, installer des paquets** : dépend d'un accès Internet sortant, donc du réseau.
+
+Le coût d'un outil MCP en jetons compte pour les agents : 5 outils, c'est peu. Garder le serveur petit est un avantage à conserver.
+
+## 10. Front (`web/`)
+
+React + Vite, `react-router-dom`, 4 pages (`Login`, `Signup`, `Dashboard`, route par défaut). Le `Dashboard` ([Dashboard.tsx](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/web/src/pages/Dashboard.tsx)) liste, crée, supprime. Pas d'exec, de terminal, de logs, de rafraîchissement automatique. Le menu `runtime` (node/python/go, ligne 5) crée des sandboxes **identiques** (voir 7). La création est un appel bloquant sans barre de progression. Utile comme vitrine de portfolio ; pas un produit. À ne pas priorité tant que le MCP et l'API manquent de fonctions : une page de statut des workers (capacité, heartbeats) apporterait plus de crédibilité qu'un terminal.
+
+## 11. Vrais défauts et risques, avec preuve
+
+Classés par gravité pour un projet « pour des agents de dev ».
+
+### D1. Une sortie d'exec de plus de 4 Mio donne `500` alors que la commande a tourné
+
+- Le worker accumule stdout et stderr en mémoire sans limite ([client.go:396-399](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/client.go#L396)) et les renvoie en **un seul message** gRPC ([grpc_client.go:133-139](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/grpc_client.go#L133)).
+- La connexion de l'orchestrateur vers le worker ne règle pas `MaxCallRecvMsgSize` ([worker_pool.go:83-94](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/worker_pool.go#L83)) ; la valeur par défaut de gRPC est 4 Mio (`clientconn.go:139` de gRPC v1.79.1, la version de `go.mod` de fire2).
+- **[mesure locale]** : un serveur gRPC qui renvoie 5 Mio à un client gRPC v1.79.1 par défaut échoue avec `ResourceExhausted: received message larger than max (5242885 vs. 4194304)`. Le `default` de `execHTTPError` ([http.go:617-618](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L617)) le transforme en `500 failed to execute command in sandbox`.
+- Effet : `npm test` verbeux, `git log`, `cat` d'un gros fichier : l'agent voit une erreur sans sortie, et la commande a bien eu ses effets de bord. Correction immédiate : plafonner la sortie côté agent (tronquer avec une marque) ; correction réelle : le streaming (voir 12).
+
+### D2. Le délai d'exec ne tue pas les processus enfants
+
+- L'agent lance `exec.CommandContext` avec stdout/stderr en `io.Writer` ([service.go:45-49](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/agent/service.go#L45)), sans `cmd.WaitDelay` ni groupe de processus (`grep WaitDelay|Setpgid` : aucun résultat dans `cmd` et `internal`, sauf `Setsid` du shim).
+- **[mesure locale]** : `sh -c "sleep 5; echo done"` avec un contexte de 1 s : `Run()` ne rend la main qu'après **5 s**, parce que l'enfant `sleep` garde le tube ouvert (Go 1.27.4). Le processus tué est `sh` seulement.
+- Effet : après le délai de 4 min ou le départ du client, la commande **continue de tourner dans la VM**, consomme sa place, et le gestionnaire de l'agent reste bloqué jusqu'à la fin de l'enfant. Un `sh -c "npm run dev"` mal arrêté survit à l'appel qui l'a lancé. Correction : `Setpgid`, tuer `-pgid`, `WaitDelay`.
+
+### D3. Aucune borne sur l'usage par utilisateur
+
+Inscription ouverte (section 8), pas de quota de sandboxes, TTL libre (`ttl` accepte n'importe quel entier positif, [http.go:121-123](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L121)). **[déduction]** : un seul compte peut remplir toutes les places de la flotte pendant un an avec une boucle de `POST`. Pour un projet public gratuit c'est le premier risque d'exploitation. Minimum : N sandboxes actives par compte, TTL maximal, limite de débit sur `/auth/*` et `POST /sandboxes`, inscription par invitation ou fermée par une variable d'environnement.
+
+### D4. gRPC sans authentification, avec repli sur « écouter partout »
+
+- Le worker tourne en root et son gRPC n'est pas authentifié ; le code le reconnaît ([grpc_client.go:33-36](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/grpc_client.go#L33)).
+- Si la découverte de l'adresse Tailscale échoue, le worker retombe sur `grpcBindHost == ""`, donc **toutes les interfaces** ([main.go worker:51-69](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/worker/main.go#L51)). Même repli côté orchestrateur ([config.go:87-96](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/config.go#L87)). La protection repose entièrement sur le tailnet et sur un avertissement dans un journal.
+- `RegisterWorker` et `ReportWorkerHeartbeat` ne vérifient aucune identité ([event_grpc.go:124-134](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/event_grpc.go#L124)) et l'orchestrateur **se connecte à l'adresse que le worker annonce** ([create_sandbox_worker.go:264](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/create_sandbox_worker.go#L264)). Tout hôte joignable sur le port 7001 peut s'inscrire comme worker, recevoir les créations (donc l'`id` et la taille) et les `exec` des utilisateurs (donc leurs commandes et variables d'environnement). **[déduction]** de la lecture ; non exploité.
+- Ce risque est **faible aujourd'hui** (un tailnet privé, une personne) et **bloquant** dès qu'on ouvre le projet à d'autres hôtes ou qu'on ajoute un proxy public (étape réseau). Correction proportionnée : un secret partagé par worker en métadonnée gRPC vérifié par un intercepteur (quelques dizaines de lignes), puis mTLS si la flotte s'agrandit ; et **refuser de démarrer** au lieu de se replier sur `0.0.0.0`.
+
+### D5. Les délais annoncés ne correspondent pas au code (création)
+
+Voir section 7 : aucune fenêtre HTTP de 45 s, `SandboxWaitTimeout` morte. Le client qui coupe à 45 s laisse la sandbox se créer sans que l'API s'en aperçoive (`r.Context().Done()` renvoie sans rien nettoyer, [http.go:245-247](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L245)) : la sandbox sera créée, orpheline pour l'utilisateur, et ne sera retirée qu'à la fin de son TTL (1 h par défaut). **[déduction]** : l'agent doit donc relire `GET` avant de recréer ; sinon il double sa consommation de places.
+
+### D6. Plusieurs instances d'API : la création peut ne jamais répondre
+
+Le handler attend un signal **local au processus** (`createDone`, [create_outcome.go:24-46](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/create_outcome.go#L24)) ou l'abonnement River, qui n'émet que les événements « qui surviennent dans le client » ([doc de `Subscribe`, River v0.37.1](https://github.com/riverqueue/river/blob/v0.37.1/client.go#L1241)). Si une deuxième instance d'API exécute le job, la première ne reçoit **rien** et attend le départ du client. Le code le dit en commentaire (« one process is what the handler already needed »). Sans effet avec une seule API ; **à lever avant** toute haute disponibilité de l'API (interroger la ligne de la sandbox, ou `LISTEN/NOTIFY`).
+
+### D7. Mineurs
+
+- `exec` déréférence `*sandbox.WorkerID` sans test ([http.go:555](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L555)) : impossible via l'API (une sandbox `running` a un worker), mais un `UPDATE` manuel panique ; `Recoverer` de Chi l'attrape.
+- Corps JSON non borné : `json.NewDecoder(r.Body)` sans `http.MaxBytesReader` ([http.go:109](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L109), [518](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L518), [auth_http.go:108](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/auth_http.go#L108)), et `argv`/`env` d'exec sans limite de taille ni de nombre.
+- Double comptage d'authentification à chaque requête (deux requêtes SQL, section 8).
+- `middleware.Logger` de Chi écrit du texte, à côté des journaux JSON de `slog` ([app.go:28](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/app.go#L28), [logging.go:20-30](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/logging/logging.go#L20)).
+- `FIRE2_API_URL` du MCP pointe par défaut sur une instance publique précise ([main.go MCP:26](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/main.go#L26)) : un utilisateur qui oublie de la changer envoie son jeton ou son mot de passe à cette instance. À remplacer par une erreur explicite (« FIRE2_API_URL requis »). **[code]** (je n'ai contacté aucune instance).
+- Paramètres `limit` : `GET /api/sandboxes` sans pagination ; avec les corrections de la section 7 il faudra en ajouter une.
+
+## 12. Ce qui est au niveau d'E2B ou mieux, ce qui manque
+
+| Domaine | Verdict | Détail |
+|---|---|---|
+| Cohérence base / machines | **meilleur ou égal** | fencing, inventaire, liveness sur horloge du worker, scénarios de dérive reproductibles |
+| Création idempotente et reprise | **égal** | job rejouable, `Create` idempotent côté worker |
+| Observabilité de latence | **bon** | `Server-Timing` sur chaque route, étapes du worker renvoyées en trailer gRPC ([timing_http.go:26-42](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/timing_http.go#L26), [grpc_client.go:172-194](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/grpc_client.go#L172)) : idée à garder |
+| Installation | **meilleur** | un binaire API + un binaire worker + Postgres, Ansible ; E2B se déploie avec Nomad, Consul, Redis, ClickHouse, GCP/AWS |
+| Placement | inférieur | places fixes, pas d'affinité, pas de drain |
+| Auth / clés / quotas / équipes | très inférieur | voir 7 et 11 |
+| Templates | absent | `image` ignorée |
+| Fichiers, streaming, processus longs | absent | seul `exec` tamponné |
+| Ports / proxy / réseau | absent | netns avec `lo` seulement |
+| Pause, snapshots, fork | absent | |
+| Métriques, logs de sandbox | absent | |
+
+## 13. Ce qui bloquera le réseau
+
+Constats, pour contester ou confirmer l'ordre « réseau, puis snapshots » :
+
+1. **Il n'y a pas de plan de données.** Tout le trafic entre orchestrateur et worker est gRPC unaire. Exposer un port d'une VM (`https://<port>-<id>.domaine`) exige un proxy HTTP/WebSocket qui, pour un nom d'hôte donné, trouve le worker de la sandbox (`sandboxes.worker_id` + `worker.address`, ce que la base sait déjà) et relaie vers l'IP de la VM. Ce proxy est un **nouveau composant** (ou un nouveau chemin dans l'API) ; il ne s'ajoute pas par une RPC de plus. Question de conception : le proxy tourne-t-il sur l'API (un point d'entrée, tout transite par l'API) ou sur chaque worker (le DNS pointe vers le bon worker) ?
+2. **L'authentification entre composants (D4) devient obligatoire** : un proxy public qui joint un gRPC sans identité est une porte ouverte.
+3. **Le contrat `CreateSandboxRequest`** n'a aucun champ de réseau ([worker.proto:29-38](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/proto/worker/v1/worker.proto#L29)) ; ajouter des champs est compatible protobuf (numéros réservés déjà gérés dans `orchestrator.proto`). Il faut décider : qui alloue l'IP de la VM (le worker, localement) et que montre l'API (`GET` renvoie quoi pour un port ?).
+4. **Les champs `port` et `preview_url` existent déjà** en base et dans l'API, avec une valeur aléatoire sans effet ([http.go:635-637](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L635)). Décider si on les garde (compatibilité) ou on les retire : un champ qui ment est pire qu'un champ absent.
+5. **Capacité** : le modèle « une place = 1 vCPU / 256 Mio » ne dépend pas du réseau ; rien à changer, tant que les tailles restent fixes.
+6. **Sortie Internet (NAT)** : purement du ressort du worker (netns, nftables). L'orchestrateur n'a qu'un paramètre à transporter (`allow_internet_access`, comme [openapi.yml:1443](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/spec/openapi.yml#L1443)).
+7. **Les URL de prévisualisation vont avec le TTL** : sans `set_timeout`, un serveur de dev exposé meurt à l'heure pile.
+
+## 14. Ce qui bloquera les snapshots
+
+Notions à maîtriser **avant** d'écrire du code (l'auteur code cette étape lui-même : voici les questions, pas les réponses).
+
+**A. Où vit un snapshot ?** Un snapshot Firecracker, ce sont deux fichiers (état de la machine, mémoire) plus l'état du disque. Aujourd'hui le disque est un volume dm-thin **local au worker** (voir `docs/ARCHITECTURE.md`). Donc : (1) un snapshot est lié à un worker tant qu'on ne le déplace pas ; (2) il occupe de la place disque que `capacity` ne compte pas ; (3) la reprise sur un autre worker suppose un stockage partagé ou une copie. La base ne sait aujourd'hui rien d'un objet « snapshot » : seulement `sandboxes.worker_id`. Question : quelle table, quelles colonnes (identifiant, sandbox d'origine, worker, emplacement, taille, état, date), et qui possède la ligne (l'orchestrateur, jamais le worker) ?
+
+**B. Affinité.** Si le snapshot est local, `AssignWorker` ne doit plus tirer au hasard : la reprise **doit** viser le worker qui détient les fichiers, donc l'ordonnanceur a besoin d'un paramètre « worker imposé » et d'une réponse claire quand ce worker est plein ou perdu (attendre ? échouer ? restaurer ailleurs si une copie existe ?). Dans le code actuel, `stepAssign` saute le choix si `worker_id` est déjà posé ([create_sandbox_worker.go:192-195](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/create_sandbox_worker.go#L192)) : il existe un point d'accroche, mais il est pensé pour la reprise d'une création interrompue.
+
+**C. États `paused`, `pausing`, `resuming`.** Chaque règle existante suppose une VM vivante pour tout statut actif. Regarder, une par une, les endroits qui écrivent la liste en dur `assigned|starting|running` :
+
+| Où | Question à se poser |
+|---|---|
+| liveness ([repository_reconcile.go:113](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_reconcile.go#L113)) | une sandbox en pause n'est plus listée par le worker : que doit-il se passer ? |
+| inventaire « perdues » ([repository_reconcile.go:143](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_reconcile.go#L143)) | idem au redémarrage du worker |
+| comptage des places ([repository_postgres.go:205](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_postgres.go#L205)) | une sandbox en pause occupe-t-elle une place ? (RAM non, disque oui) |
+| TTL ([repository_reconcile.go:80](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_reconcile.go#L80)) | le temps passé en pause compte-t-il ? E2B a une durée de rétention de pause séparée ([openapi.yml:6388](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/spec/openapi.yml#L6388)) |
+| `DELETE` ([http.go:477-479](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L477)) | supprimer une sandbox en pause : où est la VM à retirer ? |
+| `settled` / `movedUnder` | un job de création est-il concerné par `paused` ? |
+
+**D. Ne pas confondre deux « pause ».** `SANDBOX_STATE_PAUSED` existe déjà dans le protocole : c'est l'état « Paused » de **Firecracker** pour une VM vivante mais figée ([runtime/state.go:53-54](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/state.go#L53)), traité comme `Live` par l'inventaire ([event_grpc.go:316](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/event_grpc.go#L316)). Une pause **sur disque** n'est pas cet état. Choisir des noms distincts évite des bugs de confusion.
+
+**E. Fencing et snapshots.** Un worker qui redémarre prend un nouveau jeton et la première réconciliation déclare « perdues » les sandboxes non listées. Un snapshot sur disque doit survivre à cela : il faut donc que l'inventaire (ou un second canal) liste aussi les snapshots que le worker détient, sinon on obtient l'équivalent des orphelins pour des fichiers.
+
+**F. Idempotence de l'opération.** `pause` et `resume` sont des commandes longues qui peuvent être interrompues à tout moment. Le modèle actuel (un job River, une étape par tentative, statut écrit après succès) s'applique tel quel **si** chaque étape est rejouable. Réfléchir à ce qui se passe si le worker a fini d'écrire les fichiers mais que la réponse est perdue (cf. scénario C1 pour le cas de la création).
+
+**G. Fork.** E2B a `fork` ([openapi.yml:6123](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/spec/openapi.yml#L6123)). Plusieurs sandboxes issues d'un snapshot partagent des pages mémoire (copy-on-write) : cela relève de la mécanique du worker, pas de l'orchestrateur, mais le modèle de données doit permettre qu'un snapshot ait **plusieurs** sandboxes filles.
+
+**Condition préalable côté API : le TTL.** Sans `set_timeout`, pause et reprise n'ont pas de sens (quand expire une sandbox reprise ?). Faire `POST /{id}/timeout` **avant** les snapshots, avec une colonne `expires_at` plutôt que `created_at + ttl`. C'est un petit changement (une migration, un handler, une requête de réapeur à adapter) qui sert immédiatement aux agents.
+
+## 15. Conclusion pour la roadmap (à reprendre dans `ROADMAP.md`)
+
+| Priorité | Action | Pourquoi | Preuve de réussite |
+|---|---|---|---|
+| 1 | plafonner la sortie d'exec et tuer l'arbre de processus (D1, D2) | défaut visible dès le premier usage par un agent | un test d'intégration : sortie de 6 Mio puis `sh -c "sleep 60; echo x"` avec délai de 2 s, aucun processus restant |
+| 2 | clés d'API + quotas + inscription contrôlée (D3) | sans cela, impossible de l'ouvrir à d'autres | un compte ne dépasse pas N sandboxes, 429 au-delà |
+| 3 | authentifier orchestrateur/worker, refuser de démarrer sans adresse privée (D4) | pré-requis du réseau | un worker sans secret est refusé ; test de dérive B3 reste vert |
+| 4 | `POST /{id}/timeout` + `expires_at` | pré-requis des snapshots et utile aux agents | prolonger puis vérifier que le réapeur ne tue pas |
+| 5 | `GET` liste depuis la base (`ListByUserID`), pagination, erreurs JSON | cohérence de l'API | la liste montre `pending` et `failed` |
+| 6 | réseau : proxy + `allow_internet_access` | étape prévue par l'auteur | un serveur lancé dans la VM atteint depuis l'extérieur |
+| 7 | snapshots (étapes en section 14) | étape prévue par l'auteur, codée par lui | pause, redémarrage du worker, reprise : état intact |
+
+**Verdict sur l'ordre réseau puis snapshots** : il tient, avec deux nuances. (a) Le TTL prolongeable passe **avant** les snapshots, pas après. (b) Le réseau a un pré-requis d'authentification (D4) que l'auteur n'a pas listé, et la fonction « fichiers + exec en flux » apporte plus à un agent de dev qu'un snapshot : à placer entre les deux si l'objectif est l'usage par Claude Code. **[déduction]** ; la comparaison des besoins des agents est traitée dans les autres documents de la recherche.
+
+**À copier d'E2B** : clé d'API par en-tête `X-API-Key`, `set_timeout` qui repart de « maintenant », hôte `<port>-<id>.domaine`, attendre l'agent avant de dire « running ».
+
+**À simplifier** : une seule table de statuts et un job par opération (déjà fait), pas de cache en mémoire côté API, Postgres seul.
+
+**À ne pas copier** : Redis et cache d'état en mémoire du plan de contrôle (fire2 a mieux avec Postgres seul et le fencing), ClickHouse et télémétrie d'équipe, routes `unstable/admin/management`, modèle d'équipes et de projets, tarification, autoscaling cloud.
+
+## Incertitudes
+
+- Je n'ai pas lu le code de synchronisation des nœuds d'E2B pour la comparaison de la cohérence ; l'affirmation « égal sur le fond » est une déduction.
+- River 0.37.1 n'est pas dans le cache local : la portée de `RetryPolicy` est déduite ; la doc de `Subscribe` vient du fichier `client.go` de la v0.37.1 lu sur GitHub.
+- D1 et D2 sont reproduits **sans VM** (gRPC v1.79.1 et Go 1.27.4 en local) : la mécanique est la même, mais je n'ai pas lancé l'agent réel dans une microVM Firecracker (`/dev/kvm` absent).
+- Je n'ai pas exécuté `test/divergence` (il demande Docker et plusieurs minutes) : j'ai lu ses résultats dans `docs/state-divergence.md`.
+- Les instances de production n'ont pas été contactées ; les adresses par défaut vues dans le code ne servent qu'à décrire un risque de configuration.
+- Les noms de lignes pour `bcrypt.go` renvoient au module de `golang.org/x/crypto` v0.58.0 du cache local, pas à un lien permanent GitHub.
+
+## Sources
+
+fire2 (`3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7`) : fichiers cités ci-dessus, en particulier `internal/packages/orchestrator/{http,create_sandbox_worker,scheduler,event_grpc,reap_sandbox,cleanup_sandbox_worker,create_outcome}.go`, `internal/packages/sandbox/{repository_postgres,repository_reconcile}.go`, `internal/packages/worker/{repository,monitoring,heartbeat,grpc_client}.go`, `internal/packages/auth/*.go`, `internal/app/*.go`, `cmd/{api,mcp,worker}/*.go`, `docs/state-divergence.md`.
+
+E2B : [spec/openapi.yml](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/spec/openapi.yml), [placement_best_of_K.go](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/api/internal/orchestrator/placement/placement_best_of_K.go) (`e2b-dev/infra`, `17530141eaf09b873dd3fe0707398891fb44c063`) ; [js-sdk `getHost`](https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/packages/js-sdk/src/sandbox/index.ts#L553) (`e2b-dev/E2B`, `3740c6686fa2710fba329972d697659077358537`).
+
+River v0.37.1 : [client.go, `Subscribe`](https://github.com/riverqueue/river/blob/v0.37.1/client.go#L1241), lu le 2026-12-23. gRPC v1.79.1 : `clientconn.go:139` (`defaultClientMaxReceiveMessageSize = 1024 * 1024 * 4`). `golang.org/x/crypto` v0.58.0 : `bcrypt/bcrypt.go:85-97`.
+
+Mesures locales (sans VM, Go 1.27.4, gRPC v1.79.1) : serveur gRPC répondant 5 Mio vers un client par défaut : `ResourceExhausted ... (5242885 vs. 4194304)` ; `exec.CommandContext` avec délai de 1 s sur `sh -c "sleep 5; echo done"` : retour après 5 s.
