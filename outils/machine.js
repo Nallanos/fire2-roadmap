@@ -5,7 +5,7 @@ window.FIRE2_MACHINE = (() => {
 'use strict';
 
 const D = window.FIRE2_DONNEES;
-const L = 1240, H = 890, SOL = 700;
+const L = 1240, H = 872, SOL = 700;
 
 /* ---------- plan des salles : [id, nom, x, y, l, h, icône, existe déjà dans fire2] ---------- */
 const SALLES = [
@@ -185,7 +185,7 @@ const STYLE = `
 function salleSVG(s) {
   const ts = tachesDe.get(s.id), bas = s.h < 80, e = bas ? 26 : 34;
   const lampes = ts.map((t, i) => {
-    const parLigne = s.l < 110 ? 4 : 6, r = Math.floor(i / parLigne), c = i % parLigne;
+    const parLigne = Math.min(8, Math.floor((s.l - 32 - e) / 13) + 1), r = Math.floor(i / parLigne), c = i % parLigne;
     return `<rect class="lampe" data-tache="${t.id}" x="${s.x + s.l - 18 - c * 13}" y="${s.y + 10 + r * 16}" width="9" height="12" rx="1.5"/>`;
   }).join('');
   const texte = s.lignes.map((x, i) => `<text class="nom" x="${s.x + 11}" y="${s.y + s.h - 12 - (s.lignes.length - 1 - i) * 17}">${echap(x)}</text>`).join('');
@@ -247,11 +247,11 @@ function svgComplet() {
 function monter(el, options) {
   racine = el; choisir = options.choisir; premier = true;
   el.innerHTML = `${svgComplet()}
-    <div class="mach-outils"><button type="button" data-machine="tout" hidden>Voir toute la machine</button><button type="button" data-machine="rejouer" hidden>Faire tourner</button></div>
-    <div id="legende" aria-hidden="true">
+    <div class="mach-barre"><div id="legende" aria-hidden="true">
       <span><svg viewBox="0 0 20 13"><rect x="1" y="1" width="18" height="11" rx="2" fill="#112e31" stroke="#5f8f8c" stroke-dasharray="3 3"/></svg>à construire</span>
       <span><svg viewBox="0 0 20 13"><rect x="1" y="1" width="18" height="11" rx="2" fill="#1b3f42" stroke="#6f9f9b"/></svg>existe, sans preuve</span>
       <span><svg viewBox="0 0 20 13"><rect x="1" y="1" width="18" height="11" rx="2" fill="#ffcf4a"/></svg>prouvé</span></div>
+    <div class="mach-outils"><button type="button" data-machine="tout" hidden>Voir toute la machine</button><button type="button" data-machine="rejouer" hidden>Faire tourner</button></div></div>
     <div id="bulle" hidden></div>`;
   svg = el.querySelector('svg');
   vueActuelle = [0, 0, L, H];
@@ -374,6 +374,9 @@ function cadrer(e, calme) {
     if (s) salles = [s];
   }
   const nouvelle = salles.length ? boite(salles, petit) : [0, 0, L, H];
+  allerVers(nouvelle, calme);
+}
+function allerVers(nouvelle, calme) {
   if (nouvelle.join() === cible.join() && !premier) return;
   cible = nouvelle;
   const depart = [...vueActuelle];
@@ -394,8 +397,10 @@ function boite(salles, petit) {
   let l = Math.max(...salles.map(s => s.x + s.l)) + m - x, h = Math.max(...salles.map(s => s.y + s.h)) + m - y;
   const min = petit ? 430 : 640;
   if (l < min) { x -= (min - l) / 2; l = min; }
-  if (l > L * 0.92 && h > H * 0.8) return [0, 0, L, H];
-  return [x, y, Math.min(l, L + 2 * m), h];
+  const format = svg.clientWidth / Math.max(1, svg.clientHeight) || L / H;
+  if (l / h < format) { x -= (h * format - l) / 2; l = h * format; } else { y -= (l / format - h) / 2; h = l / format; }
+  if (l > L * 0.92) return [0, 0, L, H];
+  return [Math.min(Math.max(x, -m / 2), L + m / 2 - l), Math.min(Math.max(y, 0), Math.max(0, H - h)), l, h];
 }
 
 /* Une preuve vient d'être acceptée : la lampe s'allume et éclaire autour d'elle. */
@@ -410,12 +415,12 @@ function eclat(id) {
 
 /* ---------- vie de la machine ---------- */
 
-function voyage(idTuyau, delai, sorte, duree = 1300) {
+function voyage(idTuyau, delai, sorte, lenteur) {
   const p = svg.querySelector(`#tuyau-${idTuyau}`); if (!p) return;
   const long = p.getTotalLength(), c = document.createElementNS(NS, 'circle');
-  c.setAttribute('r', 6.500); c.setAttribute('fill', sorte === 'refus' ? '#ff7a59' : '#ffe9a8'); c.setAttribute('opacity', 0);
+  c.setAttribute('r', 7.500); c.setAttribute('stroke', sorte === 'refus' ? '#ff7a59' : '#ffcf4a'); c.setAttribute('stroke-opacity', .35); c.setAttribute('stroke-width', 9); c.setAttribute('fill', sorte === 'refus' ? '#ff7a59' : '#ffe9a8'); c.setAttribute('opacity', 0);
   svg.querySelector('#vifs').append(c);
-  const t0 = performance.now() + delai, d = Math.max(420, Math.min(duree, long * 2.600));
+  const t0 = performance.now() + delai, d = Math.max(420, Math.min(1300, long * 2.600)) * lenteur;
   const pas = t => {
     if (!c.isConnected) return;
     const k = (t - t0) / d;
@@ -430,9 +435,9 @@ function voyage(idTuyau, delai, sorte, duree = 1300) {
   requestAnimationFrame(pas);
 }
 
-function jouer(nom) {
+function jouer(nom, lenteur = 1) {
   if (!SCENES[nom]) return;
-  for (const [t, delai, sorte] of SCENES[nom]) voyage(t, delai, sorte);
+  for (const [t, delai, sorte] of SCENES[nom]) voyage(t, delai * lenteur, sorte, lenteur);
   if (nom === 'gel') geler();
   if (nom === 'clones') jumelles();
 }
@@ -446,16 +451,27 @@ function jumelles() {
   [...g.children].forEach((r, i) => r.animate([{ opacity: 0 }, { opacity: .8, offset: .3 }, { opacity: 0 }], { duration: 2400, delay: i * 220, fill: 'both' }));
 }
 
+/* À la demande : trois passages, au ralenti, cadrés sur les pièces que la scène traverse. */
+const LENTEUR = 1.600;
+let minuterie = 0, reprise = 0;
 function scene(etape) {
   const nom = etapeParId.get(etape)?.scene;
   if (!nom || dernier?.calme || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  jouer(nom);
+  const vues = new Set(SCENES[nom].flatMap(([t]) => TUYAUX.find(x => x[0] === t).slice(1, 3)));
+  if (nom === 'gel' || nom === 'clones') for (const s of SALLES) if (s.id.startsWith('v.')) vues.add(s.id);
+  allerVers(boite([...vues].map(p => parSalle.get(p)), racine.clientWidth < 620), false);
+  racine.querySelector('[data-machine=tout]').hidden = vueActuelleEstTout();
+  clearInterval(minuterie); clearTimeout(reprise);
+  const duree = 1700 * LENTEUR + LENTEUR * Math.max(...SCENES[nom].map(x => x[1]));
+  let n = 0;
+  const encore = () => { if (!svg.isConnected || n++ === 3) { if (svg.isConnected) ambiance(dernier, false); return; } jouer(nom, LENTEUR); reprise = setTimeout(encore, duree); };
+  reprise = setTimeout(encore, 500);
 }
 
 /* Les étapes finies vivent toutes seules, à tour de rôle, rarement. */
-let tour = 0, minuterie = 0;
+let tour = 0;
 function ambiance(e, calme) {
-  clearInterval(minuterie);
+  clearInterval(minuterie); clearTimeout(reprise);
   if (calme) { svg.querySelector('#vifs').innerHTML = ''; return; }
   const vivantes = D.etapes.filter(x => e.finies.has(x.id) && x.scene).map(x => x.scene);
   if (!vivantes.length) return;
@@ -480,13 +496,13 @@ function svgHorsPage(mesures) {
 }
 function finaliser(source, mesures) {
   const c = source.cloneNode(true), n = Math.min(mesures.length, 6);
-  c.setAttribute('viewBox', `0 0 ${L} ${H + (n ? 30 : 0)}`); c.setAttribute('width', L);
+  c.setAttribute('viewBox', `0 0 ${L} ${H + (n ? 56 : 0)}`); c.setAttribute('width', L);
   for (const x of c.querySelectorAll('#vifs,#viseur,#jumelles')) x.innerHTML = '';
   for (const x of c.querySelectorAll('[tabindex],[role=button]')) { x.removeAttribute('tabindex'); x.removeAttribute('role'); }
   c.querySelector('style').textContent += 'text{font-family:Archivo,system-ui,sans-serif}';
   if (n) {
     const g = document.createElementNS(NS, 'g');
-    g.innerHTML = mesures.slice(-n).map((m, i) => `<text x="${30 + i * (L - 60) / n}" y="${H - 22}" fill="#eaf3ee" font-size="20" font-weight="650">${echap(m.valeur.toLocaleString('fr-FR'))} ${echap(m.unite)}</text><text x="${30 + i * (L - 60) / n}" y="${H + 2}" fill="#a9c6c1" font-size="13">${echap(m.nom)}</text>`).join('');
+    g.innerHTML = mesures.slice(-n).map((m, i) => `<text x="${30 + i * (L - 60) / n}" y="${H + 20}" fill="#eaf3ee" font-size="20" font-weight="650">${echap(m.valeur.toLocaleString('fr-FR'))} ${echap(m.unite)}</text><text x="${30 + i * (L - 60) / n}" y="${H + 42}" fill="#a9c6c1" font-size="13">${echap(m.nom)}</text>`).join('');
     c.append(g);
   }
   return '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(c);

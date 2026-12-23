@@ -13,7 +13,7 @@ Ce document décrit fire2 tel qu'il serait à la fin de la roadmap, puis justifi
 - Agent : **on étend l'agent maison** (676 lignes aujourd'hui) en gardant les noms du contrat E2B, on ne porte pas `envd` (17 264 lignes, HTTP sur TCP, défauts connus).
 - Entrée par port et multi-machines **sans Redis** : l'état de routage vit dans Postgres, le worker joint l'orchestrateur par une connexion qu'il ouvre lui-même. Les ports entrants sont reportés après les snapshots ; l'architecture les prévoit sans les construire.
 - Snapshots : la fiche décrit les questions (où vit le fichier, quelle affinité, quelle compatibilité) sans y répondre. Postgres est gardé, SQLite n'est pas une option aujourd'hui.
-- Plus d'une roadmap plausible existe (cinq ordres ont été plaidés et notés, 81) : les décisions D1 à D14 ci-dessous sont celles sur lesquelles les juges convergent. Les points où ils divergent sont listés dans « Incertitudes ».
+- Plus d'une roadmap plausible existe (cinq ordres ont été plaidés et notés, 81) : les décisions D1 à D15 ci-dessous sont celles sur lesquelles les juges convergent. Les points où ils divergent sont listés dans « Incertitudes ».
 
 ## 1. Schémas avant et après
 
@@ -90,14 +90,14 @@ Les cinq ordres proposés (réseau puis snapshots pur, socle d'abord, usage d'ab
 | 4 | Firecracker 1.19.x, noyau invité vérifié, image minimale | Avant le premier tap et le premier snapshot |
 | 5 | Essai à la main : un snapshot avec carte réseau, hors du worker | Valide l'hypothèse la plus risquée en quelques heures |
 | 6 | Réseau : netns nommé, constantes, refus par défaut, puis sortie | Avant tout snapshot gardé |
-| 7 | Agent v2 : exec en flux, processus de fond, fichiers | Une connexion vsock ouverte meurt à la reprise |
+| 7 | Agent v2 : exec en flux, processus de fond, fichiers | Une connexion vsock ouverte meurt à la reprise ; transport : D15 |
 | 8 | Image outillée complète, taille variable, recette | L'agent est dans le rootfs ; le snapshot d'or doit porter l'image finale |
 | 9 | Secrets hors VM, minimal | Un snapshot copie toute la mémoire |
 | 10 | Jalon installable (v0.1.0) | Écrit quand image, agent et réseau ont leur forme |
 | 11 à 14 | Disque seul, pause/reprise, clones, orchestrateur et MCP | L'auteur code ; voir D11 |
 | 15 | Enrôlement à usage unique, tunnel sortant | Consomme tout le reste sans le rouvrir |
 
-Les heures varient selon les juges et aucune n'est mesurée : pas de KVM ici **[incertain]**. 81 compte 217 h nominales pour les étapes 1 à 14 (233 h avec l'étape 15) et 270 à 330 h réalistes. Au rythme observé de l'auteur (26 jours actifs sur 260, 12 §5), c'est de l'ordre d'un an ou plus de calendrier. Les points d'arrêt cohérents sont après les étapes 3, 9, 10 et 12.
+Les heures varient selon les juges et aucune n'est mesurée : pas de KVM ici **[incertain]**. Le total de référence est celui de `ROADMAP.md` (environ 250 h prévues pour 21 étapes). Calibré sur l'historique réel de fire2 (12 §5.1), il devient **340 à 501 h pour les 21 étapes, 273 à 400 h jusqu'à la v1.0**. Les 217 h et les 270 à 330 h de 81 portent sur sa liste de 15 étapes, numérotée autrement : elles ne s'additionnent pas avec celles de `ROADMAP.md`. À 10 h par mois, la v1.0 prend 27 à 40 mois. Règle d'arrêt : si les étapes 1 à 3 de `ROADMAP.md` prennent plus de 1,5 fois le prévu (plus de 46 h pour 30 h), on s'arrête avant l'étape 4, on recalcule le reste avec le rapport réel/prévu et on retire d'abord les étapes d'après la v1.0, 18 à 21 de `ROADMAP.md`, 19 et 20 en premier (méthode : [12](12-fire2-exploitation.md) §5.1). Les points d'arrêt cohérents sont après les étapes 3, 9, 10 et 12 de la liste de 15 étapes de [81](81-ordre-des-etapes.md), numérotée autrement que `ROADMAP.md` (cumuls de 12 §5.1 : étapes 3, 9, 11, 14 et 17 de `ROADMAP.md`).
 
 ## 3. Fiches de décision
 
@@ -112,7 +112,7 @@ Chaque fiche : contexte, options, choix, conséquences, réversibilité, preuve.
 2. Un tap routé par VM dans le netns de l'hôte : le nom du tap doit être unique, donc le clone ne retrouve pas son tap.
 3. Un netns par VM avec la même IP, MAC et nom de tap partout, et du NAT dans le netns (recette de Firecracker pour les clones, [docs/snapshotting/network-for-clones.md:13-26](https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/snapshotting/network-for-clones.md#L13-L26)).
 
-**Choix.** Option 3. Le netns est créé et nommé **avant** le jailer, passé par `--netns` ; `CLONE_NEWNET` du shim reste comme garde-fou. Un `--netns /proc/self/fd/N` est exclu : le jailer ferme les fd supérieurs ou égaux à 3 avant de lire l'option [30 §en bref, code]. Le tap est persistant et appartient à l'uid **et** au gid de la VM (Firecracker sous jailer ne le crée pas). La config invitée (IP, route) est posée par l'agent ou par la ligne de commande du noyau (`ip=`, comme E2B [22 §2]) ; la MAC vient de la config Firecracker. Le MAC de la passerelle est identique dans tous les slots, sinon une VM reprise reste muette jusqu'à l'expiration de son cache ARP [20 §en bref].
+**Choix.** Option 3. Le netns est créé et nommé **avant** le jailer, passé par `--netns` ; `CLONE_NEWNET` du shim reste (le jailer quitte ce netns anonyme par `setns`, il disparaît ; garder fait échouer fermé un `--netns` oublié ; critère d'essai : [10 §5](10-fire2-worker.md)). Un `--netns /proc/self/fd/N` est exclu : le jailer ferme les fd supérieurs ou égaux à 3 avant de lire l'option [30 §en bref, code]. Le tap est persistant et appartient à l'uid **et** au gid de la VM (Firecracker sous jailer ne le crée pas). La config invitée (IP, route) est posée par l'agent ou par la ligne de commande du noyau (`ip=`, comme E2B [22 §2]) ; la MAC vient de la config Firecracker. Le MAC de la passerelle est identique dans tous les slots, sinon une VM reprise reste muette jusqu'à l'expiration de son cache ARP [20 §en bref].
 
 **Conséquences.**
 - Pour : même schéma pour VM neuve, VM reprise et clone ; l'hôte voit une IP source distincte par VM après NAT.
@@ -122,7 +122,7 @@ Chaque fiche : contexte, options, choix, conséquences, réversibilité, preuve.
 
 **Réversible ?** Non une fois qu'un snapshot gardé existe : le schéma est dans l'état figé. Réversible tant qu'aucun snapshot n'a été pris.
 
-**Preuve.** [20 §1, §8], [30 §5], [31 §8], [E2B slot.go:33-45](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/orchestrator/pkg/sandbox/network/slot.go#L33-L45) **[code]**. Le comportement de `--netns` selon la version de Firecracker n'a pas été exercé ici **[incertain]** : d'où le placement après la montée de version (D7) et un test à la main (S1).
+**Preuve.** [20 §1, §8], [30 §5], [31 §8], [E2B slot.go:33-45](https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/orchestrator/pkg/sandbox/network/slot.go#L33-L45) **[code]**. Le code de `--netns` est identique en 1.16.1 et en 1.19.0 **[code]** ; son comportement avec `CLONE_NEWNET` gardé n'a pas été exercé ici **[incertain]** : d'où le placement après la montée de version (D7) et un test à la main (S1).
 
 ### D2. Pare-feu de sortie
 
@@ -214,7 +214,7 @@ Sens de la connexion : fire2 appelle aujourd'hui le worker depuis l'API. Le mod�
 
 **Options.** Rester en 1.16.1 ; 1.16.2 (corrige vsock, format 11) ; 1.19.x.
 
-**Choix.** 1.19.x d'emblée, en un seul bump. Deux migrations de format coûteraient deux fois ; il n'y a encore aucun snapshot à migrer. Somme de contrôle obligatoire, `jailer_e2e` rejoué sur un hôte KVM (contournement XSAVE à vérifier), version enregistrée dans les métadonnées de chaque snapshot. Le noyau invité 6.18 (CONFIG_VIRTIO_NET, IP_PNP à vérifier) vient avec : la politique de Firecracker donne 6.18 jusqu'en 2028-06-01, 6.1 est déjà hors fenêtre [22]. `RLIMIT_FSIZE` (64 Mio aujourd'hui, [shim/jail.go:35](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/shim/jail.go#L35)) se règle par VM sur la RAM invitée : sinon le `ftruncate` de la mémoire donne SIGXFSZ et la VM est perdue (code 151) [31 §13.1].
+**Choix.** 1.19.x d'emblée, en un seul bump. Deux migrations de format coûteraient deux fois ; il n'y a encore aucun snapshot à migrer. Somme de contrôle obligatoire, `jailer_e2e` rejoué sur un hôte KVM (contournement XSAVE à vérifier), version enregistrée dans les métadonnées de chaque snapshot. Le noyau invité 6.18 vient avec : `VIRTIO_NET`, `IP_PNP`, `VIRTIO_VSOCKETS`, `VMGENID` sont à `y` dans sa config de CI, mais il n'est validé par l'amont qu'à partir de la 1.17.0 [22 §5.2] ; la politique de Firecracker donne 6.18 jusqu'en 2028-06-01, 6.1 est déjà hors fenêtre [22]. `RLIMIT_FSIZE` (64 Mio aujourd'hui, [shim/jail.go:35](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/shim/jail.go#L35)) se règle par VM sur la RAM invitée : sinon le `ftruncate` de la mémoire donne SIGXFSZ et la VM est perdue (code 151) [31 §13.1].
 
 **Conséquences.** 4 à 8 h la première fois [63 §6.1]. Chaque bump futur casse les snapshots existants : ils sont **périssables**, et cela doit être dit dans la doc (voir D11).
 
@@ -231,7 +231,7 @@ Sens de la connexion : fire2 appelle aujourd'hui le worker depuis l'API. Le mod�
 2. Étendre l'agent maison : processus propriétaires (pid, étiquette, groupe), journal borné sur disque, lecture par curseur, reconnexion avec rejeu, code de sortie retenu, stdin, utilisateur non-root ; fichiers en flux de 32 Kio, écriture atomique, tar.
 3. Rien.
 
-**Choix.** Option 2, en gardant les noms du contrat E2B (Connect, pid, tag) là où c'est gratuit. Un adaptateur SDK d'E2B (6 à 9 routes) est une option **après** la v0.1, pas sur le chemin. L'agent vit dans le rootfs : toute correction se déploie en reconstruisant et réimportant l'image de base.
+**Choix.** Option 2, en gardant les noms du contrat E2B (Connect, pid, tag) là où c'est gratuit. Un adaptateur SDK d'E2B (6 à 9 routes) est une option **après** la v0.1, pas sur le chemin. Transport du flux : D15. L'agent vit dans le rootfs : toute correction se déploie en reconstruisant et réimportant l'image de base.
 
 **Conséquences.** L'exec en flux n'est pas un prérequis dur de la pause (un `Exec` neuf après reprise marche sur une version corrigée), mais une connexion vsock ouverte meurt à la reprise : une commande longue doit pouvoir se rattacher [31, 23]. Il vaut mieux l'avoir avant. Les juges divergent sur ce point (voir Incertitudes).
 
@@ -248,7 +248,7 @@ Sens de la connexion : fire2 appelle aujourd'hui le worker depuis l'API. Le mod�
 2. Une seule image Ubuntu 24.04 outillée (git, curl, ca-certificates, iproute2, python3, node, build-essential, ripgrep, jq, gh), disque agrandi à la construction.
 3. OCI sans root (`crane export`, `tar`, `mke2fs -d`, correction des propriétaires avec `debugfs`) : mesuré ici en 6,6 s au total pour ubuntu:24.04 (3,8 + 0,5 + 0,7 + 1,6 s, [22 §12.2]), mais une image OCI n'a ni init ni outils de dev.
 
-**Choix.** Option 2 d'abord. On publie une **recette** versionnée (noyau + rootfs, sha256), pas l'image elle-même (licences, [63]). OCI reste une option ultérieure, pas un prérequis. Le noyau est le 6.18 de Firecracker, sans compilation [22 §5].
+**Choix.** Option 2 d'abord. On publie une **recette** versionnée (noyau + rootfs, sha256), pas l'image elle-même (licences, [63]). OCI reste une option ultérieure, pas un prérequis. Le noyau est le 6.18 de Firecracker, sans compilation [22 §5]. Choix liés, à écrire avant le premier snapshot gardé : transport MMIO avec `pci=off` (resté MMIO à vie pour tout snapshot pris ainsi) ou mode PCI, et `uname -r` de l'hôte noté dans les métadonnées de chaque snapshot [22 §5.2].
 
 **Conséquences.** Le champ `runtime` ne change rien au disque aujourd'hui ; il devra choisir l'image. L'image outillée est nécessaire pour que les démos réseau soient réelles et que le gain d'un snapshot existe (cache d'installation). Elle est placée **avant** les snapshots, car le snapshot d'or doit porter l'image finale.
 
@@ -333,6 +333,24 @@ Décisions déjà prises autour de cette fiche : backend mémoire par **fichier 
 
 **Preuve.** [62 §3, §5], [24 §1] **[code, déduction]**.
 
+### D15. Transport du flux d'exec : long-poll par curseur, SSE en option
+
+**Contexte.** L'étape « exec en flux » (7 de [81](81-ordre-des-etapes.md)) prévoit `POST …/processes` puis `GET …/processes/{id}/logs?cursor=N`. Les clients d'agents imposent des plafonds : Claude Code passe en tâche de fond un appel MCP de plus de 2 min et enregistre dans un fichier un résultat de plus de 50 000 caractères ; Codex coupe un appel d'outil à 60 s d'après sa doc et à 300 s d'après son code ; un serveur HTTP est limité à 60 s par requête chez Claude Code [60, tableau « limites du client »]. Côté fire2, aucun délai d'écriture n'est posé (seul `ReadHeaderTimeout` de 5 s), mais `timingWriter` n'expose pas `Flush` et le CORS n'autorise que `Authorization` et `Content-Type`.
+
+**Options.** (1) Long-poll par curseur. (2) SSE. (3) WebSocket. (4) Connect en flux serveur. (5) Garder l'exec bloquant.
+
+**Choix.** Option 1 de bout en bout, **y compris entre l'API et le worker** (lecture unaire `(id, curseur, attente)` : pas de flux gRPC à reprendre après un redémarrage). Événements `stdout`, `stderr`, `gap`, `exit`, enveloppe `{events, cursor, state, expires_at}` ; curseur = décalage d'octets du journal tenu **sur le disque de la VM** ; plafonds `wait_ms` 25 s, `max_bytes` 1 Mio, résultat d'outil MCP 30 000 caractères, `yield_ms` 55 s au plus, journal 64 Mio par processus (formats et valeurs dans [60]). SSE : seulement si le front le demande, couche mince sur la même lecture. WebSocket : seulement pour un PTY.
+
+**Conséquences.** Le MCP rend la main avant 55 s et se lit en deux appels (démarrer, lire) : aucun client ne coupe, quel que soit son réglage. Un client curl suffit pour le test de contrat (démarrer `sleep 2; echo ok`, couper, relire au dernier curseur, obtenir `ok` et le code 0 une fois). Le flux ne dépend ni du réseau ni des snapshots. À traiter dans la même étape : `Flush` par `http.NewResponseController`, en-têtes CORS, `Shutdown` de plus de 10 s si un flux est ouvert.
+
+**Ce que ça garde ouvert pour E2B (étape 21, à la carte).** Un adaptateur traduit le journal en `Start` et `Connect` d'E2B (pid ↔ identifiant du client dans une table, cadre Connect écrit seulement dans l'adaptateur) : il ne demande aucun changement de l'API publique. **Ce que ça ferme** : un fire2 qui parlerait Connect nativement sans adaptateur ; le `pid` d'E2B comme identifiant public. Si l'étape 21 devient prioritaire, c'est le signal pour reprendre cette fiche.
+
+**Réversible ?** Oui pour SSE et WebSocket (ajoutés sur le même journal). Le format du curseur et des événements est le seul point à figer tôt.
+
+**Signal pour changer d'avis.** Un terminal PTY dans le navigateur (WebSocket pour lui seul) ; plus de ~5 lectures par seconde et par processus dans le journal « request timing » (ajouter SSE) ; un client E2B natif demandé sans adaptateur (étudier Connect).
+
+**Preuve.** [60, limites du client et transport], [23 §2.5 et §11.5], [25 §12]. Non essayé : aucun proxy réel, aucun client réel (voir Incertitudes).
+
 ## 4. Ce que l'architecture ne fait pas
 
 - Pas de Redis, ClickHouse, Nomad, Consul, LaunchDarkly, ni de multi-équipes [24, 26].
@@ -343,12 +361,13 @@ Décisions déjà prises autour de cette fiche : backend mémoire par **fichier 
 
 ## Incertitudes
 
-- Aucune mesure : pas de `/dev/kvm`. Toutes les heures sont des déductions ; 81 donne 217 h nominales (233 h avec l'étape 15) et 270 à 330 h réalistes ; les juges individuels divergent.
+- Aucune mesure : pas de `/dev/kvm`. Toutes les heures sont des déductions ; le total de référence est `ROADMAP.md`, calibré par la fourchette de 12 §5.1 (l'historique ne contient pas d'heures : 51 à 156 h sur 8,5 mois selon deux hypothèses) ; les 217 h de 81 sont d'une autre numérotation.
 - Les numéros de ligne cités par les plaidoiries (`server.go:198`, `monitoring.go:68`, `jail.go:72`) ont été relus ici sur le commit épinglé ; le reste vient des documents de recherche, relus partiellement (surtout leurs sections « En bref »).
 - La date de sortie de Firecracker 1.19.0 diffère entre documents (16 ou 17/12/2026).
 - Le comportement de `--netns` selon la version de Firecracker et de la bibliothèque jailer n'est pas validé ; il doit l'être par S1.
 - Désaccords des juges, à trancher par l'auteur : l'exec en flux avant ou après la pause (81 : avant, par valeur, mais il peut glisser après l'étape 12) ; un adaptateur E2B (jugé optionnel) ; le moment du S1 (avant ou après le réseau complet) ; la place de l'installation (81 : jalon avant les snapshots, enrôlement à la fin ; un juge la mettait à la fin). L'ordre retenu ici est celui qui rassemble le plus de voix, pas une vérité.
 - La marge mémoire du cgroup au-dessus de 256 Mio, le coût de la MTU 1280 et le coût de l'abandon d'UFFD sur de grosses RAM sont à mesurer sur un hôte KVM.
+- D15 : les limites des clients viennent de leurs docs du 23/12/2026 (Codex : doc et code divergent, le code est retenu) ; aucun client réel n'a appelé un MCP lent et aucun proxy n'a été essayé ; les plafonds (25 s, 1 Mio, 64 Mio, 30 000 caractères) sont des propositions.
 
 ## Sources
 

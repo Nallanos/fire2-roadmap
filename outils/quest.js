@@ -93,7 +93,7 @@ function propositions(minutes) {
   const suite = prochaine();
   const sortie = [];
   const ajouter = (t, raison) => { if (t && !sortie.some(x => x.t.id === t.id)) sortie.push({ t, raison }); };
-  if (suite && suite.minutes <= minutes) ajouter(suite, 'la suite logique');
+  if (suite) ajouter(suite, suite.minutes <= minutes ? 'la suite logique' : 'plus long que ton temps, arrête-toi où tu veux');
   const autres = libres.filter(t => t.id !== suite?.id);
   ajouter(autres.find(t => t.etape === suite?.etape), 'dans la même étape');
   ajouter([...autres].filter(t => t.minutes <= 60).sort((a, b) => a.minutes - b.minutes)[0], 'la plus courte');
@@ -393,7 +393,6 @@ function tete() {
 
 function choix() {
   const l = propositions(etat.reglages.temps);
-  if (!l.length) return '<p class="note">Aucune tâche ouverte ne tient dans ce temps. Prends-en une plus longue et arrête-toi où tu veux : rien ne se perd.</p>';
   const actuelle = prochaine();
   return `<ul class="choix">${l.map(({ t, raison }) => `<li><button type="button" class="${t.id === actuelle?.id ? 'actuel' : ''}" data-act="prendre" data-id="${t.id}">
     <span>${t.id} ${riche(t.titre)}</span><small>${raison}, ${duree(t.minutes)}</small></button></li>`).join('')}</ul>`;
@@ -542,7 +541,7 @@ const actions = {
     sauver(); ui.main = false; ui.collage = ''; ui.resultat = null; ui.eclat = t.id; rendre();
   },
   annuler: b => dialogue('Retirer cette preuve ?', '<p>La pièce s’éteint et ses XP partent. La sortie enregistrée est effacée de la sauvegarde.</p>', 'Retirer la preuve', () => { delete etat.preuves[b.dataset.id]; delete etat.cartes[b.dataset.id]; sauver(); rendre(); }),
-  scene: b => { ui.vue = 'machine'; ui.zone = b.dataset.id; rendre(); M.scene(b.dataset.id); },
+  scene: b => { ui.vue = 'machine'; ui.zone = b.dataset.id; rendreBandeau(); rendreEtages(); rendreVue(); if (innerWidth <= 1000) scrollTo(0, 0); M.scene(b.dataset.id); },
   copier: async b => {
     const t = ui.tache || prochaine();
     const texte = b.dataset.cle === 'remise' ? D.remise.commandes : commande(t);

@@ -1,0 +1,286 @@
+#!/usr/bin/env node
+// Joue à fire2-quest.html dans un vrai Chromium et vérifie les promesses du jeu.
+// Usage : node outils/tester.mjs            (après node outils/construire.mjs)
+//         PLAYWRIGHT=/dossier/avec/node_modules CHROMIUM=/chemin/chrome node outils/tester.mjs
+//         FILTRE='clavier|contraste' node outils/tester.mjs   (une partie des essais)
+//         PAGE=/autre/fire2-quest.html ETAPES=/autres/etapes node outils/tester.mjs
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { chargerDonnees } from './construire.mjs';
+
+const ICI = dirname(fileURLToPath(import.meta.url));
+const requis = createRequire(join(process.env.PLAYWRIGHT || ICI, '/'));
+let chromium;
+for (const nom of ['playwright', 'playwright-core']) { try { ({ chromium } = requis(nom)); break; } catch { /* on essaie le suivant */ } }
+if (!chromium) { console.error('Playwright introuvable. Installe-le hors du dépôt et donne son dossier dans PLAYWRIGHT.'); process.exit(2); }
+
+const PAGE = pathToFileURL(process.env.PAGE || join(ICI, '..', 'fire2-quest.html')).href;
+const D = chargerDonnees();
+const taches = D.etapes.flatMap(e => e.taches);
+const navigateur = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
+const resultats = [];
+const vrai = (x, m) => { if (!x) throw new Error(m); };
+const egal = (a, b, m) => { if (a !== b) throw new Error(`${m} : lu ${JSON.stringify(a)}, attendu ${JSON.stringify(b)}`); };
+
+async function essai(nom, f, options = {}) {
+  if (process.env.FILTRE && !new RegExp(process.env.FILTRE, 'i').test(nom)) return;
+  const contexte = await navigateur.newContext({ viewport: { width: 1440, height: 900 }, offline: true, acceptDownloads: true, ...options });
+  const page = await contexte.newPage();
+  const erreurs = [], requetes = [];
+  page.on('pageerror', e => erreurs.push(e.message));
+  page.on('console', m => m.type() === 'error' && erreurs.push(m.text()));
+  page.on('request', r => { if (r.url() !== PAGE && !/^(data|blob):/.test(r.url())) requetes.push(r.url()); });
+  const debut = performance.now();
+  try {
+    if (options.avant) await options.avant(page);
+    await page.goto(PAGE);
+    const detail = await f(page, contexte);
+    egal(erreurs.join(' | '), '', 'erreurs de la page');
+    egal(requetes.join(' | '), '', 'requêtes réseau');
+    resultats.push(true);
+    console.log(`ok     ${nom}${detail ? ` (${detail})` : ''}, ${Math.round(performance.now() - debut)} ms`);
+  } catch (e) {
+    resultats.push(false);
+    console.log(`ÉCHEC  ${nom}\n       ${e.message.split('\n').slice(0, 6).join('\n       ')}`);
+  }
+  await contexte.close();
+}
+
+/* ---------- gestes ---------- */
+
+const etat = page => page.evaluate(() => JSON.parse(localStorage.getItem('fire2-quest')));
+const xp = page => page.evaluate(() => window.FIRE2_JEU.xpActuel());
+const xpDe = t => (t.demo ? 50 : Math.round(t.minutes / 6));
+const jeton = (page, id) => page.evaluate(i => window.FIRE2_JEU.jeton(i), id);
+const prendre = async (page, id) => {
+  await page.click('nav [data-vue=plan]');
+  await page.click(`#vue [data-act=tache][data-id="${id}"]`);
+};
+const soumettre = async (page, texte) => { await page.fill('#collage', texte); await page.click('[data-act=verifier]'); };
+const sortie = async (page, t, corps) => `fire2-quest ${t.id} ${await jeton(page, t.id)}\n${corps}`;
+const prouver = async (page, t) => soumettre(page, await sortie(page, t, t.exemple_sortie));
+const telecharge = async (page, geste) => {
+  const [d] = await Promise.all([page.waitForEvent('download'), geste()]);
+  return { nom: d.suggestedFilename(), texte: readFileSync(await d.path(), 'utf8') };
+};
+
+/* ---------- les promesses ---------- */
+
+const t1 = taches[0], t2 = taches[1];
+
+await essai('premier lancement : 0 XP, une première tâche proposée', async page => {
+  egal(await xp(page), 0, 'XP');
+  vrai(await page.isVisible('text=Par où commencer'), 'pas d’accueil');
+  egal(await page.locator('.choix button').first().getAttribute('data-id'), t1.id, 'première proposition');
+  egal(await page.locator('.salle.allumee').count(), 0, 'pièces allumées');
+});
+
+await essai('une preuve ratée ne donne rien et reste au carnet', async page => {
+  await prendre(page, t1.id);
+  await soumettre(page, await sortie(page, t1, t1.exemple_rate));
+  vrai(/Il manque/.test(await page.textContent('#resultat')), 'refus non affiché');
+  egal(await xp(page), 0, 'XP');
+  await page.click('nav [data-vue=carnet]');
+  vrai((await page.textContent('#vue')).includes(t1.id), 'essai absent du carnet');
+});
+
+await essai('sans le jeton de cette page, la bonne sortie est refusée', async page => {
+  await prendre(page, t1.id);
+  await soumettre(page, t1.exemple_sortie);
+  egal(await xp(page), 0, 'XP');
+  await soumettre(page, `fire2-quest ${t1.id} ZZZZZ\n${t1.exemple_sortie}`);
+  egal(await xp(page), 0, 'XP');
+  await soumettre(page, await page.evaluate(id => window.FIRE2_JEU.commande(id), t1.id));
+  egal(await xp(page), 0, 'XP après avoir collé la commande');
+});
+
+await essai('preuve acceptée, rechargement, même progression', async page => {
+  await prendre(page, t1.id);
+  await prouver(page, t1);
+  egal(await xp(page), xpDe(t1), 'XP');
+  vrai(await page.isVisible('.succes'), 'pas de retour de réussite');
+  egal(await page.locator('.lampe.prouvee').count(), 1, 'lampes allumées');
+  await page.reload();
+  egal(await xp(page), xpDe(t1), 'XP après rechargement');
+  vrai(await page.isVisible('text=Où tu en étais'), 'pas de reprise');
+  await prendre(page, t1.id);
+  await prouver(page, t1);
+  egal(await xp(page), xpDe(t1), 'rejouer une preuve ne doit pas rapporter deux fois');
+});
+
+await essai('la commande copiée porte le jeton', async (page, contexte) => {
+  await contexte.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
+  await prendre(page, t1.id);
+  const commande = await page.textContent('.preuve pre');
+  vrai(commande.includes(`fire2-quest ${t1.id} ${await jeton(page, t1.id)}`), 'jeton absent de la commande');
+  await page.click('.preuve .copier');
+  await page.waitForFunction(() => /Copié|Sélectionne/.test(document.querySelector('.preuve .copier').textContent));
+});
+
+await essai('validation à la main : pièce hachurée, 0 XP', async page => {
+  await prendre(page, t1.id);
+  await page.click('[data-act=main]');
+  await page.fill('#raison', 'court');
+  await page.click('[data-act=sceller]');
+  egal(Object.keys((await etat(page))?.preuves || {}).length, 0, 'une raison trop courte passe');
+  await page.fill('#raison', 'Le serveur répond bien, mais ma version de curl écrit autrement.');
+  await page.click('[data-act=sceller]');
+  egal(await xp(page), 0, 'XP');
+  vrai((await etat(page)).preuves[t1.id].main, 'preuve à la main absente');
+});
+
+await essai('export, effacement, import : la partie revient à l’identique', async page => {
+  for (const t of [t1, t2]) { await prendre(page, t.id); await prouver(page, t); }
+  const avant = await etat(page);
+  await page.click('[data-act=donnees]');
+  const f = await telecharge(page, () => page.click('#dialogue [data-act=exporter]'));
+  vrai(/\.json$/.test(f.nom), `nom de fichier ${f.nom}`);
+  await page.click('[data-act=donnees]');
+  await page.click('[data-act=zero]');
+  await page.click('[data-confirme]');
+  egal(await xp(page), 0, 'XP après effacement');
+  await page.click('[data-act=donnees]');
+  await page.fill('#import-texte', '{"v":1');
+  await page.click('[data-act=importer]');
+  vrai((await page.textContent('#import-msg')).length > 10, 'JSON cassé accepté sans message');
+  await page.fill('#import-texte', '{"autre":"fichier"}');
+  await page.click('[data-act=importer]');
+  vrai(/fire2-quest/.test(await page.textContent('#import-msg')), 'fichier étranger accepté');
+  await page.setInputFiles('#import-fichier', { name: f.nom, mimeType: 'application/json', buffer: Buffer.from(f.texte) });
+  await page.waitForFunction(() => document.querySelector('#import-texte').value.includes('"preuves"'));
+  await page.click('[data-act=importer]');
+  egal(JSON.stringify((await etat(page)).preuves), JSON.stringify(avant.preuves), 'preuves');
+  egal(await xp(page), xpDe(t1) + xpDe(t2), 'XP après import');
+});
+
+await essai('quatre cents jours de pause : rien ne baisse, aucun reproche', async page => {
+  await prendre(page, t1.id);
+  await prouver(page, t1);
+  const [avant, points] = [await etat(page), await xp(page)];
+  await page.clock.install({ time: Date.now() + 400 * 864e5 });
+  await page.reload();
+  egal(await xp(page), points, 'XP');
+  egal(JSON.stringify((await etat(page)).preuves), JSON.stringify(avant.preuves), 'preuves');
+  const texte = await page.evaluate(() => document.body.innerText);
+  const reproche = texte.match(/en retard|jours? sans|absen(t|ce) depuis|série (perdue|de)|tu as manqué|il y a \d+ jours/i);
+  vrai(!reproche, `reproche trouvé : ${reproche?.[0]}`);
+});
+
+await essai('un secret collé par erreur n’entre pas dans la sauvegarde', async page => {
+  await prendre(page, t1.id);
+  await soumettre(page, await sortie(page, t1, `${t1.exemple_sortie}\nAuthorization: Bearer abcdefghijklmnop1234\npassword=hunter2hunter2`));
+  const brut = JSON.stringify(await etat(page));
+  vrai(!/abcdefghijklmnop1234|hunter2/.test(brut), 'secret enregistré');
+});
+
+await essai('navigateur qui refuse d’enregistrer : le jeu le dit et l’export marche', async page => {
+  vrai(await page.isVisible('#alerte-memoire'), 'aucune alerte');
+  await prendre(page, t1.id);
+  await prouver(page, t1);
+  egal(await xp(page), xpDe(t1), 'XP en mémoire');
+  await page.click('[data-act=donnees]');
+  const f = await telecharge(page, () => page.click('#dialogue [data-act=exporter]'));
+  vrai(JSON.parse(f.texte).preuves[t1.id], 'export vide');
+}, { avant: page => page.addInitScript(() => { Storage.prototype.setItem = () => { throw new DOMException('refus', 'QuotaExceededError'); }; }) });
+
+await essai('au clavier seul : prouver la première tâche', async page => {
+  const versFocus = async (selecteur, max = 60) => {
+    for (let i = 0; i < max; i++) {
+      await page.keyboard.press('Tab');
+      if (await page.evaluate(s => document.activeElement?.matches(s), selecteur)) return;
+    }
+    throw new Error(`${selecteur} n’est pas atteint au clavier`);
+  };
+  await versFocus('.choix button');
+  await page.keyboard.press('Enter');
+  await versFocus('#collage');
+  await page.keyboard.insertText(await sortie(page, t1, t1.exemple_sortie));
+  await versFocus('[data-act=verifier]');
+  await page.keyboard.press('Enter');
+  egal(await xp(page), xpDe(t1), 'XP');
+  vrai(await page.evaluate(() => document.activeElement.matches('.succes')), 'le focus ne suit pas la réussite');
+  await page.focus('.salle[tabindex="0"]');
+  const depart = await page.evaluate(() => document.activeElement.dataset.salle);
+  await page.keyboard.press('ArrowRight');
+  vrai(await page.evaluate(() => document.activeElement.dataset.salle) !== depart, 'les flèches ne changent pas de pièce');
+});
+
+await essai('mouvement réduit : aucune animation ne tourne', async page => {
+  await prendre(page, t1.id);
+  await prouver(page, t1);
+  await page.click('nav [data-vue=machine]');
+  egal(await page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running').length), 0, 'animations en cours');
+}, { reducedMotion: 'reduce' });
+
+for (const [largeur, hauteur] of [[320, 640], [390, 844], [768, 1024], [1280, 720], [1920, 1080]]) {
+  await essai(`écran de ${largeur} × ${hauteur} : rien ne déborde`, async page => {
+    await prendre(page, t1.id);
+    await prouver(page, t1);
+    for (const vue of ['machine', 'plan', 'carnet', 'instruments', 'notions']) {
+      await page.click(`nav [data-vue=${vue}]`);
+      const trop = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      vrai(trop <= 0, `vue ${vue} : ${trop} px de trop`);
+      const coupes = await page.evaluate(() => [...document.querySelectorAll('#panneau, #vue')].filter(e => getComputedStyle(e).overflowX !== 'visible' && e.scrollWidth > e.clientWidth + 1).map(e => `${e.id} ${e.scrollWidth - e.clientWidth} px`));
+      egal(coupes.join(', '), '', `vue ${vue}, défilement horizontal`);
+    }
+  }, { viewport: { width: largeur, height: hauteur } });
+}
+
+await essai('contraste : tout texte visible atteint 4,5:1 (3:1 en grand)', async page => {
+  await prendre(page, t1.id);
+  await prouver(page, t1);
+  const fautes = new Set();
+  for (const vue of ['machine', 'plan', 'carnet', 'instruments', 'notions']) {
+    await page.click(`nav [data-vue=${vue}]`);
+    for (const f of await page.evaluate(() => {
+      const lire = c => { const m = c.match(/[\d.]+/g)?.map(Number) || [0, 0, 0, 0]; return { r: m[0], v: m[1], b: m[2], a: m[3] ?? 1 }; };
+      const lum = c => [c.r, c.v, c.b].map(x => x / 255).map(x => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((n, x, i) => n + x * [0.2126, 0.7152, 0.0722][i], 0);
+      const fond = e => { for (; e; e = e.parentElement) { const c = lire(getComputedStyle(e).backgroundColor); if (c.a > 0.99) return c; } return { r: 11, v: 31, b: 33 }; };
+      const l = [];
+      const marcheur = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      while (marcheur.nextNode()) {
+        const e = marcheur.currentNode.parentElement;
+        if (!marcheur.currentNode.textContent.trim() || e.closest('svg, script, style, noscript, .sr, [hidden], dialog:not([open])') || !e.checkVisibility()) continue;
+        const s = getComputedStyle(e), a = lum(lire(s.color)), b = lum(fond(e)), taux = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        const grand = parseFloat(s.fontSize) >= 24 || (parseFloat(s.fontSize) >= 18.66 && Number(s.fontWeight) >= 700);
+        if (taux < (grand ? 3 : 4.5)) l.push(`${taux.toFixed(2)} « ${marcheur.currentNode.textContent.trim().slice(0, 40)} »`);
+      }
+      return l;
+    })) fautes.add(`${vue} ${f}`);
+  }
+  egal([...fautes].join(' ; '), '', 'textes trop pâles');
+});
+
+await essai('partie complète : chaque preuve passe, chaque démo tourne, Plein jour', async page => {
+  const total = taches.reduce((n, t) => n + xpDe(t), 0);
+  let attendu = 0;
+  await prendre(page, t1.id);
+  for (let i = 0; i < taches.length; i++) {
+    const id = await page.getAttribute('#panneau', 'data-tache');
+    const t = taches.find(x => x.id === id);
+    await prouver(page, t);
+    attendu += xpDe(t);
+    egal(await xp(page), attendu, `XP après ${id}`);
+    if (t.demo) { await page.click('[data-act=scene]'); await page.waitForTimeout(60); }
+    if (i < taches.length - 1) await page.click('.succes [data-act=prendre]');
+  }
+  egal(await xp(page), total, 'XP final');
+  vrai((await page.textContent('#xp')).includes('Plein jour'), 'dernier palier non atteint');
+  egal(await page.locator('.lampe:not(.prouvee)').count(), 0, 'lampes éteintes');
+  await page.click('[data-act=donnees]');
+  const svg = await telecharge(page, () => page.click('#dialogue [data-act=exporter-svg]'));
+  vrai(await page.evaluate(s => !new DOMParser().parseFromString(s, 'image/svg+xml').querySelector('parsererror'), svg.texte), 'SVG mal formé');
+  if (!await page.isVisible('#dialogue [data-act=exporter-carnet]')) await page.click('[data-act=donnees]');
+  const md = await telecharge(page, () => page.click('#dialogue [data-act=exporter-carnet]'));
+  vrai(taches.every(t => md.texte.includes(t.id)), 'carnet incomplet');
+  const poids = await page.evaluate(() => localStorage.getItem('fire2-quest').length);
+  vrai(poids < 4_000_000, `sauvegarde de ${poids} caractères`);
+  return `${taches.length} preuves, ${total} XP, sauvegarde de ${Math.round(poids / 1024)} Kio`;
+});
+
+await navigateur.close();
+const rates = resultats.filter(x => !x).length;
+console.log(`\n${resultats.length - rates} essais réussis sur ${resultats.length}.`);
+process.exit(rates ? 1 : 0);
