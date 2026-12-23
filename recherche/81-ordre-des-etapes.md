@@ -48,6 +48,30 @@ Les heures sont des **[déduction]**. Elles intègrent les corrections des attaq
 
 Total des étapes 1 à 14 de **cette liste** : 217 h nominales ; avec l'étape 15 : 233 h (somme recalculée ; les étapes 3 et 4 ont reçu 6 h pour la porte de sécurité de 32 §9). Ces heures sont des jugements, non calibrés ; le chiffre qui fait foi est dans `ROADMAP.md`, corrigé par la fourchette de [12](12-fire2-exploitation.md) §5.1 (étapes 1 à 3 : 34 à 49 h pour 30 h prévues). Points d'arrêt cohérents : après l'étape 3 (dépôt propre et sûr), 9 (agent utilisable), 10 (installable par un inconnu), 12 (pause et reprise).
 
+### Correspondance avec `ROADMAP.md`
+
+Ce document raisonne sur 15 étapes. La feuille de route en a 21 : les plus grosses ont été coupées pour que chacune finisse par une démo, et quatre étapes à la carte ont été ajoutées après la v1.0. **Pour les numéros, les tâches et les heures, `ROADMAP.md` fait foi.**
+
+| Ici | Dans `ROADMAP.md` | Ce qui a changé |
+|---|---|---|
+| 1 Vitrine et filet | 1 | une pile d'essai et la lecture de la machine (XSAVE) en plus |
+| 2 Exec fiable et TTL | 2 | |
+| 3 Plan de contrôle fermé | 3 | |
+| 4 Firecracker 1.19, noyau, image minimale | 4 | |
+| 5 Essai à la main | 5 | |
+| 6 Réseau sûr | 6 et 7 | d'abord la carte avec tout refusé, puis la sortie |
+| 7 Agent v2 | 8 et 10 | les flux et les processus d'abord, les fichiers après l'image de dev |
+| 8 Image outillée et tailles | 9 | |
+| 9 Secrets minimaux, agent utilisable | 10 | réuni avec les fichiers |
+| 10 Jalon installable | 11 | |
+| 11 Snapshot disque seul | 12 | |
+| 12 Pause et reprise | 13 | |
+| 13 Clones et premier benchmark | 14 | le banc publié est à l'étape 17 |
+| 14 Orchestrateur et MCP | 15 | |
+| 15 Enrôlement et tunnel | 16 | n'est plus une option : la v1.0 se veut multi-machines |
+| (absent) | 17 | la v1.0 : mesures publiées, montée de version chronométrée, documentation |
+| (absent) | 18 à 21 | à la carte : ports entrants, domaines et coffre à secrets, snapshots qui voyagent, SDK E2B |
+
 ## Ce qui force vraiment l'ordre
 
 La force de chaque preuve est notée : **forte** (code lu ou documentation de Firecracker, concordante), **moyenne** (déduction raisonnable), **faible** (préférence ou motivation).
