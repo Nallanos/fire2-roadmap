@@ -1,0 +1,68 @@
+{
+ "accueil": "Chaque tâche finit par une commande à lancer dans ton clone de fire2. Colle sa sortie ici : si elle prouve ce qu’elle doit prouver, une lampe s’allume.",
+ "fin": "Toutes les lampes sont allumées.",
+ "remise": {
+  "commandes": "source ../fire2-roadmap/outils/f2.sh\nmake sandbox-list",
+  "note": "Trente secondes."
+ },
+ "notions": {},
+ "roadmap": {
+  "intro": [
+   "En cours d’écriture."
+  ],
+  "sections": []
+ },
+ "arcs": [
+  {
+   "titre": "Réparer et fermer",
+   "etapes": [
+    "1",
+    "2",
+    "3"
+   ]
+  },
+  {
+   "titre": "Donner une carte réseau",
+   "etapes": [
+    "4",
+    "5",
+    "6",
+    "7"
+   ]
+  },
+  {
+   "titre": "Travailler dedans",
+   "etapes": [
+    "8",
+    "9",
+    "10",
+    "11"
+   ]
+  },
+  {
+   "titre": "Figer, reprendre, cloner",
+   "etapes": [
+    "12",
+    "13",
+    "14"
+   ]
+  },
+  {
+   "titre": "Plusieurs machines",
+   "etapes": [
+    "15",
+    "16",
+    "17"
+   ]
+  },
+  {
+   "titre": "À la carte",
+   "etapes": [
+    "18",
+    "19",
+    "20",
+    "21"
+   ]
+  }
+ ]
+}

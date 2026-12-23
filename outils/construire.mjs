@@ -1,0 +1,183 @@
+#!/usr/bin/env node
+// Construit ROADMAP.md et fire2-quest.html depuis outils/commun.json et outils/etapes/*.json.
+// Usage : node outils/construire.mjs            construit après contrôle
+//         node outils/construire.mjs --verifier  contrôle seulement
+//         FIRE2=/chemin/du/clone node outils/construire.mjs  contrôle aussi les liens fichier:ligne vers fire2
+import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+const ICI = dirname(fileURLToPath(import.meta.url));
+const RACINE = process.env.SORTIE || join(ICI, '..');
+const ETAPES = process.env.ETAPES || join(ICI, 'etapes');
+const lire = f => readFileSync(join(ICI, f), 'utf8');
+const COMMIT = '3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7';
+const BASE_FIRE2 = `https://github.com/Nallanos/fire2/blob/${COMMIT}/`;
+
+export function chargerDonnees(seule) {
+  const commun = JSON.parse(lire('commun.json'));
+  const etapes = readdirSync(ETAPES).filter(f => f.endsWith('.json')).sort().flatMap(f => {
+    try { return [JSON.parse(readFileSync(join(ETAPES, f), 'utf8'))]; } catch (x) {
+      if (seule && Number(f.slice(0, 2)) !== Number(seule)) return []; /* une autre étape, en chantier */
+      throw new Error(`etapes/${f} : ${x.message}`);
+    }
+  });
+  if (seule && !etapes.some(e => String(e.id) === seule)) throw new Error(`étape ${seule} introuvable dans outils/etapes/`);
+  /* « etape:6 » dans deps veut dire : la démo de l'étape 6. */
+  const demo = new Map(etapes.map(e => [String(e.id), e.taches.at(-1)?.id]));
+  for (const e of etapes) for (const t of e.taches) t.deps = (t.deps || []).map(d => (d.startsWith('etape:') ? demo.get(d.slice(6)) || d : d));
+  /* Chaque étape définit les notions qu'elle introduit ; commun.json l'emporte en cas de doublon. */
+  const notions = Object.assign({}, ...etapes.map(e => e.notions || {}), commun.notions);
+  return { ...commun, notions, etapes: etapes.map(({ notions: _, ...e }) => e) };
+}
+
+/* ---------- contrôles ---------- */
+
+export function controler(D) {
+  const fautes = [];
+  const faute = (id, m) => fautes.push(`${id} : ${m}`);
+  const { FIRE2_MACHINE: machine, FIRE2_JUGE: juge } = bacASable(D);
+  const vus = new Map();
+  const ordre = D.etapes.flatMap(e => e.taches);
+  ordre.forEach((t, i) => { if (vus.has(t.id)) faute(t.id, 'identifiant en double'); vus.set(t.id, i); });
+  for (const e of D.etapes) {
+    for (const k of ['id', 'titre', 'court', 'pourquoi', 'capacite', 'taches']) if (!e[k]) faute(`étape ${e.id}`, `champ ${k} absent`);
+    if (e.scene && !machine.SCENES.includes(e.scene)) faute(`étape ${e.id}`, `scène inconnue ${e.scene}`);
+    const demos = e.taches.filter(t => t.demo);
+    if (demos.length !== 1 || e.taches.at(-1) !== demos[0]) faute(`étape ${e.id}`, 'il faut une seule démo, en dernière tâche');
+  }
+  for (const [i, t] of ordre.entries()) {
+    for (const k of ['titre', 'minutes', 'but', 'pas', 'preuve', 'piece', 'question', 'indices']) if (!t[k]) faute(t.id, `champ ${k} absent`);
+    if (t.minutes < 60 || t.minutes > 120) faute(t.id, `durée ${t.minutes} min hors de 60 à 120`);
+    if (!machine.SALLES.includes(t.piece)) faute(t.id, `pièce inconnue ${t.piece}`);
+    if (t.indices?.length !== 3) faute(t.id, 'il faut trois indices');
+    if (!t.question?.points?.length) faute(t.id, 'question sans points de réponse');
+    for (const d of t.deps || []) {
+      if (!vus.has(d)) faute(t.id, `dépendance inconnue ${d}`);
+      else if (vus.get(d) >= i) faute(t.id, `dépend de ${d}, placée après`);
+    }
+    for (const n of t.notions || []) if (!D.notions[n]) faute(t.id, `notion inconnue ${n}`);
+    for (const o of t.ou || []) verifierLien(o.url, t.id, faute);
+    const p = t.preuve || {};
+    if (!p.commandes || !p.attendu || !p.controles?.length) { faute(t.id, 'preuve incomplète'); continue; }
+    for (const c of p.controles) {
+      const source = c.motif ?? c.absent ?? c.compte;
+      try { new RegExp(source, 'im'); } catch (x) { faute(t.id, `motif invalide « ${source} » : ${x.message}`); continue; }
+      if (!c.libelle) faute(t.id, `contrôle sans libellé : ${source}`);
+      if (c.motif && (c.min !== undefined || c.max !== undefined) && !groupes(c.motif)) faute(t.id, `borne sans groupe capturant : ${c.motif}`);
+      if (new RegExp(source, 'im').test('')) faute(t.id, `motif qui accepte le vide : ${source}`);
+    }
+    if (p.mesure) { try { if (!groupes(p.mesure.motif)) faute(t.id, 'mesure sans groupe capturant'); } catch (x) { faute(t.id, `motif de mesure : ${x.message}`); } }
+    if (!t.exemple_sortie || !t.exemple_rate) { faute(t.id, 'exemples de sortie absents'); continue; }
+    const jeton = 'ACDEF', juger = s => juge.juger(t, `fire2-quest ${t.id} ${jeton}\n${s}`, jeton);
+    const bon = juger(t.exemple_sortie), rate = juger(t.exemple_rate);
+    if (!bon.ok) faute(t.id, `la bonne sortie est refusée : ${bon.controles.filter(c => !c.ok).map(c => `${c.libelle} (${c.aide})`).join(' ; ')}`);
+    if (rate.ok) faute(t.id, 'la sortie ratée est acceptée');
+    if (p.mesure && bon.mesure === null) faute(t.id, 'la mesure ne se lit pas dans la bonne sortie');
+    if (juger('').ok) faute(t.id, 'une sortie vide est acceptée');
+    if (juger(p.commandes).ok) faute(t.id, 'coller la commande sans la lancer suffit');
+    if (t.seul) for (const x of [...t.pas, ...t.indices]) if (/\b(PUT|PATCH|POST)\s+[`/]|curl\s|```/.test(x)) faute(t.id, `indice trop proche de la solution : ${x.slice(0, 80)}`);
+  }
+  return fautes;
+}
+const groupes = s => new RegExp(`${s}|`).exec('').length - 1;
+
+function verifierLien(url, id, faute) {
+  const local = process.env.FIRE2;
+  if (!local || !url.startsWith(BASE_FIRE2)) {
+    if (/github\.com\/Nallanos\/fire2\/blob\//.test(url) && !url.startsWith(BASE_FIRE2)) faute(id, `lien fire2 non épinglé ${url}`);
+    return;
+  }
+  const [chemin, ancre] = url.slice(BASE_FIRE2.length).split('#');
+  const f = join(local, decodeURIComponent(chemin));
+  if (!existsSync(f)) { faute(id, `fichier fire2 absent ${chemin}`); return; }
+  const n = readFileSync(f, 'utf8').split('\n').length;
+  for (const m of (ancre || '').matchAll(/L(\d+)/g)) if (Number(m[1]) > n) faute(id, `ligne ${m[1]} hors de ${chemin} (${n} lignes)`);
+}
+
+export function bacASable(D) {
+  const w = { FIRE2_DONNEES: D };
+  for (const f of ['machine.js', 'juge.js']) vm.runInNewContext(lire(f), { window: w, document: {}, console });
+  return w;
+}
+
+/* ---------- ROADMAP.md ---------- */
+
+const duree = m => (m < 60 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m / 60} h`);
+const ancre = s => s.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').trim().replace(/\s/g, '-');
+const titreEtape = e => `Étape ${e.id}. ${e.titre}`;
+
+function markdown(D) {
+  const l = [];
+  const w = (...x) => l.push(...x);
+  const toutes = D.etapes.flatMap(e => e.taches);
+  const heures = Math.round(toutes.reduce((n, t) => n + t.minutes, 0) / 60);
+  w('<!-- Fichier généré par outils/construire.mjs depuis outils/etapes/*.json : modifie la source, pas ce fichier. -->', '', '# Feuille de route de fire2', '');
+  w(...D.roadmap.intro.flatMap(p => [p, '']));
+  w(`${D.etapes.length} étapes, ${toutes.length} tâches, environ ${heures} heures de travail effectif. Les durées sont des estimations, pas des mesures.`, '');
+  w('## Vue d’ensemble', '', '| Étape | Ce que fire2 sait faire à la fin | Tâches | Durée |', '|---|---|---|---|');
+  for (const e of D.etapes) w(`| [${e.id}. ${e.titre}](#${ancre(titreEtape(e))}) | ${e.capacite} | ${e.taches.length} | ${duree(e.taches.reduce((n, t) => n + t.minutes, 0))} |`);
+  w('');
+  for (const s of D.roadmap.sections) w(`## ${s.titre}`, '', ...s.texte.flatMap(p => [p, '']));
+  for (const e of D.etapes) {
+    w(`## ${titreEtape(e)}`, '', e.pourquoi, '', `À la fin : ${e.capacite}`, '');
+    if (e.arret) w(`Si tu t’arrêtes ici : ${e.arret}`, '');
+    for (const t of e.taches) tacheMarkdown(D, t, w);
+  }
+  w('## Notions', '');
+  for (const n of Object.values(D.notions).sort((a, b) => a.titre.localeCompare(b.titre, 'fr'))) w(`- **${n.titre}** : ${n.texte}${n.lien ? ` ([source](${n.lien}))` : ''}`);
+  return l.join('\n').replace(/\n{3,}/g, '\n\n') + '\n';
+}
+
+function tacheMarkdown(D, t, w) {
+  w(`### ${t.id} ${t.titre}`, '');
+  const infos = [duree(t.minutes)];
+  if (t.demo) infos.push('démo de l’étape');
+  if (t.seul) infos.push('à coder seul');
+  if (t.deps?.length) infos.push(`après ${t.deps.join(', ')}`);
+  w(`*${infos.join(' ; ')}*`, '', t.but, '');
+  if (t.pourquoi) w(t.pourquoi, '');
+  if (t.demo) w(`**La démo.** ${t.demo}`, '');
+  if (t.prediction) w(`**Avant de commencer, parie.** ${t.prediction}`, '');
+  w('**Le travail**', '', ...t.pas.map((x, i) => `${i + 1}. ${x}`), '');
+  if (t.ou?.length) w('**Où regarder**', '', ...t.ou.map(o => `- [\`${o.nom}\`](${o.url})${o.note ? ` : ${o.note}` : ''}`), '');
+  if (t.notions?.length) w(`**Notions** : ${t.notions.map(n => D.notions[n].titre).join(', ')}.`, '');
+  w('**La preuve**', '', '```bash', t.preuve.commandes.trim(), '```', '', t.preuve.attendu, '');
+  if (t.preuve.avant) w(t.preuve.avant, '');
+  w(...t.preuve.controles.map(c => `- [ ] ${c.libelle}`), '');
+  w('<details><summary>Trois indices</summary>', '', ...t.indices.map((x, i) => `${i + 1}. ${x}`), '', '</details>', '');
+  w('<details><summary>Pour vérifier que c’est compris</summary>', '', t.question.q, '', ...t.question.points.map(x => `- ${x}`), '', '</details>', '');
+}
+
+/* ---------- fire2-quest.html ---------- */
+
+function html(D) {
+  const police = (nom, fichier, extra) => `@font-face{font-family:'${nom}';src:url(data:font/woff2;base64,${readFileSync(join(ICI, 'polices', fichier)).toString('base64')}) format('woff2');font-display:block;${extra}}`;
+  const jeu = { arcs: D.arcs, accueil: D.accueil, fin: D.fin, remise: D.remise, notions: D.notions, etapes: D.etapes.map(e => ({ ...e, taches: e.taches.map(({ exemple_sortie, exemple_rate, ...t }) => t) })) };
+  const sansFin = s => s.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
+  const morceaux = {
+    '/*POLICES*/': police('Archivo', 'archivo-latin-standard-normal.woff2', 'font-weight:100 900;font-stretch:62% 125%') + police('Red Hat Mono', 'red-hat-mono-latin-wght-normal.woff2', 'font-weight:300 700'),
+    '/*CSS*/': lire('quest.css'),
+    '/*DONNEES*/': `window.FIRE2_DONNEES=${sansFin(JSON.stringify(jeu))};`,
+    '/*MACHINE*/': sansFin(lire('machine.js')),
+    '/*JUGE*/': sansFin(lire('juge.js')),
+    '/*MOTEUR*/': sansFin(lire('quest.js')),
+  };
+  return Object.entries(morceaux).reduce((s, [k, v]) => s.replace(k, () => v), lire('gabarit.html'));
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  /* --etape=6 : ne montre que les fautes d'une étape (les autres peuvent être en chantier). */
+  const seule = process.argv.find(a => a.startsWith('--etape='))?.slice(8);
+  const D = chargerDonnees(seule);
+  const fautes = controler(D).filter(f => !seule || f.startsWith(`${seule}.`) || f.startsWith(`étape ${seule} `));
+  if (fautes.length) { console.error(fautes.join('\n')); console.error(`\n${fautes.length} fautes : rien n’a été écrit.`); process.exit(1); }
+  const n = D.etapes.reduce((x, e) => x + e.taches.length, 0);
+  console.log(`${D.etapes.length} étapes, ${n} tâches : contrôles passés.`);
+  if (!process.argv.includes('--verifier')) {
+    writeFileSync(join(RACINE, 'ROADMAP.md'), markdown(D));
+    writeFileSync(join(RACINE, 'fire2-quest.html'), html(D));
+    console.log('ROADMAP.md et fire2-quest.html écrits.');
+  }
+}

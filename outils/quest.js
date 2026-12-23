@@ -1,0 +1,642 @@
+/* fire2-quest : moteur du jeu. Aucune requête réseau, aucune dépendance.
+   Règles tenues par ce fichier :
+   - l'XP ne vient que d'une preuve acceptée par `verifier` (jamais d'un commit, d'une durée, d'un clic) ;
+   - rien ne baisse avec le temps : aucune date n'entre dans un calcul, les dates servent seulement au carnet ;
+   - toute la progression tient dans un objet JSON, exportable et importable. */
+(() => {
+'use strict';
+
+const D = window.FIRE2_DONNEES;
+const M = window.FIRE2_MACHINE;
+const CLE = 'fire2-quest';
+const VERSION = 1;
+const { nettoyer, extraire } = window.FIRE2_JUGE;
+const verifier = (t, brut) => window.FIRE2_JUGE.juger(t, brut, jeton(t.id));
+
+const taches = D.etapes.flatMap(e => e.taches.map(t => ({ ...t, etape: e.id })));
+const parId = new Map(taches.map(t => [t.id, t]));
+const etapeDe = id => D.etapes.find(e => e.id === parId.get(id)?.etape);
+const XP_TOTAL = taches.reduce((n, t) => n + xpDe(t), 0);
+
+const PALIERS = [
+  [0, 'Veilleuse'], [0.03, 'Allumette'], [0.08, 'Bougie'], [0.16, 'Lanterne'], [0.27, 'Lampe d’atelier'],
+  [0.4, 'Réverbère'], [0.55, 'Projecteur'], [0.72, 'Sémaphore'], [0.88, 'Phare'], [1, 'Plein jour'],
+];
+
+function xpDe(t) { return t.demo ? 50 : Math.round(t.minutes / 6); }
+
+/* ---------- état ---------- */
+
+const vide = () => ({
+  v: VERSION, preuves: {}, essais: {}, predictions: {}, mots: {}, jetons: {}, indices: {}, cartes: {},
+  courante: null, seances: 0, depuisExport: 0, reglages: { calme: false, temps: 90 },
+});
+
+let etat = vide();
+let memoireOk = true;
+
+function charger() {
+  try {
+    const brut = localStorage.getItem(CLE);
+    if (brut) etat = migrer(JSON.parse(brut));
+    localStorage.setItem(CLE + '-essai', '1');
+    localStorage.removeItem(CLE + '-essai');
+  } catch (e) { memoireOk = false; }
+}
+
+function migrer(o) {
+  if (!o || typeof o !== 'object' || o.v !== VERSION || typeof o.preuves !== 'object' || !o.preuves) {
+    throw new Error('Ce fichier n’est pas une sauvegarde de fire2-quest.');
+  }
+  const n = vide();
+  for (const k of Object.keys(n)) if (o[k] !== undefined && o[k] !== null && typeof o[k] === typeof n[k]) n[k] = o[k];
+  if (typeof o.courante === 'string') n.courante = o.courante;
+  n.reglages = { ...vide().reglages, ...(o.reglages || {}) };
+  return n;
+}
+
+function sauver() {
+  try { localStorage.setItem(CLE, JSON.stringify(etat)); memoireOk = true; }
+  catch (e) { memoireOk = false; }
+}
+
+/* ---------- lecture de l'état ---------- */
+
+const prouvee = id => Boolean(etat.preuves[id]);
+const alaMain = id => Boolean(etat.preuves[id]?.main);
+const manquants = t => (t.deps || []).filter(d => parId.has(d) && !prouvee(d));
+const ouverte = t => !prouvee(t.id) && manquants(t).length === 0;
+const xpActuel = () => taches.reduce((n, t) => n + (prouvee(t.id) && !alaMain(t.id) ? xpDe(t) : 0), 0);
+const etapeFinie = e => e.taches.filter(t => t.demo).every(t => prouvee(t.id));
+
+function palier(xp) {
+  const part = XP_TOTAL ? xp / XP_TOTAL : 0;
+  let i = 0;
+  while (i + 1 < PALIERS.length && part >= PALIERS[i + 1][0]) i++;
+  const suivant = PALIERS[i + 1];
+  return { nom: PALIERS[i][1], suivant: suivant && { nom: suivant[1], xp: Math.ceil(suivant[0] * XP_TOTAL) }, debut: Math.ceil(PALIERS[i][0] * XP_TOTAL) };
+}
+
+function prochaine() {
+  const c = parId.get(etat.courante);
+  if (c && !prouvee(c.id)) return c;
+  if (c) {
+    const meme = taches.filter(t => t.etape === c.etape && ouverte(t));
+    if (meme.length) return meme[0];
+  }
+  return taches.find(ouverte) || null;
+}
+
+/* Trois propositions au plus : la suite logique, une plus courte, un pas de côté. */
+function propositions(minutes) {
+  const libres = taches.filter(t => ouverte(t) && t.minutes <= minutes);
+  const suite = prochaine();
+  const sortie = [];
+  const ajouter = (t, raison) => { if (t && !sortie.some(x => x.t.id === t.id)) sortie.push({ t, raison }); };
+  if (suite && suite.minutes <= minutes) ajouter(suite, 'la suite logique');
+  const autres = libres.filter(t => t.id !== suite?.id);
+  ajouter(autres.find(t => t.etape === suite?.etape), 'dans la même étape');
+  ajouter([...autres].filter(t => t.minutes <= 60).sort((a, b) => a.minutes - b.minutes)[0], 'la plus courte');
+  ajouter(autres.find(t => t.etape !== suite?.etape), 'un pas de côté');
+  return sortie.slice(0, 3);
+}
+
+/* ---------- preuve ---------- */
+
+const ALPHABET = 'ACDEFGHJKLMNPQRTUVWXY34679';
+function jeton(id) {
+  if (!etat.jetons[id]) {
+    const octets = crypto.getRandomValues(new Uint8Array(5));
+    etat.jetons[id] = Array.from(octets, o => ALPHABET[o % ALPHABET.length]).join('');
+    sauver();
+  }
+  return etat.jetons[id];
+}
+
+const commande = t =>
+  `{ echo "fire2-quest ${t.id} ${jeton(t.id)}"\n${t.preuve.commandes.trim()}\n} 2>&1 | tee /tmp/fire2-quest-${t.id}.txt`;
+
+function accepter(t, r) {
+  const avant = etat.preuves[t.id], premiere = !avant || Boolean(avant.main);
+  const le = new Date().toISOString();
+  etat.preuves[t.id] = { le, sortie: r.extrait, xp: xpDe(t) };
+  const mesures = [...(avant?.mesures || []), ...(r.mesure === null ? [] : [{ le, v: r.mesure }])];
+  if (mesures.length) etat.preuves[t.id].mesures = mesures;
+  if (t.question && !etat.cartes[t.id]) etat.cartes[t.id] = { vues: 0, prochaine: etat.seances + 1 };
+  delete etat.jetons[t.id];
+  etat.depuisExport++;
+  const suite = taches.filter(x => x.etape === t.etape && ouverte(x))[0] || taches.find(ouverte);
+  etat.courante = suite ? suite.id : t.id;
+  sauver();
+  return premiere;
+}
+
+function refuser(t, r) {
+  const liste = etat.essais[t.id] || (etat.essais[t.id] = []);
+  const lignes = r.extrait.split('\n').filter(l => l.trim());
+  liste.push({ le: new Date().toISOString(), manque: r.controles.filter(c => !c.ok).map(c => c.libelle), fin: lignes.slice(-6).join('\n') });
+  if (liste.length > 12) liste.shift();
+  sauver();
+}
+
+/* ---------- séances et rappels : comptés en séances de travail, jamais en jours ---------- */
+
+let seanceOuverte = false;
+function ouvrirSeance() {
+  if (seanceOuverte) return;
+  seanceOuverte = true;
+  etat.seances++;
+  sauver();
+}
+const ECARTS = [1, 4, 12];
+function carteDue() {
+  const id = Object.keys(etat.cartes).find(k => parId.has(k) && prouvee(k) && !etat.cartes[k].sue && etat.cartes[k].prochaine <= etat.seances);
+  return id ? parId.get(id) : null;
+}
+function repondreCarte(id, su) {
+  const c = etat.cartes[id];
+  c.vues = su ? c.vues + 1 : 0;
+  if (c.vues >= ECARTS.length) c.sue = true;
+  c.prochaine = etat.seances + ECARTS[Math.min(c.vues, ECARTS.length - 1)];
+  sauver();
+}
+
+/* ---------- sauvegarde ---------- */
+
+function telecharger(nom, contenu, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([contenu], { type }));
+  a.download = nom;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+const jourISO = () => new Date().toISOString().slice(0, 10);
+
+function exporter() {
+  etat.depuisExport = 0;
+  sauver();
+  telecharger(`fire2-quest-${jourISO()}.json`, JSON.stringify(etat, null, 1), 'application/json');
+}
+
+function importer(texte) {
+  const n = migrer(JSON.parse(texte));
+  etat = n;
+  sauver();
+}
+
+function carnetMarkdown() {
+  const l = [`# Carnet fire2-quest`, '', `XP ${xpActuel()} sur ${XP_TOTAL}. Chaque entrée porte la sortie qui la prouve.`, ''];
+  for (const e of D.etapes) {
+    const faites = e.taches.filter(t => prouvee(t.id));
+    if (!faites.length) continue;
+    l.push(`## ${e.id}. ${e.titre}`, '');
+    for (const t of faites) {
+      const p = etat.preuves[t.id];
+      l.push(`### ${t.id} ${t.titre}`, '', p.main ? `Validée à la main le ${p.le.slice(0, 10)} : ${p.main}` : `Prouvée le ${p.le.slice(0, 10)}.`, '');
+      if (etat.predictions[t.id]) l.push(`Prédiction : ${etat.predictions[t.id].v}`, '');
+      if (p.mesures) l.push(`Mesures : ${p.mesures.map(m => `${m.v} ${t.preuve.mesure.unite}`).join(', ')}`, '');
+      if (etat.mots[t.id]) l.push(`Note : ${etat.mots[t.id]}`, '');
+      if (p.sortie) l.push('```text', p.sortie.replace(/```/g, "'''"), '```', '');
+    }
+  }
+  return l.join('\n');
+}
+
+/* ---------- rendu ---------- */
+
+const $ = (s, r = document) => r.querySelector(s);
+const echap = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+/* Texte riche minimal : `code` et rien d'autre. */
+const riche = s => echap(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+const dateLisible = iso => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+const duree = m => (m < 60 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m / 60} h`);
+
+const ICONES = {
+  oui: '<path d="M3 8.5l3.2 3.2L13 4.8"/>',
+  non: '<path d="M4 4l8 8M12 4l-8 8"/>',
+  copier: '<path d="M5.5 5.5V3h7.5v7.5h-2.5M3 5.5h7.5V13H3z"/>',
+  drapeau: '<path d="M4 14V2.5h8L10 5.75 12 9H4"/>',
+  main: '<path d="M3 13l1-3.5L11 2.5l2.5 2.5-7 7z"/>',
+  suite: '<path d="M3 8h9M8.5 4.5L12 8l-3.5 3.5"/>',
+  sauver: '<path d="M8 2.5v7M5 6.8L8 9.8l3-3M3 12.8h10"/>',
+};
+const icone = n => `<svg class="ico" viewBox="0 0 16 16" aria-hidden="true">${ICONES[n]}</svg>`;
+
+const ui = { vue: 'machine', zone: null, tache: null, resultat: null, collage: '', points: {}, main: false, prop: false, eclat: null };
+
+function statut(t) {
+  if (alaMain(t.id)) return 'main';
+  if (prouvee(t.id)) return 'prouvee';
+  if (etat.essais[t.id]?.length || etat.courante === t.id) return 'encours';
+  return ouverte(t) ? 'ouverte' : 'apres';
+}
+const MOT_STATUT = { main: 'validée à la main', prouvee: 'prouvée', encours: 'en cours', ouverte: 'ouverte', apres: 'pour plus tard' };
+
+function rendre() {
+  rendreBandeau();
+  rendreVue();
+  rendrePanneau();
+  rendreEtages();
+}
+
+function rendreBandeau() {
+  const xp = xpActuel(), p = palier(xp);
+  const but = p.suivant ? p.suivant.xp : XP_TOTAL;
+  $('#xp').innerHTML = `<span class="xp-nom">${p.nom}</span>
+    <span class="xp-barre" role="img" aria-label="${xp} XP, ${p.suivant ? `prochain palier ${p.suivant.nom} à ${but}` : 'dernier palier'}"><i style="transform:scaleX(${Math.max(0, Math.min(1, (xp - p.debut) / Math.max(1, but - p.debut)))})"></i></span>
+    <span class="xp-val">${xp}<small> / ${but} XP</small></span>`;
+  for (const b of document.querySelectorAll('[data-vue]')) b.setAttribute('aria-current', b.dataset.vue === ui.vue ? 'page' : 'false');
+  $('#alerte-memoire').hidden = memoireOk;
+  document.documentElement.classList.toggle('calme', etat.reglages.calme);
+}
+
+function rendreEtages() {
+  const barre = $('#etages'), x = barre.scrollLeft;
+  const bouton = e => {
+    const n = e.taches.length, f = e.taches.filter(t => prouvee(t.id)).length;
+    const ici = parId.get(etat.courante)?.etape === e.id;
+    return `<button type="button" class="etage${ui.zone === e.id ? ' vise' : ''}${f === n ? ' plein' : ''}${ici ? ' ici' : ''}" data-act="zone" data-id="${e.id}"
+      aria-pressed="${ui.zone === e.id}" aria-label="Étape ${e.id}, ${echap(e.titre)}, ${f} tâches prouvées sur ${n}${ici ? ', tu es ici' : ''}">
+      <span class="etage-nom">${echap(e.court)}</span>
+      <span class="fenetres" aria-hidden="true">${e.taches.map(t => `<i class="${statut(t)}${t.demo ? ' demo' : ''}"></i>`).join('')}</span>
+    </button>`;
+  };
+  barre.innerHTML = D.arcs.map(a => `<section class="arc" aria-label="${echap(a.titre)}"><p aria-hidden="true">${echap(a.titre)}</p><div>${D.etapes.filter(e => a.etapes.includes(e.id)).map(bouton).join('')}</div></section>`).join('');
+  barre.scrollLeft = x;
+}
+
+function rendreVue() {
+  const v = $('#vue');
+  v.dataset.vue = ui.vue;
+  if (ui.vue === 'machine') {
+    if (!$('#machine', v)) { v.innerHTML = '<div id="machine"></div>'; M.monter($('#machine'), { choisir: choisirTache }); }
+    M.actualiser({
+      statuts: Object.fromEntries(taches.map(t => [t.id, statut(t)])),
+      courante: (ui.tache || prochaine())?.id, zone: ui.zone, eclat: ui.eclat,
+      finies: new Set(D.etapes.filter(etapeFinie).map(e => e.id)), calme: etat.reglages.calme,
+    });
+    ui.eclat = null;
+    return;
+  }
+  if (ui.vue === 'plan') v.innerHTML = vuePlan();
+  if (ui.vue === 'carnet') v.innerHTML = vueCarnet();
+  if (ui.vue === 'instruments') { v.innerHTML = vueInstruments(); }
+  if (ui.vue === 'notions') v.innerHTML = vueNotions();
+}
+
+function vuePlan() {
+  return `<div class="page"><h2>Le plan</h2>
+  <p class="chapo">${D.etapes.length} étapes, ${taches.length} tâches, environ ${Math.round(taches.reduce((n, t) => n + t.minutes, 0) / 60)} heures de travail. L’ordre est conseillé, jamais imposé : une preuve compte même si tu arrives par un autre chemin.</p>
+  ${D.etapes.map(e => {
+    const f = e.taches.filter(t => prouvee(t.id)).length;
+    return `<section class="plan-etape" id="plan-${e.id}"><header><h3>${e.id}. ${echap(e.titre)}</h3><p>${riche(e.pourquoi)}</p>
+      <p class="plan-chiffres">${f} sur ${e.taches.length} prouvées, ${duree(e.taches.reduce((n, t) => n + t.minutes, 0))}</p></header>
+      <ol>${e.taches.map(t => `<li><button type="button" class="ligne ${statut(t)}" data-act="tache" data-id="${t.id}">
+        <i class="temoin ${statut(t)}" aria-hidden="true"></i><span class="ligne-id">${t.id}</span>
+        <span class="ligne-titre">${riche(t.titre)}${t.demo ? ' <b class="etiquette">démo</b>' : ''}${t.seul ? ' <b class="etiquette seul">à coder seul</b>' : ''}</span>
+        <span class="ligne-duree">${duree(t.minutes)}</span><span class="sr">${MOT_STATUT[statut(t)]}</span></button></li>`).join('')}</ol></section>`;
+  }).join('')}</div>`;
+}
+
+function entrees() {
+  const l = [];
+  for (const [id, p] of Object.entries(etat.preuves)) if (parId.has(id)) l.push({ le: p.le, id, type: p.main ? 'main' : 'preuve', p });
+  for (const [id, es] of Object.entries(etat.essais)) if (parId.has(id)) for (const x of es) l.push({ le: x.le, id, type: 'essai', x });
+  return l.sort((a, b) => (a.le < b.le ? 1 : -1));
+}
+
+function vueCarnet() {
+  const l = entrees();
+  let jour = '';
+  return `<div class="page"><div class="page-tete"><h2>Le carnet</h2>
+    <button type="button" class="bouton" data-act="exporter-carnet" ${l.length ? '' : 'disabled'}>${icone('sauver')}Exporter en Markdown</button></div>
+  <p class="chapo">Tes preuves et tes essais ratés, avec le message exact. Un échec noté ici est une panne que tu sauras reconnaître.</p>
+  ${l.length ? l.map(e => {
+    const t = parId.get(e.id), j = dateLisible(e.le);
+    const tete = j !== jour ? `<h3 class="jour">${(jour = j)}</h3>` : '';
+    if (e.type === 'essai') return `${tete}<article class="entree essai"><h4><button type="button" data-act="tache" data-id="${t.id}">${t.id} ${riche(t.titre)}</button><span>essai</span></h4>
+      <p>Il manquait : ${riche(e.x.manque.join(' ; '))}.</p><pre>${echap(e.x.fin)}</pre></article>`;
+    const pred = etat.predictions[t.id];
+    return `${tete}<article class="entree ${e.type}"><h4><button type="button" data-act="tache" data-id="${t.id}">${t.id} ${riche(t.titre)}</button><span>${e.type === 'main' ? 'validée à la main' : `prouvée, ${e.p.xp} XP`}</span></h4>
+      ${e.type === 'main' ? `<p>${echap(e.p.main)}</p>` : ''}
+      ${pred ? `<p>Tu avais prédit : ${echap(pred.v)}.</p>` : ''}
+      ${e.p.sortie ? `<details><summary>Voir la sortie</summary><pre>${echap(e.p.sortie)}</pre></details>` : ''}</article>`;
+  }).join('') : '<p class="vide">Rien encore. La première preuve acceptée ouvrira le carnet.</p>'}</div>`;
+}
+
+function vueInstruments() {
+  const avec = taches.filter(t => t.preuve.mesure);
+  return `<div class="page"><h2>Les instruments</h2>
+  <p class="chapo">Un cadran s’allume à ta première vraie mesure. Les repères viennent de sources publiées, sur d’autres machines que la tienne : ils donnent une échelle, pas un classement.</p>
+  <div class="cadrans">${avec.map(t => cadran(t)).join('')}</div></div>`;
+}
+
+function cadran(t) {
+  const m = t.preuve.mesure, ms = etat.preuves[t.id]?.mesures || [];
+  const u = echap(m.unite);
+  if (!ms.length) return `<article class="cadran eteint"><h3>${echap(m.nom)}</h3><p>Pas encore mesuré. C’est la tâche <button type="button" class="lien" data-act="tache" data-id="${t.id}">${t.id}</button>.</p>${m.repere ? `<p class="repere-txt">Repère : ${echap(m.repere.libelle)}, ${m.repere.valeur} ${u}.</p>` : ''}</article>`;
+  const vals = ms.map(x => x.v), der = vals[vals.length - 1];
+  const haut = Math.max(...vals, m.repere?.valeur ?? 0) * 1.15 || 1;
+  const L = 300, H = 110, G = 8, B = 14;
+  const x = i => G + (vals.length === 1 ? (L - 2 * G) / 2 : i * (L - 2 * G) / (vals.length - 1));
+  const y = v => H - B - (v / haut) * (H - B - 12);
+  const fmt = n => n.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
+  return `<article class="cadran"><h3>${echap(m.nom)}</h3>
+    <p class="cadran-val">${fmt(der)} <small>${u}</small></p>
+    <svg viewBox="0 0 ${L} ${H}" role="img" aria-label="${echap(m.nom)} : ${vals.map(fmt).join(', ')} ${u}">
+      <line x1="${G}" x2="${L - G}" y1="${H - B}" y2="${H - B}" class="axe"/>
+      ${m.repere ? `<line x1="${G}" x2="${L - G}" y1="${y(m.repere.valeur)}" y2="${y(m.repere.valeur)}" class="repere"/>` : ''}
+      ${vals.length > 1 ? `<polyline points="${vals.map((v, i) => `${x(i)},${y(v)}`).join(' ')}" class="courbe"/>` : ''}
+      ${vals.map((v, i) => `<g class="point"><circle cx="${x(i)}" cy="${y(v)}" r="4.5"/><circle cx="${x(i)}" cy="${y(v)}" r="13" class="cible"><title>${fmt(v)} ${u}, le ${dateLisible(ms[i].le)}</title></circle></g>`).join('')}
+    </svg>
+    ${m.repere ? `<p class="repere-txt">Trait pointillé : ${echap(m.repere.libelle)}, ${fmt(m.repere.valeur)} ${u}.</p>` : ''}
+    <details><summary>Valeurs</summary><table><tbody>${ms.map(z => `<tr><td>${dateLisible(z.le)}</td><td>${fmt(z.v)} ${u}</td></tr>`).join('')}</tbody></table></details>
+    <button type="button" class="lien" data-act="tache" data-id="${t.id}">Refaire la mesure (${t.id})</button></article>`;
+}
+
+function vueNotions() {
+  const vues = new Set(taches.filter(t => prouvee(t.id)).flatMap(t => t.notions || []));
+  const prochaines = new Set((prochaine()?.notions) || []);
+  const rang = id => (prochaines.has(id) ? 0 : vues.has(id) ? 1 : 2);
+  return `<div class="page"><h2>Les notions</h2><p class="chapo">Le vocabulaire de la machine. Celles de ta tâche en cours viennent d’abord.</p>
+    <dl class="notions">${Object.entries(D.notions).sort((a, b) => rang(a[0]) - rang(b[0]) || a[1].titre.localeCompare(b[1].titre, 'fr')).map(([id, n]) =>
+      `<div class="notion${vues.has(id) ? ' vue' : ''}${prochaines.has(id) ? ' maintenant' : ''}" id="notion-${id}"><dt>${riche(n.titre)}</dt><dd>${riche(n.texte)}${n.lien ? ` <a href="${echap(n.lien)}" rel="noreferrer" target="_blank">Lire la source</a>` : ''}</dd></div>`).join('')}</dl></div>`;
+}
+
+/* ---------- panneau de tâche ---------- */
+
+function rendrePanneau() {
+  const p = $('#panneau');
+  const t = ui.tache || prochaine();
+  if (!t) { p.innerHTML = panneauFin(); return; }
+  const reprise = !ui.tache;
+  p.innerHTML = `${reprise ? tete() : `<button type="button" class="retour" data-act="reprise">Revenir à la reprise</button>`}${fiche(t)}`;
+  p.dataset.tache = t.id;
+}
+
+function tete() {
+  const l = entrees(), derniere = l.find(e => e.type !== 'essai'), carte = carteDue();
+  const debut = !l.length;
+  return `<section class="reprise">
+    <h2>${debut ? 'Par où commencer' : 'Où tu en étais'}</h2>
+    ${debut ? `<p>${riche(D.accueil)}</p>` : `<p>Dernière preuve : <b>${derniere ? `${derniere.id} ${riche(parId.get(derniere.id).titre)}` : 'aucune pour l’instant'}</b>.</p>`}
+    ${!debut && D.remise ? `<details class="remise"><summary>Remettre la pile en route</summary>${blocCode(D.remise.commandes, 'remise')}<p>${riche(D.remise.note)}</p></details>` : ''}
+    ${carte ? carteRappel(carte) : ''}
+    <div class="temps" role="group" aria-label="Temps devant toi"><span>J’ai</span>${[[60, '1 h'], [90, '1 h 30'], [120, '2 h']].map(([m, n]) =>
+      `<button type="button" data-act="temps" data-min="${m}" aria-pressed="${etat.reglages.temps === m}">${n}</button>`).join('')}</div>
+    ${choix()}
+  </section>`;
+}
+
+function choix() {
+  const l = propositions(etat.reglages.temps);
+  if (!l.length) return '<p class="note">Aucune tâche ouverte ne tient dans ce temps. Prends-en une plus longue et arrête-toi où tu veux : rien ne se perd.</p>';
+  const actuelle = prochaine();
+  return `<ul class="choix">${l.map(({ t, raison }) => `<li><button type="button" class="${t.id === actuelle?.id ? 'actuel' : ''}" data-act="prendre" data-id="${t.id}">
+    <span>${t.id} ${riche(t.titre)}</span><small>${raison}, ${duree(t.minutes)}</small></button></li>`).join('')}</ul>`;
+}
+
+function carteRappel(t) {
+  const q = t.question, vus = ui.points['c' + t.id];
+  return `<div class="carte"><h3>Une question de tout à l’heure</h3><p>${riche(q.q)}</p>
+    ${vus ? `<ul class="points">${q.points.map(x => `<li>${riche(x)}</li>`).join('')}</ul><div class="rang"><button type="button" class="bouton" data-act="carte-su" data-id="${t.id}">Je l’avais</button><button type="button" class="bouton" data-act="carte-non" data-id="${t.id}">À revoir</button></div>`
+    : `<div class="rang"><button type="button" class="bouton" data-act="carte-voir" data-id="${t.id}">Comparer avec la réponse</button><button type="button" class="lien" data-act="carte-plus-tard" data-id="${t.id}">Pas maintenant</button></div>`}</div>`;
+}
+
+function blocCode(texte, cle) {
+  return `<div class="code"><pre tabindex="0">${echap(texte)}</pre><button type="button" class="copier" data-act="copier" data-cle="${cle}">${icone('copier')}<span>Copier</span></button></div>`;
+}
+
+function fiche(t) {
+  const s = statut(t), p = etat.preuves[t.id], e = etapeDe(t.id), attend = manquants(t), n = etat.indices[t.id] || 0;
+  const fait = Boolean(p);
+  return `<article class="fiche ${s}">
+    <header><h2>${riche(t.titre)}</h2>
+      <p class="meta"><span>${t.id}, ${echap(e.court)}</span><span>${duree(t.minutes)}</span><span>${xpDe(t)} XP</span><span class="mot ${s}">${MOT_STATUT[s]}</span></p></header>
+    ${attend.length && !fait ? `<p class="note">Plus simple après ${attend.map(d => `<button type="button" class="lien" data-act="tache" data-id="${d}">${d}</button>`).join(', ')}. Tu peux quand même la prendre.</p>` : ''}
+    ${fait ? recu(t, p) : ''}
+    <p class="but">${riche(t.but)}</p>
+    ${t.pourquoi ? `<p>${riche(t.pourquoi)}</p>` : ''}
+    ${t.seul ? `<p class="seul-note">Tu codes celle-ci toi-même. Ni les étapes ni les indices ne donnent la solution. Demande à l’IA des explications et des questions, pas du code.</p>` : ''}
+    ${t.prediction ? prediction(t) : ''}
+    <h3>Le travail</h3><ol class="pas">${t.pas.map(x => `<li>${riche(x)}</li>`).join('')}</ol>
+    ${t.ou?.length ? `<h3>Où regarder</h3><ul class="ou">${t.ou.map(o => `<li><a href="${echap(o.url)}" target="_blank" rel="noreferrer"><code>${echap(o.nom)}</code></a> ${riche(o.note || '')}</li>`).join('')}</ul>` : ''}
+    ${t.notions?.length ? `<p class="notions-liens">Notions : ${t.notions.filter(k => D.notions[k]).map(k => `<button type="button" class="lien" data-act="notion" data-id="${k}">${riche(D.notions[k].titre)}</button>`).join(', ')}</p>` : ''}
+    ${t.indices?.length ? `<h3>Si tu bloques</h3>${n ? `<ol class="indices">${t.indices.slice(0, n).map(x => `<li>${riche(x)}</li>`).join('')}</ol>` : ''}
+      ${n < t.indices.length ? `<button type="button" class="bouton" data-act="indice" data-id="${t.id}">${n ? 'Un indice de plus' : 'Voir un indice'} <small>${n} sur ${t.indices.length}</small></button>` : '<p class="note">Tu as tous les indices. Découpe le problème, note ce que tu observes, reviens demain : la tâche ne bouge pas.</p>'}` : ''}
+    ${preuve(t, fait)}
+    <h3><label for="mot">Un mot pour la prochaine fois</label></h3>
+    <textarea id="mot" data-id="${t.id}" rows="2" placeholder="La prochaine action, en une ligne">${echap(etat.mots[t.id] || '')}</textarea>
+  </article>`;
+}
+
+function prediction(t) {
+  const v = etat.predictions[t.id];
+  if (prouvee(t.id)) return v ? `<p class="predit">Tu avais prédit : <b>${echap(v.v)}</b>.</p>` : '';
+  return `<div class="prediction"><label for="pred">Avant de commencer, parie : ${riche(t.prediction)}</label>
+    <input id="pred" data-id="${t.id}" type="text" autocomplete="off" value="${echap(v?.v || '')}" placeholder="Ta réponse, même fausse. Ou rien."></div>`;
+}
+
+function recu(t, p) {
+  const m = t.preuve.mesure && p.mesures?.length ? ` Mesuré : <b>${p.mesures[p.mesures.length - 1].v} ${echap(t.preuve.mesure.unite)}</b>.` : '';
+  return `<div class="recu"><p>${p.main ? `Validée à la main le ${dateLisible(p.le)}, sans XP : ${echap(p.main)}` : `Prouvée le ${dateLisible(p.le)}, ${p.xp} XP.`}${m}</p>
+    ${t.demo && !p.main ? `<button type="button" class="bouton" data-act="scene" data-id="${t.etape}">${icone('suite')}Regarder la machine tourner</button>` : ''}
+    <button type="button" class="lien" data-act="annuler" data-id="${t.id}">Retirer cette preuve</button></div>`;
+}
+
+function preuve(t, fait) {
+  const r = ui.resultat?.id === t.id ? ui.resultat : null;
+  return `<section class="preuve" aria-labelledby="titre-preuve"><h3 id="titre-preuve">${fait ? 'Rejouer la preuve' : t.demo ? 'La démo' : 'La preuve'}</h3>
+    ${t.demo ? `<p>${riche(t.demo)}</p>` : ''}
+    <p>${riche(t.preuve.attendu)}</p>
+    ${blocCode(commande(t), 'preuve')}
+    ${t.preuve.avant ? `<p class="note">${riche(t.preuve.avant)}</p>` : ''}
+    <label for="collage">Colle toute la sortie ici</label>
+    <textarea id="collage" data-id="${t.id}" rows="4" spellcheck="false" autocomplete="off">${echap(ui.collage)}</textarea>
+    <div class="rang"><button type="button" class="bouton principal" data-act="verifier" data-id="${t.id}">Vérifier la preuve</button>
+      ${fait ? '' : `<button type="button" class="lien" data-act="main" data-id="${t.id}" aria-expanded="${ui.main}">Ma preuve est bonne, mais refusée</button>`}</div>
+    <div id="resultat" role="status">${r ? resultat(r) : ''}</div>
+    ${ui.main && !fait ? `<div class="alamain"><label for="raison">Écris ce que tu as vu et pourquoi c’est bon. La pièce s’allumera, hachurée, sans XP.</label>
+      <textarea id="raison" rows="2"></textarea><button type="button" class="bouton" data-act="sceller" data-id="${t.id}">${icone('main')}Valider à la main</button></div>` : ''}
+  </section>`;
+}
+
+function resultat(r) {
+  const n = r.controles.filter(c => !c.ok).length;
+  return `<p class="verdict">${r.ok ? 'Preuve acceptée.' : `Il manque ${n === 1 ? 'un point' : `${n} points`}. L’essai est noté dans le carnet, rien n’est perdu.`}</p>
+    <ul class="controles">${r.controles.map(c => `<li class="${c.ok ? 'oui' : 'non'}">${icone(c.ok ? 'oui' : 'non')}<span><span class="sr">${c.ok ? 'Bon :' : 'Manque :'}</span> ${riche(c.libelle)}${c.aide ? `<small>${riche(c.aide)}</small>` : ''}</span></li>`).join('')}</ul>`;
+}
+
+const panneauFin = () => `<section class="reprise"><h2>Plein jour</h2><p>${riche(D.fin)}</p></section>`;
+
+/* ---------- actions ---------- */
+
+function annoncer(texte) { $('#annonce').textContent = ''; setTimeout(() => { $('#annonce').textContent = texte; }, 40); }
+
+function choisirTache(id, focus = true) {
+  ui.tache = parId.get(id);
+  ui.resultat = null; ui.collage = ''; ui.main = false;
+  rendre();
+  $('#panneau').scrollTop = 0;
+  if (focus) $('#panneau').focus({ preventScroll: innerWidth > 1000 });
+}
+
+function verifierCollage(id) {
+  const t = parId.get(id);
+  const brut = $('#collage').value;
+  if (!brut.trim()) {
+    ui.resultat = null;
+    $('#resultat').innerHTML = '<p class="verdict">La zone est vide : lance la commande, puis colle sa sortie.</p>';
+    return;
+  }
+  ouvrirSeance();
+  const r = verifier(t, brut);
+  ui.resultat = { ...r, id };
+  if (!r.ok) { refuser(t, r); ui.collage = brut; $('#resultat').innerHTML = resultat(r); rendreEtages(); return; }
+  const premiere = accepter(t, r);
+  ui.collage = ''; ui.main = false;
+  ui.tache = t;
+  if (premiere) { ui.eclat = id; ui.vue = 'machine'; ui.zone = t.etape; }
+  rendre();
+  celebrer(t, premiere);
+}
+
+function celebrer(t, premiere) {
+  const p = $('#panneau');
+  const suite = prochaine();
+  const e = etapeDe(t.id);
+  const boite = document.createElement('section');
+  boite.className = 'succes';
+  boite.innerHTML = `<h2>${premiere ? (t.demo ? `${echap(e.capacite)}` : 'Allumé.') : 'Preuve rejouée.'}</h2>
+    <p>${riche(premiere ? t.apres || t.but : 'La nouvelle sortie remplace l’ancienne dans le carnet.')}</p>
+    ${premiere ? `<p class="gain">+${xpDe(t)} XP</p>` : ''}
+    ${suite && suite.id !== t.id ? `<button type="button" class="bouton principal" data-act="prendre" data-id="${suite.id}">${icone('suite')}Ensuite : ${suite.id} ${riche(suite.titre)}</button>` : ''}`;
+  p.prepend(boite);
+  p.scrollTop = 0;
+  boite.tabIndex = -1;
+  boite.focus({ preventScroll: true });
+  annoncer(`Preuve acceptée pour ${t.id}. ${premiere ? `${xpDe(t)} XP gagnés.` : ''}`);
+}
+
+const actions = {
+  vue: b => { ui.vue = b.dataset.vue; rendre(); $('#vue').scrollTop = 0; },
+  zone: b => { ui.zone = ui.zone === b.dataset.id ? null : b.dataset.id; if (ui.vue !== 'machine') { ui.vue = 'plan'; rendre(); $(`#plan-${b.dataset.id}`)?.scrollIntoView({ block: 'start' }); } else rendre(); },
+  tache: b => choisirTache(b.dataset.id),
+  reprise: () => { ui.tache = null; ui.resultat = null; ui.collage = ''; rendre(); $('#panneau').scrollTop = 0; },
+  prendre: b => { ouvrirSeance(); etat.courante = b.dataset.id; sauver(); ui.zone = parId.get(b.dataset.id).etape; choisirTache(b.dataset.id); },
+  temps: b => { etat.reglages.temps = Number(b.dataset.min); sauver(); rendrePanneau(); $(`[data-min="${b.dataset.min}"]`)?.focus(); },
+  indice: b => { const id = b.dataset.id; etat.indices[id] = (etat.indices[id] || 0) + 1; sauver(); garder(rendrePanneau); $('.indices li:last-child')?.scrollIntoView({ block: 'nearest' }); },
+  notion: b => { ui.vue = 'notions'; rendre(); const n = $(`#notion-${b.dataset.id}`); n?.scrollIntoView({ block: 'center' }); n?.classList.add('visee'); },
+  verifier: b => verifierCollage(b.dataset.id),
+  main: () => { ui.main = !ui.main; ui.collage = $('#collage').value; garder(rendrePanneau); $('#raison')?.focus(); },
+  sceller: b => {
+    const raison = $('#raison').value.trim();
+    if (raison.length < 15) { $('#resultat').innerHTML = '<p class="verdict">Une phrase complète, s’il te plaît : tu la reliras dans six mois.</p>'; return; }
+    const t = parId.get(b.dataset.id);
+    etat.preuves[t.id] = { le: new Date().toISOString(), main: raison, sortie: extraire(nettoyer($('#collage').value)), xp: 0 };
+    etat.depuisExport++;
+    const s = prochaine(); etat.courante = s ? s.id : t.id;
+    sauver(); ui.main = false; ui.collage = ''; ui.resultat = null; ui.eclat = t.id; rendre();
+  },
+  annuler: b => dialogue('Retirer cette preuve ?', '<p>La pièce s’éteint et ses XP partent. La sortie enregistrée est effacée de la sauvegarde.</p>', 'Retirer la preuve', () => { delete etat.preuves[b.dataset.id]; delete etat.cartes[b.dataset.id]; sauver(); rendre(); }),
+  scene: b => { ui.vue = 'machine'; ui.zone = b.dataset.id; rendre(); M.scene(b.dataset.id); },
+  copier: async b => {
+    const t = ui.tache || prochaine();
+    const texte = b.dataset.cle === 'remise' ? D.remise.commandes : commande(t);
+    let ok = true;
+    try { await navigator.clipboard.writeText(texte); }
+    catch (e) {
+      const z = document.createElement('textarea'); z.value = texte; z.style.position = 'fixed'; z.style.opacity = '0'; document.body.append(z); z.select();
+      ok = document.execCommand('copy'); z.remove();
+    }
+    ouvrirSeance();
+    $('span', b).textContent = ok ? 'Copié' : 'Sélectionne et copie';
+    setTimeout(() => { const s = $('span', b); if (s) s.textContent = 'Copier'; }, 1800);
+  },
+  'carte-voir': b => { ui.points['c' + b.dataset.id] = true; rendrePanneau(); },
+  'carte-su': b => { ouvrirSeance(); repondreCarte(b.dataset.id, true); rendrePanneau(); },
+  'carte-non': b => { ouvrirSeance(); repondreCarte(b.dataset.id, false); rendrePanneau(); },
+  'carte-plus-tard': b => { etat.cartes[b.dataset.id].prochaine = etat.seances + 2; sauver(); rendrePanneau(); },
+  'exporter-carnet': () => telecharger('carnet-fire2.md', carnetMarkdown(), 'text/markdown'),
+  donnees: () => dialogueDonnees(),
+  exporter: () => { exporter(); fermer(); },
+  'exporter-svg': () => { telecharger('machine-fire2.svg', M.exporterSVG(mesuresPourSVG()), 'image/svg+xml'); },
+  importer: () => {
+    try { importer($('#import-texte').value); ui.tache = null; ui.zone = null; fermer(); rendre(); annoncer('Sauvegarde importée.'); }
+    catch (e) { $('#import-msg').textContent = e instanceof SyntaxError ? 'Ce texte n’est pas du JSON complet. Reprends le fichier exporté.' : e.message; }
+  },
+  calme: b => { etat.reglages.calme = b.checked; sauver(); rendre(); },
+  zero: () => { fermer(); dialogue('Tout effacer ?', '<p>Les preuves, le carnet et les mesures de ce navigateur seront supprimés. Exporte d’abord si tu veux les garder.</p>', 'Tout effacer', () => { etat = vide(); sauver(); ui.tache = null; ui.zone = null; rendre(); }); },
+};
+
+function mesuresPourSVG() {
+  return taches.filter(t => t.preuve.mesure && etat.preuves[t.id]?.mesures?.length)
+    .map(t => ({ nom: t.preuve.mesure.nom, valeur: etat.preuves[t.id].mesures.at(-1).v, unite: t.preuve.mesure.unite }));
+}
+
+function garder(f) { const p = $('#panneau'), y = p.scrollTop, w = scrollY; f(); p.scrollTop = y; scrollTo(0, w); }
+
+/* ---------- dialogues ---------- */
+
+let suiteDialogue = null;
+function dialogue(titre, corps, action, f) {
+  const d = $('#dialogue');
+  suiteDialogue = f || null;
+  d.innerHTML = `<h2>${titre}</h2>${corps}<div class="rang fin">${action ? `<button type="button" class="bouton" data-ferme>Annuler</button><button type="button" class="bouton principal" data-confirme>${action}</button>` : '<button type="button" class="bouton" data-ferme>Fermer</button>'}</div>`;
+  if (!d.open) d.showModal();
+}
+const fermer = () => $('#dialogue').close();
+
+function dialogueDonnees() {
+  const n = etat.depuisExport;
+  dialogue('Ta progression', `
+    <p>${memoireOk ? 'Elle est gardée dans ce navigateur.' : 'Ce navigateur refuse de la garder : exporte-la avant de fermer.'} ${n ? `${n} ${n > 1 ? 'preuves' : 'preuve'} depuis le dernier export.` : 'Rien de nouveau depuis le dernier export.'}</p>
+    <div class="rang"><button type="button" class="bouton principal" data-act="exporter">${icone('sauver')}Exporter la sauvegarde</button>
+      <button type="button" class="bouton" data-act="exporter-carnet">Carnet en Markdown</button>
+      <button type="button" class="bouton" data-act="exporter-svg">Schéma de la machine en SVG</button></div>
+    <h3>Importer</h3>
+    <p><label for="import-fichier">Choisis un fichier exporté, ou colle son contenu. Il remplace la progression de ce navigateur.</label></p>
+    <input type="file" id="import-fichier" accept="application/json,.json">
+    <textarea id="import-texte" rows="3" aria-label="Contenu de la sauvegarde" spellcheck="false"></textarea>
+    <p id="import-msg" role="alert"></p>
+    <button type="button" class="bouton" data-act="importer">Importer</button>
+    <h3>Réglages</h3>
+    <label class="case"><input type="checkbox" data-act="calme" ${etat.reglages.calme ? 'checked' : ''}> Aucune animation</label>
+    <p><button type="button" class="lien" data-act="zero">Tout effacer et recommencer</button></p>`);
+}
+
+/* ---------- branchements ---------- */
+
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('[data-act]');
+  if (b && actions[b.dataset.act] && b.type !== 'checkbox') { actions[b.dataset.act](b); return; }
+  if (ev.target.closest('[data-ferme]')) fermer();
+  if (ev.target.closest('[data-confirme]')) { const f = suiteDialogue; fermer(); f?.(); }
+});
+document.addEventListener('change', ev => {
+  if (ev.target.dataset.act === 'calme') actions.calme(ev.target);
+  if (ev.target.id === 'import-fichier' && ev.target.files[0]) {
+    ev.target.files[0].text().then(x => { $('#import-texte').value = x; $('#import-msg').textContent = ''; });
+  }
+});
+document.addEventListener('input', ev => {
+  const e = ev.target;
+  if (e.id === 'mot') { if (e.value.trim()) etat.mots[e.dataset.id] = e.value; else delete etat.mots[e.dataset.id]; sauver(); }
+  if (e.id === 'pred') { if (e.value.trim()) etat.predictions[e.dataset.id] = { v: e.value.trim(), le: new Date().toISOString() }; else delete etat.predictions[e.dataset.id]; sauver(); }
+  if (e.id === 'collage') ui.collage = e.value;
+});
+document.addEventListener('paste', ev => {
+  if (ev.target.id === 'collage') setTimeout(() => verifierCollage(ev.target.dataset.id), 0);
+});
+/* Deux onglets ouverts : le dernier qui écrit gagne, l'autre se met à jour. */
+addEventListener('storage', ev => { if (ev.key === CLE && ev.newValue) { try { etat = migrer(JSON.parse(ev.newValue)); rendre(); } catch (e) { /* sauvegarde étrangère : on garde la nôtre */ } } });
+
+charger();
+rendre();
+
+/* Prise pour les tests automatiques (outils/tester.mjs). */
+window.FIRE2_JEU = { etat: () => etat, verifier: (id, s) => verifier(parId.get(id), s), jeton, xpActuel, XP_TOTAL, xpDe, taches, commande: id => commande(parId.get(id)) };
+})();

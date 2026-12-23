@@ -9,12 +9,13 @@ Rien n'a été exécuté : pas de `/dev/kvm`, pas de root sur la machine de rech
 - Firecracker ne fait que **relier une carte virtio-net de l'invité à un périphérique TAP de l'hôte**, via un fd. Il ne fait ni routage, ni NAT, ni DHCP, ni filtrage. Tout le reste (adresses, routes, pare-feu, DNS) est à nous. [code + doc]
 - Firecracker **ne crée pas le TAP** quand il tourne sous le jailer : il l'ouvre par son nom. Le TAP doit exister, être **persistant**, dans le **netns où le jailer l'a mis**, avec **comme propriétaire l'uid ET le gid** de la VM. [code]
 - Trois architectures : bridge partagé, un TAP routé par VM dans le netns de l'hôte, un netns par VM avec la même IP invitée partout. Pour fire2, la troisième est la bonne : elle existe déjà à moitié (un netns par VM) et c'est la seule qui rend les clones de snapshots simples. [déduction, étayée en section 4]
-- **Piège propre à fire2** : le shim crée le netns avec `CLONE_NEWNET` et lance Firecracker avec `--config-file`. Firecracker ouvre le TAP au moment de lire ce fichier, donc avant que quiconque ait pu créer le TAP dans un netns anonyme. Il faut créer le netns **avant** et le passer au jailer par `--netns` (section 5). Un netns tenu par un simple fd (`--netns /proc/self/fd/N`) est **exclu par le code** : le jailer ferme tous les fd ≥ 3 avant de lire `--netns`.
+- **Piège propre à fire2** : le shim crée le netns avec `CLONE_NEWNET` et lance Firecracker avec `--config-file`. Firecracker ouvre le TAP au moment de lire ce fichier, donc avant que quiconque ait pu créer le TAP dans un netns anonyme. Il faut créer le netns **avant** et le passer au jailer par `--netns` (section 5). Le chemin `--netns /proc/self/fd/N` est **exclu par le code** : le jailer ferme tous les fd ≥ 3 avant de lire `--netns`.
 - La MTU est un vrai sujet : Firecracker n'envoie que la valeur du champ `mtu` à l'invité et ne touche jamais à la MTU du TAP. Le TUN de Tailscale vaut 1280 par défaut. Un invité à 1500 derrière un chemin à 1280 produit des connexions qui « se bloquent sur les gros paquets » (section 6).
 - L'ordre « réseau puis snapshots » tient, **à une condition** : concevoir le réseau dès maintenant pour que deux VM puissent avoir la même IP invitée et le même nom de TAP. Sinon les snapshots rouvrent le chantier réseau.
-- Deux risques que le premier jet ne voyait pas. (1) Sur le noyau, **le compte** de conntrack est par netns mais **le plafond est global** : un sandbox qui émet des SYN à 100 000/s peut remplir la table de l'hôte en quelques secondes et couper les autres sandbox (section 7). (2) Un `accept` dans une chaîne ne lève pas le `drop` d'une autre : le `FORWARD DROP` de Docker ou d'ufw coupe les sandbox même si nos règles les acceptent. Il faut détecter cela au démarrage (section 9).
-- Aucune mesure n'a pu être faite ici : la roadmap doit commencer par une tâche de mesure (protocole en section 12), avant tout pool de slots.
-- À ne pas copier d'E2B : les règles iptables par slot sur l'hôte, les pools de slots, les redirections de proxies, l'absence de jailer, la plage 169.254/16 pour les VM (section 11).
+- Deux risques que le premier jet ne voyait pas. (1) Sur le noyau, **le compte** de conntrack est par netns mais **le plafond est global** : un sandbox qui émet des SYN à 100 000/s peut remplir la table de l'hôte en quelques secondes et couper les autres sandbox (section 7). (2) Un `accept` dans une chaîne ne lève pas le `drop` d'une autre : le `FORWARD DROP` de Docker ou d'ufw coupe les sandbox même si nos règles les acceptent. Il faut détecter cela au démarrage (section 10, « L'hôte n'est pas vide »).
+- Aucune mesure n'a pu être faite ici : la roadmap doit commencer par une tâche de mesure (protocole en section 10, « Mesurer avant de décider »), avant tout pool de slots.
+- Première version proposée : sortie `off` par défaut, puis un mode `internet` (tout ouvert sauf le privé, le tailnet et les métadonnées), IPv4 seulement, DNS écrit par l'agent, entrée par vsock (option A). Le filtrage par nom de domaine vient après (section 11).
+- À ne pas copier d'E2B : les règles iptables par slot sur l'hôte, les redirections de proxies, l'absence de jailer, la plage 169.254/16 pour les VM, et le pool de slots tant que la mesure M1 ne l'exige pas (section 11).
 
 ## 1. Ce que Firecracker fait vraiment
 
@@ -55,7 +56,7 @@ Un TAP, c'est quoi ? Un périphérique réseau noyau dont l'autre bout est un **
 | **veth** | deux interfaces reliées comme par un câble ; ce qui entre par l'une sort par l'autre ; on met un bout dans un netns et l'autre ailleurs | seul moyen simple de sortir d'un netns |
 | **bridge** | un commutateur virtuel (niveau 2) : plusieurs interfaces sur le même segment | architecture A |
 | **routage** | l'hôte regarde l'IP destination et choisit une interface | architectures B et C |
-| **ip_forward** | `net.ipv4.ip_forward=1` : sans lui l'hôte jette les paquets qui ne lui sont pas destinés. Défaut 0. Écrire cette valeur **remet à leur défaut tous les autres paramètres IPv4 de l'interface** ([ip-sysctl.rst:10-22][linux-ipfwd], [doc]). Le réglage est propre à chaque netns : la doc de `devconf_inherit_init_net` décrit un netns neuf qui **reçoit une copie** des réglages `conf/{all,default}` d'`init_net` ([net.rst:403-417][linux-inherit], [doc]) ; la valeur de l'hôte n'est donc pas celle du netns après coup **[déduction]**, à vérifier avec `ip netns exec` | à activer dans chaque netns qui route. Un netns IPv4 **hérite** des réglages `conf/all` et `conf/default` du netns initial à sa création ([net.rst:403-417][linux-inherit]) : activer l'hôte **avant** de créer le netns, ou régler dans le netns explicitement [doc + déduction] |
+| **ip_forward** | `net.ipv4.ip_forward=1` : sans lui l'hôte jette les paquets qui ne lui sont pas destinés. Défaut 0. Écrire cette valeur **remet à leur défaut tous les autres paramètres IPv4 de l'interface** ([ip-sysctl.rst:10-22][linux-ipfwd], [doc]). Le réglage est propre à chaque netns. Par défaut, un netns neuf **copie** en IPv4 les réglages `conf/all` et `conf/default` du netns initial, et remet l'IPv6 à ses valeurs par défaut ([net.rst:403-417][linux-inherit], [doc]) | à activer dans chaque netns qui route : activer l'hôte **avant** de créer le netns, ou régler dans le netns explicitement, puis relire avec `ip netns exec` [doc + déduction] |
 | **NAT / masquerade** | réécrire l'IP source (SNAT) ou destination (DNAT) en route ; `masquerade` = SNAT vers l'adresse courante de l'interface de sortie | l'Internet ne connaît pas l'IP de l'invité |
 | **conntrack** | la table des connexions suivies ; c'est elle qui permet de réécrire **la réponse** sans règle explicite et de filtrer par état (`established`) | chaque niveau de NAT ajoute une entrée. **Le compte est par netns, le plafond est global** : le noyau compare le compte du netns courant à un `nf_conntrack_max` unique, et ce réglage est en lecture seule hors du netns initial ([nf_conntrack_core.c:1655-1670][linux-ct-alloc], [nf_conntrack_standalone.c:1036-1038][linux-ct-ro], [nf_conntrack-sysctl.rst:94-100][linux-conntrack-max]) [code + doc]. Conséquence en section 7 |
 | **IP invitée** | Firecracker ne la donne pas : à fournir par `ip=` du noyau, DHCP, ou un agent | section 6 |
@@ -98,7 +99,7 @@ Sens retour : la réponse arrive sur `eth0`, conntrack de l'hôte retrouve la co
 | **Isolation entre VM** | faible : même segment L2, ARP et MAC usurpables, il faut filtrer le bridge ([device.rs:569-576][fc-dev-spoof] : rien n'est bloqué côté Firecracker) | moyenne : lien point à point, mais la politique `forward` du guide est `accept` ([network-setup.md:89][fc-ns-nft]) : deux VM peuvent se joindre par l'hôte tant qu'on n'ajoute pas de règle `tap* -> tap*` drop ; l'hôte est joignable par l'IP du TAP | forte : règles, routes, conntrack et noms propres à la VM ; une VM ne voit pas le TAP d'une autre |
 | **Snapshots et clones** | mauvais : l'IP invitée est dans le snapshot, deux clones = conflit d'IP sur le même bridge | mauvais : le snapshot garde le **nom du TAP** ([net/persist.rs:36-45][fc-net-persist]) et l'IP invitée ; `network_overrides` règle le nom ([network-for-clones.md:150-194][fc-clones-ovr]) mais pas l'IP | bon : mêmes nom de TAP, IP, MAC de passerelle partout ; seul le veth diffère ; c'est le cas d'usage documenté ([network-for-clones.md:13-20][fc-clones-why]) |
 | **Simplicité** | 1 bridge, peu de règles ; mais le filtrage sérieux est de l'ebtables/nft bridge | la plus simple : 1 TAP, 1 /30, 2 règles ([network-setup.md:96-105][fc-ns-nft]) | la moins simple : netns + veth + 2 niveaux de NAT + routes ; le guide « clones » a été jugé **non fonctionnel** par des utilisateurs en 2024 ([discussion #4720][fc-disc-4720]) puis réécrit (PR #4848, fusionnée le 14/10/2024, avant le commit épinglé) ; il garde l'avertissement « ni performant ni sûr » ([network-for-clones.md:6-9][fc-clones-caution]). Je n'ai pas pu l'exécuter : **[incertain]** qu'il fonctionne tel quel |
-| **Coût de création** | très bas (un TAP) | bas (TAP + règles) ; les règles par VM s'accumulent sur l'hôte | plus élevé (netns, veth, TAP, règles) ; E2B le masque par un **pool de slots** déjà créés ([pool.go][e2b-pool]). Aucun chiffre trouvé (une recherche web n'a donné que des mesures de plugins CNI complets, sans rapport) : **[incertain]**, à mesurer ; repère côté fire2 : create → premier `exec` ≈ 4,4 s avec un invité systemd, et un budget de 150 ms déjà utilisé pour juger le jailer ([sandboxmgr/CLAUDE.md:66][fire2-lat]). Protocole en section 12 |
+| **Coût de création** | très bas (un TAP) | bas (TAP + règles) ; les règles par VM s'accumulent sur l'hôte | plus élevé (netns, veth, TAP, règles) ; E2B le masque par un **pool de slots** déjà créés ([pool.go][e2b-pool]). Aucun chiffre trouvé (une recherche web n'a donné que des mesures de plugins CNI complets, sans rapport) : **[incertain]**, à mesurer ; repère côté fire2 : create → premier `exec` ≈ 4,4 s avec un invité systemd, et un budget de 150 ms déjà utilisé pour juger le jailer ([sandboxmgr/CLAUDE.md:66][fire2-lat]). Protocole en section 10 |
 | **Débogage** | `tcpdump -i br0` voit tout ; facile | `tcpdump -i tapN` sur l'hôte ; facile | il faut entrer dans le netns (`ip netns exec`, `nsenter`) ; trois points d'écoute (tap0, veth, eth0) |
 | **Nettoyage** | supprimer le TAP | supprimer TAP **et** règles de l'hôte (risque de fuites) | supprimer le netns emporte TAP, veth (l'autre bout disparaît avec le premier) et règles internes **[déduction]** ; reste la route éventuelle |
 
@@ -146,13 +147,14 @@ Autre piège connu : dans l'issue [#2668][fc-i-2668], un « Permission denied »
 
 ### Qui tient le netns, et comment le nettoyer après un crash
 
-Un netns vit tant qu'un processus, un point de montage ou un fd le référence ; quand il est libéré, ses veth sont détruits ([network_namespaces(7)][man-netns], [ip-netns(8)][man-ipnetns] : « the network namespace persists until it has no more users ») [doc]. Trois façons de le tenir :
+Un netns vit tant qu'un processus, un point de montage ou un fd le référence ; quand il est libéré, ses veth sont détruits ([network_namespaces(7)][man-netns], [ip-netns(8)][man-ipnetns] : « the network namespace persists until it has no more users ») [doc]. Quatre façons de le tenir :
 
 | Tenue | Comment | Ce qu'on passe au jailer | Après un crash du worker ou du shim | Verdict |
 |---|---|---|---|---|
 | **Bind-mount nommé** | `/run/netns/<nom>` (`ip netns add` ; `netns.NewNamed` en Go) | `--netns /run/netns/<nom>` | l'ancre **reste** : c'est son but, et son défaut ; il faut la retrouver et la supprimer | recommandé (E2B et le SDK Go font ainsi) |
-| **Thread verrouillé** | dans la goroutine qui lance le jailer : `LockOSThread` + `unshare(CLONE_NEWNET)` ; on retire `CLONE_NEWNET` des `Cloneflags`, l'enfant hérite du netns du thread | rien (héritage) | le netns **disparaît** avec le dernier processus (Firecracker), TAP et veth avec lui | plus simple à nettoyer, mais tout le réseau doit être monté **par le shim**, sans nom ni pré-création **[déduction]** |
+| **Thread verrouillé** | dans la goroutine qui lance le jailer : `LockOSThread` + `unshare(CLONE_NEWNET)` ; on retire `CLONE_NEWNET` des `Cloneflags`, l'enfant hérite du netns du thread | rien (héritage) | le netns **disparaît** avec le dernier processus (Firecracker), TAP et veth avec lui | plus simple à nettoyer, mais le TAP doit être créé par le shim, dans ce thread, avant le jailer ; le worker ne peut rejoindre ce netns que par le **tid** du thread (`/proc/<pid>/task/<tid>/ns/net`), pas par le pid du shim **[déduction]** |
 | **fd hérité** | fd passé par `ExtraFiles` | `--netns /proc/self/fd/3` | sans objet | **impossible** [code] |
+| **Chemin d'un autre processus** | le shim garde le netns (fd ou thread) ; le jailer, root, ouvre le chemin d'un **autre** processus | `--netns /proc/<pid du shim>/fd/<N>` ou `/proc/<pid>/task/<tid>/ns/net` | le chemin disparaît avec son processus | **possible, non testé** : le jailer ne ferme que **ses** fd, et `File::open` suit le lien ; le pid et le tid sont ceux de l'hôte, à passer au jailer **[déduction]** |
 
 Pourquoi le fd échoue : la première chose que fait `main_exec` du jailer est `sanitize_process`, qui appelle `close_range(3, UINT_MAX)` ([main.rs:259-288 et 327-329][fc-jailer-close]). `join_netns` fait ensuite `File::open(path)` puis `setns` ([env.rs:556-566 et 660-667][fc-jailer-setns]) : à ce moment le fd 3 est fermé et `/proc/self/fd/3` n'existe plus. Seuls 0, 1 et 2 survivent ; y mettre le netns au lieu de l'entrée standard marcherait peut-être, mais fire2 donne déjà un pipe fermé comme `stdin` ([server.go:181-188][fire2-stdin]) : bricolage, **[incertain, non testé]**. Les erreurs que vous verrez : un chemin absent donne `Failed to open file <chemin>: No such file or directory (os error 2)` ; un chemin qui n'est pas un netns (par exemple un fichier d'ancre dont le montage a disparu) donne `Failed to join network namespace: netns: Invalid argument (os error 22)` ([env.rs:1331-1345][fc-jailer-netns-test], test du jailer lui-même). Le SDK Go, hors jailer, lance le processus dans le netns avec `ns.WithNetNSPath` autour de `cmd.Start()` ([machine.go:563-569][sdk-startvmm]) : c'est la voie « thread » sans jailer.
 
@@ -169,7 +171,7 @@ Pourquoi le fd échoue : la première chose que fait `main_exec` du jailer est `
 4. supprimer l'ancre **en dernier**, et seulement si les étapes 1 à 3 ont réussi : l'ancre est la seule trace qui permette de retrouver un morceau qui n'a pas pu partir. E2B l'écrit en premier et la retire en dernier, et son démarrage rejoue le nettoyage de chaque ancre trouvée ([reclaim.go:10-43][e2b-reclaim], [network.go:455-471][e2b-net-rm]) ;
 5. libérer le numéro de slot (l'UID) seulement après.
 
-Deux faits propres à la reprise : la table nft statique de l'hôte ne doit **pas** être supprimée au démarrage ni à l'arrêt tant qu'une VM vit, sous peine de couper leur sortie (E2B ouvre la table existante sans la vider, [host_firewall.go:77-80 et 106-108][e2b-hf-open], et ne la supprime à la fermeture que si aucun slot ne reste, [host_firewall.go:449-452][e2b-hf-open]) ; et `ip netns delete` peut échouer si le point de montage est encore tenu dans un autre espace de montage ([ip-netns(8)][man-ipnetns]) : le jailer en crée un, **[incertain]** que la copie du montage disparaisse à son `pivot_root` : à tester (tâche en section 12).
+Deux faits propres à la reprise : la table nft statique de l'hôte ne doit **pas** être supprimée au démarrage ni à l'arrêt tant qu'une VM vit, sous peine de couper leur sortie (E2B ouvre la table existante sans la vider, [host_firewall.go:77-80 et 106-108][e2b-hf-open], et ne la supprime à la fermeture que si aucun slot ne reste, [host_firewall.go:449-452][e2b-hf-open]) ; et `ip netns delete` peut échouer si le point de montage est encore tenu dans un autre espace de montage ([ip-netns(8)][man-ipnetns]) : le jailer en crée un, **[incertain]** que la copie du montage disparaisse à son `pivot_root` : à tester (mesure M4, section 10).
 
 ## 6. Adresse invitée, DNS, MTU
 
@@ -217,7 +219,7 @@ E2B démarre ses invités avec `ipv6.disable=0 ipv6.autoconf=1` ([kernel_args.go
 Ce que cela change pour fire2 **[déduction]** :
 - **Fuite de filtrage** : elle exige deux choses, une route IPv6 dans le netns et `net.ipv6.conf.all.forwarding=1`. Un netns neuf **remet à zéro** les réglages IPv6 (par défaut, [net.rst:403-417][linux-inherit]) : le transfert IPv6 y est donc coupé tant qu'on ne l'active pas. Le risque réel est d'écrire une règle `ip daddr` dans une table `inet` : sur un paquet IPv6 elle lit les mauvais octets (le commentaire d'E2B). Écrire les règles dans une table `ip`, ou ajouter `meta nfproto ipv4`, et poser dans le netns une règle de défense en profondeur qui jette le `ip6` transféré.
 - **apt, npm, pip** : les résolveurs renvoient des AAAA. Un invité sans route IPv6 échoue tout de suite en `ENETUNREACH` (ou `EAFNOSUPPORT` si IPv6 est désactivé dans le noyau) et les clients reprennent sur l'A ; ce comportement de repli est classique mais **non testé ici**. Mesurer avec `time getent ahosts registry.npmjs.org` et un `npm ci` réel dans l'image dorée.
-- **`localhost`** : avec `ipv6.disable=1`, il n'y a plus de `::1`. Or Node ≥ 17 ne réordonne plus les résultats DNS et `localhost` y résout souvent d'abord en `::1` ([nodejs/node#40537][node-40537] ; la doc de Vite dit seulement que l'adresse choisie pour `localhost` dépend de `dns.setDefaultResultOrder`, [server options][vite-host]), ce qui peut faire échouer un serveur de développement ou un client qui vise `localhost`. **[incertain]** que cela casse dans une VM précise : à tester avec Vite et Next dans l'image dorée. Option qui évite le problème : garder IPv6 dans le noyau invité (`ipv6.disable=0`) et couper l'IPv6 de **l'interface** seulement (`net.ipv6.conf.eth0.disable_ipv6=1`, [ip-sysctl.rst:3074-3079][linux-disable-ipv6]), posé par l'agent. Avec `ipv6.disable=1` il n'y a pas de `::1` ; avec la seconde option il y en a un, et `eth0` n'a pas d'IPv6. Trancher par le test.
+- **`localhost`** : avec `ipv6.disable=1`, il n'y a plus de `::1`. Or Node ≥ 17 ne réordonne plus les résultats DNS et `localhost` y résout souvent d'abord en `::1` ([nodejs/node#40537][node-40537] ; la doc de Vite dit seulement que l'adresse choisie pour `localhost` dépend de `dns.setDefaultResultOrder`, [server options][vite-host]), ce qui peut faire échouer un serveur de développement ou un client qui vise `localhost`. **[incertain]** que cela casse dans une VM précise : à tester avec Vite et Next dans l'image dorée. Option qui évite le problème : garder IPv6 dans le noyau invité (`ipv6.disable=0`) et couper l'IPv6 de **l'interface** seulement (`net.ipv6.conf.eth0.disable_ipv6=1`, [ip-sysctl.rst:3074-3079][linux-disable-ipv6]), posé par l'agent : `::1` existe, `eth0` n'a pas d'IPv6. Les clients Node récents essaient aussi l'autre famille d'adresses après un échec, mais un serveur qui résout `localhost` en `::1` pour s'y lier échoue quand même ; **[connaissance non vérifiée ici]**. Trancher par le test.
 
 ### La MTU, et Tailscale à 1280
 
@@ -249,7 +251,7 @@ Contrôles : `ip -o link show eth0 tailscale0 | grep -o 'mtu [0-9]*'` ; `ping -M
 
 ### Protéger l'hôte d'un sandbox bruyant
 
-Un sandbox qui envoie des SYN à 100 000/s vers des destinations muettes fait ceci. Dans l'architecture C, chaque connexion est suivie **deux fois** : dans le netns du sandbox, puis dans celui de l'hôte après le premier NAT. Un SYN sans réponse garde son entrée 120 s par défaut ([nf_conntrack_tcp_timeout_syn_sent][linux-ct-syn]). Le noyau compare le compte du netns courant à **un seul** plafond global ([nf_conntrack_core.c:1655-1670][linux-ct-alloc]) ; sur la machine de recherche, il vaut 262 144 **[mesure locale]**, ce qui est aussi le maximum du nombre de seaux par défaut ([nf_conntrack-sysctl.rst:17-22 et 94-96][linux-conntrack-buckets]). 262 144 / 100 000 ≈ 2,6 s **[calcul]**. Une fois la table pleine, le noyau écrit `nf_conntrack: table full, dropping packet` et jette les **nouvelles** connexions, celles des autres sandbox et du worker compris, sauf quand `early_drop` trouve une entrée non confirmée à évincer ([core.c:1661-1670][linux-ct-alloc] ; je n'ai pas lu `early_drop` : **[incertain]**). Autrement dit, un seul sandbox peut priver les autres de nouvelles connexions sortantes **[déduction]**.
+Un sandbox qui envoie des SYN à 100 000/s vers des destinations muettes fait ceci. Dans l'architecture C, chaque connexion est suivie **deux fois** : dans le netns du sandbox, puis dans celui de l'hôte après le premier NAT. Un SYN sans réponse garde son entrée 120 s par défaut ([nf_conntrack_tcp_timeout_syn_sent][linux-ct-syn]). Le noyau compare le compte du netns courant à **un seul** plafond global ([nf_conntrack_core.c:1655-1670][linux-ct-alloc]) ; sur la machine de recherche, il vaut 262 144 **[mesure locale]**, ce qui est aussi le maximum du nombre de seaux par défaut ([nf_conntrack-sysctl.rst:17-22 et 94-96][linux-conntrack-buckets]). 262 144 / 100 000 ≈ 2,6 s **[calcul]**. Une fois la table pleine, le noyau écrit `nf_conntrack: table full, dropping packet` (dans un netns autre que l'initial : `table full in netns <n>`, [core.c:1667-1670][linux-ct-alloc]) et jette les **nouvelles** connexions, celles des autres sandbox et du worker compris, sauf quand `early_drop` trouve une entrée non confirmée à évincer ([core.c:1661-1670][linux-ct-alloc] ; je n'ai pas lu `early_drop` : **[incertain]**). Autrement dit, un seul sandbox peut priver les autres de nouvelles connexions sortantes **[déduction]**.
 
 Parades, de la plus efficace à la moins chère, à poser dans le netns du sandbox (elles disparaissent avec lui) **[déduction]** :
 1. **Avant conntrack.** Une chaîne `prerouting` de priorité `raw` (-300) passe avant conntrack (-200) ([nft(8), table 6 et note sur -200][man-nft-prio]) : `iifname "tap0" tcp flags syn limit rate over 200/second burst 400 packets drop`. Les SYN en excès ne créent aucune entrée. Syntaxe du manuel, **non exécutée** ; 200/s et 400 sont des valeurs proposées, à ajuster avec un `npm ci` réel (qui ouvre beaucoup de connexions d'un coup).
@@ -293,6 +295,28 @@ Questions à se poser avant d'écrire le code des snapshots :
 4. Que se passe-t-il pour un processus de l'invité qui avait une connexion TCP ouverte au moment du snapshot ?
 5. Si l'on veut quand même changer l'IP invitée, quel canal utilise-t-on (vsock, agent) et à quel moment ?
 
+### Quels états réseau de l'invité posent problème après une reprise
+
+C'est le point de contact direct avec les snapshots. L'horloge et l'entropie sont traitées ailleurs (doc 21 §11, doc 31 §10). Pour le réseau, voici où vit chaque état et ce qui peut casser ; les tests qui suivent sont à écrire et à lancer, ils ne donnent pas la séquence de reprise.
+
+| État | Où il vit | Après une reprise (même IP, même MAC, netns neuf) | À observer |
+|---|---|---|---|
+| Adresse, masque, route par défaut | mémoire du noyau invité | **identiques** : rien à reconfigurer dans l'architecture C | `ip -4 addr` et `ip route` avant et après |
+| Cache ARP de l'invité (MAC de la passerelle) | mémoire invitée | valide **seulement si** la MAC du TAP côté hôte est la même ; sinon périmé jusqu'à son expiration ([network-for-clones.md:138-148][fc-clones-arp]) ; E2B fixe cette MAC ([network.go:232-237][e2b-net-mac]) | `ip neigh` dans l'invité ; durée d'une panne si la MAC change |
+| Connexions TCP ouvertes | invité **et** conntrack de l'hôte | la table de l'hôte est neuve : le suivi de l'ancienne connexion n'existe plus. Firecracker dit que la perte est possible et que l'état des connexions n'est pas garanti ([snapshot-support.md:62-67][fc-snap-net]). Si un paquet en cours de connexion arrive, conntrack peut le reprendre au vol (`nf_conntrack_tcp_loose` vaut 1 par défaut, [nf_conntrack-sysctl.rst:115-120][linux-ct-loose]) et le NAT lui donne alors un **nouveau** couple adresse/port source : le serveur distant répond par un RST **[déduction]** | un téléchargement en cours coupé par la reprise : `tcpdump` aux trois sauts, `conntrack -E` |
+| Connexions vsock | périphérique + invité | **fermées** ; les sockets en écoute de l'invité restent actives et acceptent de nouvelles connexions ([snapshot-support.md:62-67 et 399-401][fc-snap-vsock]) | l'hôte doit rouvrir lui-même ; ce canal sert à pousser une configuration après la reprise |
+| `resolv.conf`, cache DNS | disque et mémoire invités | identiques ; à réécrire par l'agent seulement si le résolveur doit changer par clone | `cat /etc/resolv.conf`, résolution d'un nom déjà en cache |
+| Règles nft, conntrack **dans** l'invité (Docker dans la VM, `nft` de l'agent) | mémoire invitée | identiques ; entrées conntrack d'avant la reprise périmées | seulement si l'image dorée en contient |
+| Horloge | KVM | décalée de la durée de la pause (docs 21 et 31) | `date` juste après la reprise |
+
+Si l'IP **doit** changer (il vaut mieux l'éviter, section 4), le code d'agent est petit mais le test est large : écrire adresse et route d'`eth0` depuis le PID 1. `golang.org/x/sys/unix` a `IoctlIfreq` et `Ifreq.SetInet4Addr` ([ifreq_linux.go:72-75][xsys-ifreq]) et la constante `SIOCADDRT` ([zerrors_linux.go:3529][xsys-addrt]), mais pas de type `Rtentry` (recherche dans la v0.49.0, celle de fire2) **[code]** : la route demande soit une structure à définir à la main, soit `netlink` dans l'invité. Le moment : après le retour de `LoadSnapshot`, avant d'ouvrir le trafic ; le canal : vsock, dont les sockets en écoute survivent.
+
+Plan de test minimal, chaque ligne avec sa preuve **[proposition]** :
+1. Reprendre deux fois le même snapshot dans deux netns (même IP invitée, même nom de TAP) : les deux sortent vers Internet en même temps, avec deux IP source distinctes vues du serveur de test (`curl https://<serveur de test>/ip` dans chacune).
+2. Reprendre avec un téléchargement TCP en cours : noter ce que fait l'invité (blocage, RST, reprise), avec `tcpdump -ni tap0` dans le netns et `conntrack -E` ; la ligne de la table ci-dessus devient un fait.
+3. Reprendre avec une MAC de TAP différente : mesurer le temps avant le premier paquet qui passe ; puis avec la MAC fixe : doit être nul.
+4. Reprendre après avoir changé le résolveur de l'hôte : `getent hosts` dans l'invité donne ce que le plan prévoit (ancien résolveur sans réécriture, nouveau avec).
+
 Conclusion pour l'ordre des étapes : **le réseau d'abord est correct, à condition de choisir C avec IP et nom de TAP identiques dès le début**. Sans cette condition, B ou A obligeraient à refaire le réseau pour les snapshots. Contre-preuve cherchée et non trouvée : rien dans le code ne suppose que les snapshots doivent précéder le réseau ; au contraire la restauration rouvre le TAP par son nom.
 
 ## 10. Commandes de vérification (preuves de réussite)
@@ -317,9 +341,77 @@ Conclusion pour l'ordre des étapes : **le réseau d'abord est correct, à condi
 | Pas de trou de MTU de chemin | depuis la VM : `ping -M do -s 1252 -c 3 <cible>` (1280 octets), puis `-s 1472` | le premier passe ; le second passe ou répond `Frag needed`, **jamais un silence** |
 | Isolation entre VM | depuis la VM A : `ping -c1 <IP veth de B>` | échec (règle drop `veth* -> veth*`) |
 | Protection des métadonnées et du tailnet | depuis la VM : `curl -m3 http://169.254.169.254/` ; `curl -m3 http://100.x.y.z:<port worker>` | délai dépassé (drop) |
+| Qui tient le netns | `ls -l /proc/$FC/ns/net` ; `lsns -t net` ; `nsenter -t $FC -n ip -br addr` ; `ip netns identify $FC` (ne trouve que les netns nommés sous `/run/netns`, [ip-netns(8)][man-ipnetns]) | `nsenter -t PID -n` entre dans le netns du processus ([nsenter(1)][man-nsenter]) ; `stat -f -c %T /proc/self/ns/net` affiche `nsfs` **[mesure locale]**, et c'est aussi le type d'un chemin d'ancre valable |
+| Aucune ancre orpheline | `ls /run/netns` comparé à la liste des VM vivantes | une ancre sans VM = fuite (étape 4 de l'ordre de nettoyage, section 5) |
+| Crochets et chaînes de l'hôte | `nft list hooks` ; `nft list ruleset \| grep -n 'policy drop'` ; `iptables -S FORWARD \| head -1` ; `iptables-legacy -S FORWARD \| head -1` | `nft list hooks` montre tout le pipeline, modules compris ([nft(8)][man-nft-hooks]) ; aucune chaîne `forward` étrangère en `policy drop` (sinon section 10, « L'hôte n'est pas vide ») ; les règles d'`iptables-legacy` n'apparaissent **pas** dans `nft list ruleset` **[connaissance, non vérifiée ici]**, d'où le double test |
+| Table conntrack saine | `cat /proc/sys/net/netfilter/nf_conntrack_count /proc/sys/net/netfilter/nf_conntrack_max` sur l'hôte, et le premier dans le netns | compte < 80 % du plafond ; pas de `nf_conntrack: table full` dans `dmesg` |
+| `rp_filter` | `sysctl net.ipv4.conf.all.rp_filter net.ipv4.conf.<veth>.rp_filter` (le plus grand des deux compte, [ip-sysctl.rst:2124-2125][linux-rpf]) | 0 ou 2 ; avec 1, vérifier que la route de retour d'un paquet passe par la même interface **[déduction]** |
 | Nettoyage | après suppression de la VM : `ip netns list`, `ip link`, `nft list ruleset` sur l'hôte | **rien** qui porte l'identifiant de la VM (c'est la preuve « B1 » déjà pratiquée par fire2) |
 
-Les chaînes d'erreur utiles à reconnaître : `Error while creating ifreq structure: ... Invalid TUN/TAP Backend provided by <tap>` (TAP multi-queue ou de mauvais type, [test_net.py:85-90][fc-t-mq]) ; `Permission denied` sur `TUNSETIFF` (propriétaire différent, ou TAP supprimé en course) ; `Resource busy (os error 16)` (TAP déjà ouvert).
+### Erreurs réseau courantes et leur cause
+
+La variante `OpenTap` (« Cannot open/create the tap device », [net.rs:81-82][fc-cfg-err]) est déclarée, mais la recherche n'a trouvé aucun endroit où le code la construit : le message vu en pratique est celui de `CreateNetworkDevice` ci-dessous **[code, recherche par `grep`]**.
+
+Les messages du jailer et de Firecracker arrivent dans `firecracker.log` du dossier du sandbox : le shim donne la même sortie standard et d'erreur au jailer puis à Firecracker, par un pipe qu'il copie dans ce fichier ([server.go:165-199][fire2-console], [ARCHITECTURE.md:45][fire2-arch-console]) **[code]**.
+
+| Message (source) | Cause probable | Vérifier |
+|---|---|---|
+| `Failed to open file <chemin>: No such file or directory (os error 2)` ([env.rs:1334-1337][fc-jailer-netns-test]) | `--netns` vise une ancre absente (supprimée trop tôt, nom mal dérivé) | `ls -l <chemin>` ; `ls /run/netns` |
+| `Failed to join network namespace: netns: Invalid argument (os error 22)` ([env.rs:1339-1345][fc-jailer-netns-test]) | le chemin existe mais n'est pas un netns : fichier d'ancre dont le montage a disparu | `stat -f -c %T <chemin>` doit dire `nsfs` |
+| `Failed to join network namespace: netns: Operation not permitted` | le jailer n'a pas `CAP_SYS_ADMIN` dans le user namespace propriétaire du netns ([setns(2)][man-setns]) | le jailer tourne-t-il en root, dans l'espace d'utilisateur initial ? |
+| `Failed to close netns fd` / `Failed to call close range syscall` ([main.rs:61-66][fc-jailer-close]) | noyau sans `close_range` (< 5.9, le code le dit) ou fd hérité | `uname -r` |
+| `Could not create the network device: Open tap device failed: Couldn't open /dev/net/tun: ...` (chaîne `CreateNetworkDevice` → `TapOpen` → `OpenTun`, [net.rs:72-83][fc-cfg-err], [net/mod.rs:48-49][fc-net-tapopen], [tap.rs:25-38][fc-tap-err]) | `/dev/net/tun` absent de la prison (jail construite sans mknod) ou module `tun` manquant | `ls -l <prison>/root/dev/net/tun` ; `ls /dev/net/tun` |
+| `Could not create the network device: Open tap device failed: Error while creating ifreq structure: <errno>. Invalid TUN/TAP Backend provided by <tap>...` (même chaîne, [tap.rs:31-32][fc-tap-err]) | `EPERM` : TAP absent (Firecracker a voulu le créer sans `CAP_NET_ADMIN`) ou propriétaire différent ; `EBUSY` : déjà ouvert ; `EINVAL` : TAP multi-queue ou type incorrect | `ip -n $NS tuntap list` ; `cat /sys/class/net/tap0/owner` dans le netns ; quel processus tient le fd (`ls -l /proc/*/fd 2>/dev/null \| grep tun`) |
+| `Invalid interface name` ([tap.rs:29-30][fc-tap-err]), précédé du même préfixe `Could not create the network device: Open tap device failed: ` | nom de TAP de plus de 15 caractères ou contenant un octet nul | dériver le nom du numéro de slot, pas de l'identifiant du sandbox |
+| `The MAC address is already in use: <mac>` ([net.rs:79-80][fc-cfg-err]) | deux cartes de la **même VM** avec la même MAC (pas deux VM) | une seule carte par VM |
+| `MTU <n> is out of range [68, 65535]` ([net/mod.rs:66-67][fc-net-err]) | champ `mtu` hors limites | valeur du `vm.json` |
+| `Failed to write to tap: I/O error` ([issue #5123][fc-i-5123]) | le TAP était rattaché à un bridge sans porteuse (`NO-CARRIER`) ; cause exacte non démontrée | `ip -d link show <tap>` ; ne pas rattacher le TAP à un bridge |
+| `Permission denied` sur `TUNSETIFF` | propriétaire ou groupe du TAP ≠ uid/gid du processus, ou TAP supprimé en course ([issue #2668][fc-i-2668], section 5) | propriétaire par `sysfs` ; ne pas nettoyer d'après l'état DOWN |
+| invité sans IP, pas de ligne `IP-Config` | noyau sans `CONFIG_IP_PNP`, ou `ip=` mal formé | `cat /proc/net/pnp` ; configuration du noyau (section 6) |
+| ping de l'invité vers la passerelle marche, rien au-delà | `ip_forward=0` dans le netns, pas de masquerade, ou une chaîne `forward` étrangère en `drop` | recette ci-dessous |
+| TCP « se fige » après le handshake, petites requêtes OK | MTU de chemin ou MSS (section 6) | `ping -M do -s <taille>` |
+
+### L'hôte n'est pas vide : pare-feu existant et ordre des crochets
+
+**La règle qui piège.** Dans `nft`, `accept` ne termine l'évaluation que **de cette chaîne** : le manuel dit que le paquet « peut encore être jeté plus tard par un autre crochet », y compris par « une autre chaîne de base `forward` de priorité plus haute » ; `drop`, lui, est définitif ([nft(8), verdicts][man-nft-verdict]) **[doc]**. Nos règles ne peuvent donc jamais **lever** le `drop` d'un autre outil. Les priorités standard sont `raw` -300, `mangle` -150, `dstnat` -100, `filter` 0, `security` 50, `srcnat` 100 ; les chaînes `nat` ne peuvent pas descendre sous -200, où se place conntrack ([nft(8), table 6][man-nft-prio]). Une chaîne `nat` de priorité `dstnat` agit **avant** le filtre à 0 : un `redirect` ou un `dnat` change l'adresse que verront les règles `filter`.
+
+| Outil de l'hôte | Ce qu'il fait au transfert | Source |
+|---|---|---|
+| Docker | active `ip_forward` et configure le pare-feu pour **jeter** les paquets transférés non acceptés explicitement ; `ip-forward-no-drop: true` (daemon.json) ou `--ip-forward-no-drop` le désactive ; avec le moteur nftables expérimental, Docker n'active plus `ip_forward` lui-même | [doc Docker, filtrage de paquets][docker-pf], lue le 23/12/2026 **[doc]** |
+| ufw | `DEFAULT_FORWARD_POLICY="DROP"` dans `/etc/default/ufw` (ligne 19 ici) ; la doc Docker dit que Docker et ufw « sont incompatibles » dans leur façon d'écrire les règles | `/etc/default/ufw` de la machine de recherche **[mesure locale]**, [doc Docker][docker-pf] |
+| Tailscale | une chaîne `ts-forward` : marque les paquets venant de `tailscale0`, **accepte** ceux marqués, **jette** ceux sortant par `tailscale0` avec une source dans `100.64.0.0/10`, puis **accepte** tout autre paquet sortant par `tailscale0` | [iptables_runner.go:246-261][ts-fwd] **[code]** |
+| `iptables-nft` / `iptables-legacy` | les deux binaires existent sur la machine de recherche ; leurs règles ne sont pas dans le même moteur | `ls /usr/sbin/iptables*` **[mesure locale]** |
+
+Ce que cela impose à fire2 **[déduction]** :
+- Notre table `inet` d'hôte doit avoir une chaîne `forward` en **`policy accept`** et n'ajouter que des `accept` (c'est le choix d'E2B v2, [host_firewall.go:174-176][e2b-hf-fwd]) : une chaîne en `policy drop` jetterait tout le transfert de la machine (Docker, Tailscale en routeur de sous-réseau, libvirt). Le refus se fait **dans le netns du sandbox**, où personne d'autre n'écrit.
+- La ligne de Tailscale qui accepte tout paquet sortant par `tailscale0` montre pourquoi le sandbox ne doit pas pouvoir sortir par là : la règle `iifname @veths oifname <passerelle> accept` de l'hôte ne suffit pas à elle seule, il faut que la liste de destinations interdites (tailnet compris) soit déjà appliquée dans le netns, avant la sortie du veth.
+- Famille : `inet` voit IPv4 et IPv6 ; une règle `ip daddr` doit être gardée par `meta nfproto ipv4` (sinon elle lit les mauvais octets d'un paquet IPv6, [firewall.go:714-716][e2b-fw-inet]) ; une table `ip` évite le piège.
+- `rp_filter` : valeur 2 sur la machine de recherche **[mesure locale]**, 0 par défaut dans le noyau ([ip-sysctl.rst:2109-2128][linux-rpf]). Un netns IPv4 neuf copie les réglages de l'hôte (section 2). E2B n'y touche pas : aucune occurrence de `rp_filter` dans `network/` (recherche faite) **[code]**.
+
+**Détection au démarrage du worker.** Lister des règles est fragile (iptables-legacy et nft ne se voient pas, les noms de chaînes varient). Plus robuste, un **auto-test de comportement** **[proposition]** : créer un netns d'essai avec un veth /31 et une règle de masquerade dans la table de fire2, envoyer un paquet (ICMP vers la passerelle, puis un paquet UDP vers une adresse publique de test) et vérifier qu'il traverse `forward` ; en cas d'échec, lister les chaînes `forward` étrangères avec `policy drop` (par netlink, `google/nftables` donne `Hooknum` et `Policy` d'une chaîne ; E2B l'utilise déjà) et écrire le **réglage exact à faire**, par outil (Docker : `ip-forward-no-drop`, [doc Docker][docker-pf]). Refuser de démarrer si `ip_forward` vaut 0 (comme E2B, [pool.go:143-152][e2b-prereq]) ou si le test échoue, sur le modèle de `Config.Validate` ; seulement avertir, sans refuser, quand une chaîne étrangère en `drop` existe mais que l'auto-test passe.
+
+### Quand un paquet disparaît : recette de diagnostic
+
+Dans l'ordre, du moins cher au plus fin. Les étapes marquées **[doc]** viennent du manuel de `nft` ; aucune n'a été exécutée ici.
+1. **Où s'arrête-t-il ?** `tcpdump` aux trois points du schéma de la section 3 (`tap0` dans le netns, le bout du veth dans le netns, `eth0` de l'hôte) : l'IP source change à chaque saut.
+2. **Compteurs.** `ip -s link show <if>` (pertes, erreurs), et des règles `counter` en tête de chaque chaîne de fire2 pour voir laquelle compte encore.
+3. **Trace.** Une règle `meta nftrace set 1` filtrée sur l'adresse du sandbox, dans une chaîne de priorité plus basse que toutes les autres (-301), puis `nft monitor trace` : il affiche chaque chaîne et règle traversée, et le verdict ([nft(8), `meta nftrace`, `monitor trace`][man-nft-trace]) **[doc]**.
+4. **Conntrack.** `conntrack -E` suit les événements (`NEW`, `DESTROY`) ([nft(8) y renvoie][man-nft-conntrack-e]) ; `conntrack -L | grep <ip>` ; `dmesg | grep 'table full'` (le message du netns initial et celui d'un autre netns diffèrent) ([core.c:1667-1669][linux-ct-alloc]).
+5. **Routage.** `ip route get <dest> from <src> iif <interface>` dit quelle route et quel `rp_filter` s'appliquent **[connaissance, non vérifiée ici]** ; `ip -n $NS route get ...` dans le netns.
+6. **`rp_filter`.** Si les paquets arrivent sur l'interface et ne ressortent jamais, essayer `net.ipv4.conf.<if>.rp_filter=0` pour voir (ne pas le laisser) ; `log_martians=1` écrit les paquets refusés dans `dmesg` **[connaissance, non vérifiée ici]**.
+
+### Mesurer avant de décider
+
+Tout ce qui suit se fait **sans VM** (donc sans KVM), en root, sur une machine calme ; un TAP persistant (`ip tuntap add`) tient lieu de carte réseau. Le but : décider du pool de slots sur un chiffre, et mettre un chiffre sur ce qui reste **[incertain]**. Programme en Go (netlink), pas un script shell : le coût d'un `fork`+`exec` d'`ip` masquerait ce qu'on veut voir **[déduction]**.
+
+| # | Mesure | Comment | Preuve de réussite | Décision qu'elle commande |
+|---|---|---|---|---|
+| M1 | coût de création et de suppression d'un réseau complet | N = 500 séquentiels, puis 16 en parallèle, puis avec 1 000 netns déjà vivants : netns, TAP persistant (owner uid/gid), veth /31, adresses, route, règles nft ; chaque étape chronométrée ; p50, p95, p99 | un tableau d'étapes ; la suppression ne laisse rien (`ip netns list`, `ip -br link`, `nft list ruleset`) | **pool de slots seulement si** p95 > 150 ms à la concurrence maximale d'un worker (1 à 4 slots d'après le doc 33) ; 16 en parallèle sert de marge de sécurité. Le seuil de 150 ms est **emprunté** au budget fixé pour le jailer ([fire2-lat]), pas mesuré : c'est une règle de départ, à réviser. À mesurer sur le matériel d'un vrai worker (le CLAUDE.md de `sandboxmgr` note que le sien est lent et chargé). À comparer au create → premier exec de ≈ 4,4 s |
+| M2 | latence et débit derrière deux NAT | netns + veth + masquerade, `iperf3 -P 1` et `-P 8`, `ping` ; puis avec une vraie VM si KVM est disponible | Gbit/s et `% CPU` ; l'objectif de la ligne 13 du tableau du doc 33 est ≥ 1 Gbit/s et < 1 ms ajoutée | si en dessous : regarder offload et MTU avant de changer d'architecture |
+| M3 | saturation de conntrack | un programme ouvre 100 000 connexions en 10 s vers un serveur de test qui les garde ; lire le compte de l'hôte et du netns ; avec puis sans la parade `raw` | le compte de l'hôte reste < 80 % du plafond avec la parade ; sans elle, `table full` dans `dmesg` | valeurs de `limit rate` et de `ct count` |
+| M4 | ancre de netns et jailer | lancer `jailer --netns /run/netns/x` avec un faux Firecracker, supprimer l'ancre pendant qu'il tourne | `ip netns delete` réussit ou échoue : le noter | étape 4 de l'ordre de nettoyage (section 5) |
+| M5 | propriété du TAP | TAP persistant `user U group U`, puis un petit programme lancé sous l'uid U ouvre le TAP par `TUNSETIFF` ; refaire avec l'uid U+1 | succès pour U, `EPERM` pour U+1 | confirme la section 1 sans KVM |
+
 
 ## 11. Ce que ça change pour fire2
 
@@ -334,8 +426,8 @@ Les chaînes d'erreur utiles à reconnaître : `Error while creating ifreq struc
 - nft seulement. E2B met les deux versions en parallèle (v1 iptables, v2 nft « canari », [OPERATIONS.md][e2b-v2-ops]) : fire2 démarre directement à la bonne.
 - Une règle de masquerade statique pour toute la plage des veth ; toutes les règles par VM dans le netns. L'hôte ne garde que le veth qui disparaît avec le netns.
 - Pas de pool de slots au début. Mesurer d'abord le coût d'un netns + veth + TAP ; ne créer le pool que si le chiffre l'exige. (Pour l'échelle : E2B garde 32 slots neufs et 100 slots réutilisables, et attend 3 s avant de remettre un slot dans le pool de réutilisation, [pool.go:26-33][e2b-pool-const].)
-- Pas de réseau pour **l'entrée** au début : accéder aux ports d'un sandbox par vsock (`CONNECT <port>` sur le socket UDS, [vsock.md:63-66 et 144][fc-vsock]) via l'agent, plutôt que DNAT et IP publiques. Plus sûr, plus simple. [déduction]
-- IPv4 seulement, `ipv6.disable=1`.
+- Pas de réseau pour **l'entrée** au début : accéder aux ports d'un sandbox par vsock (`CONNECT <port>` sur le socket UDS, [vsock.md:63-66 et 144][fc-vsock]) via l'agent, plutôt que DNAT et IP publiques. Plus sûr, plus simple. [déduction] Le détail du coût de chaque option est dans « Entrée (ingress) » plus bas.
+- IPv4 seulement côté réseau (ni route ni NAT IPv6) ; le choix entre `ipv6.disable=1` et IPv6 gardé pour `::1` se tranche par test (section 6, « IPv6 »).
 - Pas de MMDS ; la configuration passe par l'agent/vsock.
 
 **À ne pas copier**
@@ -347,30 +439,84 @@ Les chaînes d'erreur utiles à reconnaître : `Error while creating ifreq struc
 - La plage link-local 169.254/16 pour les VM : E2B l'utilise pour l'IP de l'invité et du TAP ([slot.go:42 et 280-282][e2b-slot]) tout en interdisant `169.254.0.0/16` en sortie, commentaire « incluant les métadonnées cloud 169.254.169.254 » ([firewall.go:27][e2e-link]). Que le chevauchement avec les métadonnées cloud soit la raison du choix est une **[déduction]**. Choisir un /30 dans une plage privée **configurable**, hors des plages réelles de l'hôte et du tailnet.
 - Le DNS Google figé (`8.8.8.8`, [firewall.go:19][e2b-dns]) : en faire un réglage.
 
+### Politique de sortie par défaut
+
+Les mécanismes d'E2B sont dans le doc 20 (§4) et les niveaux N1 à N3 dans le doc 61 ; ici, seulement ce qui décide de la **première version** du réseau **[proposition]**.
+
+| Besoin d'un agent de dev | Ce qui le fait passer sous E2B | Ce que ça implique pour fire2 |
+|---|---|---|
+| `git clone` en HTTPS, `pip`, `npm` (443) | proxy qui lit le SNI ; domaine autorisé, puis réouverture **vers le nom**, pas vers l'IP donnée par l'invité ([handlers.go:79-91][e2b-dial-name]) | sans filtrage par nom : rien à faire ; avec : doc 61, N2 |
+| `apt` (80) | le proxy lit l'en-tête `Host` sur le port 80 ([proxy.go:61-65 et 118-124][e2b-proxy-ports]) | idem |
+| `git` par SSH (22) | route « autres ports » : **aucun nom lu**, décision par CIDR seulement ([handlers.go:94-97 et proxy.go:126-128][e2b-cidr-only]) : un nom autorisé ne peut donc jamais couvrir SSH | il faudrait autoriser des plages d'adresses de l'hébergeur git, qui changent **[déduction]** |
+| DNS (UDP 53) | l'API ajoute les résolveurs en `/32` aux CIDR autorisés quand des domaines sont listés ([create_instance.go:148-188][e2b-dnsallow]) | prévoir le même `/32` |
+| QUIC (UDP 443) | non filtré par nom ; l'UDP hors DNS est compté ou jeté selon un mode, `off` par défaut ([firewall.go:50-52 et 766-770][e2b-udpmode]) | avec une liste blanche, jeter l'UDP hors DNS, sinon QUIC la contourne |
+| Domaines **sans** deny-all | refusés par l'API : « allow out contains domains but deny out is missing 0.0.0.0/0 » ([sandbox_create.go:1224-1233][e2b-needs-denyall]) | à ne pas copier : une liste blanche doit **être** un défaut de refus, sans exiger que l'appelant l'écrive |
+
+Proposition : **mode `off` par défaut** (doc 61), **mode `internet`** = tout ouvert sauf RFC 1918, tailnet, loopback, link-local et métadonnées, dans le netns ; la liste blanche par nom vient **après** le réseau, avec la voie A du doc 61 (DNS + ensemble nft) plutôt que le proxy SNI d'E2B (≈ 860 lignes de Go hors tests dans `tcpfirewall/`, plus `inetaf/tcpproxy` ; comptées ici par `wc` sur le commit épinglé **[mesure locale]**). Un filtre par adresse sur des CDN partagés est contournable ; un filtre par SNI l'est par tout ce qui n'envoie pas de SNI : c'est dit dans le doc 61 (§1.2).
+
+### Entrée (ingress) : ce que coûte chaque option
+
+Aujourd'hui rien n'ouvre de port dans la VM : le netns n'a que `lo`, et les colonnes `port` et `preview_url` existent en base ([001_initial_schema.sql:8-9][fire2-schema], et `port` et `preview_url` dans `CreateSandboxRequest`, [worker.proto:33-35][fire2-proto]) sans qu'aucun code de réseau les utilise (recherche dans `internal/` et `cmd/`) **[code]**. E2B décrit son chemin d'entrée dans le doc 20 (§5).
+
+| Option | Code à écrire | Sécurité | Multi-machine | Limites |
+|---|---|---|---|---|
+| **A. vsock + agent** : le worker se connecte au socket UDS de la VM, envoie `CONNECT <port>` ; l'agent, qui écoute sur ce port vsock, ouvre `127.0.0.1:<port>` dans l'invité et copie les octets ([vsock.md:63-66][fc-vsock]) | un écouteur dans l'agent (un port vsock par service, ou un en-tête « port demandé » sur un seul port) et un proxy dans le worker ; de l'ordre de la centaine de lignes **[déduction]** | pas d'IP hôte par sandbox, pas de DNAT, pas de règle d'entrée ; marche avec `network: off` ; atteint aussi les serveurs liés à `127.0.0.1`, que le DNAT d'E2B ne voit pas (d'où son `socat`, doc 20 §5.5) | le worker reste le seul point d'entrée ; l'API le joint par le tailnet comme pour le gRPC | débit vsock inconnu **[incertain, aucune mesure trouvée]** ; les connexions ouvertes sont coupées à une reprise, les sockets en écoute restent ([snapshot-support.md:62-67][fc-snap-net]) ; E2B utilise déjà vsock pour **son** plan de contrôle, avec repli sur l'IP du slot ([ARCHITECTURE.md:883-891][e2b-arch-vsock]) |
+| **B. DNAT + IP hôte par slot** (E2B) | un `/32` par slot, une route, deux règles nft de NAT dans le netns ([ns_nat.go:14-130][e2b-ns-nat]), l'allocation de ces adresses, le proxy qui vise `HostIP:port` ([proxy/proxy.go:80][e2b-proxy-hostip]) | tout processus de l'hôte joint les ports de tous les sandbox ; les règles `input` et `forward` doivent le tenir à l'écart | idem, plus un routage entre nœuds (Redis, `client-proxy`) pour E2B | un serveur lié à `127.0.0.1` n'est pas joignable |
+| **C. Socket ouvert dans le netns** | le worker ouvre le socket **dans** le netns du sandbox (`LockOSThread`, `setns`, `net.Dial` vers l'IP invitée sur `tap0`), puis le rend ; un socket reste dans le netns où il est né **[déduction]**, ce qui reste à vérifier | aucune adresse ni règle d'entrée ; l'hôte ne voit aucun port | idem A | un thread épinglé le temps du `connect` ; l'invité doit écouter sur son IP, pas sur `127.0.0.1` ; **[incertain, non testé]** |
+
+Recommandation **[déduction]** : A pour commencer (c'est aussi ce que le doc 61 retient pour le plan de contrôle). Elle ne dépend d'aucun choix de réseau, donc elle peut précéder le réseau. En multi-machine, le chemin est : client → un écouteur public du **worker** (ou de l'API qui relaie), authentifié par un jeton par sandbox, distinct du gRPC (doc 61, « Entrée » ; le jeton d'E2B est retiré de la requête avant de la passer à l'invité, [ARCHITECTURE.md:838-841][e2b-arch-proxy]) → l'option A ou C. Le coût en code de l'option B n'a de sens que si l'on veut des IP hôte distinctes pour des raisons étrangères au réseau.
+
+### Plan de migration : configuration, allocation, idempotence
+
+**[proposition]**, bâti sur ce que fire2 a déjà :
+- **Configuration.** Des variables d'environnement validées par `Config.Validate` au démarrage du worker, comme `FIRE2_JAILER_UID_BASE` et `_UID_COUNT` ([jailer.go:27 et 69][fire2-jailer-env]) : plage des veth (défaut dans une plage privée, jamais `100.64.0.0/10`), plage invitée, résolveurs, MTU (0 = déduite de l'interface de sortie). Refuser de démarrer si une plage chevauche une route, une adresse d'interface ou le tailnet de l'hôte (même démarche que le refus d'un chevauchement avec `/etc/subuid`, [ARCHITECTURE.md:43][fire2-arch-uid]).
+- **Allocation.** Le numéro de slot = `UID − FIRE2_JAILER_UID_BASE` (doc 61 N1, étape 8) : unique par VM vivante, déjà écrit dans `jail.json`, relu à chaque démarrage par `UIDPool.Scan` ([jail.go:178-248][fire2-uidpool]). Avec 4096 slots et un /31 chacun, il faut 8192 adresses : un `/19` suffit. Noms dérivés du slot et ≤ 15 caractères : `fire2-<slot>` pour le netns, `f2h<slot>` pour le veth (`f2h4095` fait 7 caractères).
+- **Où vit l'état.** Le réseau d'une VM se **recalcule** : ni table PostgreSQL ni état en mémoire pour la tuyauterie. `jail.json` ([shim/jail.go:25-36][fire2-jail-struct]) gagne le chemin du netns pour que le shim ajoute `--netns` aux arguments du jailer ([jail.go:53-72][fire2-jailer-args]). Le **choix de politique** (`off`, `internet`, liste) est autre chose : une demande de l'utilisateur, donc un champ de `CreateSandboxRequest` ([worker.proto:29-38][fire2-proto]) : le message porte déjà `port` et `preview_url`, mais aucun champ de réseau, et la table `sandboxes` n'a pas de colonne pour lui. Le worker en garde une copie dans le dossier du sandbox pour réappliquer sans la base après un redémarrage **[déduction]**.
+- **Rejeu des jobs.** La création est rejouée jusqu'à 5 fois ([orchestrator.go:53][fire2-river5]) : « réclamer l'ancre du même slot, tout défaire, tout refaire » (E2B, [network.go:125-135][e2b-net-stale]) ; chaque étape teste l'existence (`LinkByName`, `nft add` et non `create`).
+- **Réconciliation.** L'audit tourne toutes les 30 s ([audit.go:9-10][fire2-audit]) et `Manager.Recover` adopte ou tue au démarrage : y ajouter une passe qui compare netns sous `/run/netns`, liens `f2h*` et éléments d'ensembles nft aux VM adoptées, et supprime le reste (doc 61, « Reprise après crash »).
+- **Tests dans `docs/state-divergence.md`**, au même format que ses sections A à E, une nouvelle section « F. Réseau » **[proposition]** :
+
+| # | Histoire | Attendu |
+|---|---|---|
+| F1 | crash du worker entre la création du netns et celle du veth | au retour, l'ancre est retrouvée et défaite ; B1 vrai |
+| F2 | réponse de `CreateSandbox` perdue, le job rejoue | un seul netns, un seul TAP, une seule VM |
+| F3 | VM tuée par `cgroup.kill` | plus de lien `f2h*`, plus d'ancre, plus d'élément nft |
+| F4 | redémarrage du worker avec trois VM | la table nft est intacte ; les trois VM sortent encore |
+| F5 | slot réutilisé juste après une suppression | la nouvelle VM n'hérite d'aucune connexion de l'ancienne (`conntrack -L`) |
+| F6 | Docker démarre pendant qu'une VM tourne | l'auto-test réseau de l'audit échoue ; l'événement est visible, la VM n'est pas tuée |
+| F7 | un sandbox émet des SYN à 100 000/s | les autres sandbox gardent leur sortie ; `table full` absent de `dmesg` |
+
+  La preuve « rien ne reste » étend `assertB1` ([jailer_e2e_test.go:109-136][fire2-b1]) : netns, liens, éléments nft.
+
 **Ordre de travail proposé pour l'étape « réseau »** (chacune finit par une preuve de la section 10)
-1. Netns créé avant le jailer et passé à `--netns` ; TAP persistant avec propriétaire uid:gid ; Firecracker démarre sans erreur ; `ip tuntap list` + `sysfs owner`.
+0. Mesures M1, M3 et M5 de la section 10 (sans KVM) et auto-test d'hôte : elles décident du pool de slots et des valeurs de limite.
+1. Netns créé avant le jailer et passé à `--netns` ; TAP persistant avec propriétaire uid:gid ; Firecracker démarre sans erreur ; `ip tuntap list` + `sysfs owner` ; mesure M4.
 2. Veth + routage + masquerade statique : un `ping` et un `curl` sortent.
 3. Configuration de l'invité (`ip=` puis agent) et DNS.
-4. Pare-feu : métadonnées, RFC 1918, tailnet, entre VM, hôte lui-même.
-5. MTU (mesure sur le chemin réel, y compris Tailscale) et rate limiters.
-6. Réconciliation : plus aucun netns, veth, TAP ou règle sans VM après crash du worker.
+4. Pare-feu : métadonnées, RFC 1918, tailnet, entre VM, hôte lui-même ; auto-test au démarrage ; `Config.Validate` étendu.
+5. MTU (mesure sur le chemin réel, y compris Tailscale), rate limiters, parades SYN et `ct count`.
+6. Réconciliation : plus aucun netns, veth, TAP ou règle sans VM après crash du worker (F1 à F7).
 
 ## Incertitudes
 
-- **Aucune mesure** : pas de KVM, pas de root. Tout exemple de commande est non testé ici ; le format exact de `ip tuntap list` et de `ip -d link` varie selon la version d'iproute2.
-- Le chemin `--netns /proc/self/fd/N` et la création de netns par fd (variante sans bind-mount) : plausible d'après `File::open` + `setns` du jailer ([env.rs:556-565][fc-jailer-setns]), jamais essayé.
-- La suppression automatique du veth, du TAP et des règles internes à la mort du netns : conséquence connue du noyau, non vérifiée ici ; à tester en roadmap.
-- La syntaxe nft de l'écrêtage MSS et des règles de filtrage : non vérifiée (pas de `nft`). Les règles du guide de Firecracker ([network-setup.md:86-105][fc-ns-nft]) sont la seule syntaxe issue d'une source.
-- Coût de création d'un netns + veth + TAP : aucun chiffre sourcé.
-- Interaction avec un pare-feu hôte existant (par exemple Docker met `FORWARD` en `DROP`, fait connu mais non sourcé ici) : l'issue [#5123][fc-i-5123] (« Failed to write to tap: I/O error ») avait un TAP rattaché à un bridge libvirt `virbr1` en NO-CARRIER ; elle a été close par les mainteneurs avec « utiliser un TAP, pas un bridge » et un `iptables -F` du rapporteur. La cause exacte n'est pas démontrée et le lien avec Docker est une hypothèse. À vérifier au démarrage du worker : `nft list ruleset | grep -n 'policy drop'`.
-- Le noyau invité de fire2 est fourni par l'utilisateur : la présence de `CONFIG_IP_PNP` n'est pas vérifiée pour lui.
-- La table conntrack est-elle bornée par netns ou globalement ? La doc indique seulement que la taille du hachage ne se règle que dans le netns initial ([nf_conntrack-sysctl.rst:17-22][linux-conntrack-buckets]).
-- Les liens Linux et Tailscale pointent le dépôt à la date du 23/12/2026 (SHA indiqués dans les URL). Relecture : `tun.c` relu au SHA épinglé (lignes 530, 2956, 2971, 3002 confirmées) ; `net.rst` relu sur `master` (SHA épinglé non récupérable).
-- Un lien « Linux » pour `ip_forward` par netns manque : l'affirmation reste une déduction.
+- **Aucune mesure.** Pas de KVM, pas de root, pas de `nft`, `conntrack` ni `sysctl` sur la machine de recherche, et `unshare -Urn` échoue (« write failed /proc/self/uid_map ») **[mesure locale]**. Tout exemple de commande est non testé ; le format de `ip tuntap list` et de `ip -d link` varie selon la version d'iproute2. Le coût de création d'un netns + veth + TAP n'a **aucun chiffre sourcé** (la recherche web n'a donné que des mesures de plugins CNI, pas de ce chemin) : la décision « pool de slots ou non » reste ouverte jusqu'aux mesures M1 à M5 de la section 10.
+- **Suppression de l'ancre pendant que Firecracker tourne** (mesure M4) : le jailer travaille dans son propre espace de montage, qui peut garder une copie du point de montage. Si `ip netns delete` réussit mais que le fichier reste occupé, l'ordre de nettoyage de la section 5 change. Non testé.
+- **Netns porté par un thread** : la preuve est un précédent (le SDK Go, [machine.go:563-569][sdk-startvmm]) et la lecture du jailer, pas un essai dans fire2. Le chemin `--netns /proc/self/fd/N` est, lui, **exclu par le code** (le jailer ferme les descripteurs ≥ 3 avant d'ouvrir le chemin, [main.rs:259-288 et 327-329][fc-jailer-close]) ; je n'ai pas lancé le jailer pour le confirmer. Le chemin d'un **autre** processus (`/proc/<pid>/fd/N`, `/proc/<pid>/task/<tid>/ns/net`) n'est pas touché par cette fermeture : **[déduction, non testé]**.
+- **Suppression automatique du veth, du TAP et des règles internes à la mort du netns** : conséquence connue du noyau, non vérifiée ici ; elle n'a de sens que si plus aucun processus ni point de montage ne tient le netns.
+- **Conntrack.** Le code lu donne un compteur **par netns** et un plafond **global** en lecture seule hors du netns initial ([core.c:1655-1670][linux-ct-alloc], [standalone.c:1036-1038][linux-ct-ro]) **[code]**. Non lu : la fonction `early_drop` (quelles entrées elle sacrifie quand la table est pleine), et si `/proc/sys/net/netfilter/nf_conntrack_count` lu depuis l'hôte reflète le netns initial seul.
+- **Syntaxe nft.** L'écrêtage MSS (`rt mtu`), `limit`, `ct count` et `meta nftrace` viennent de la page `man nft` locale (version du 10/11/2023), pas d'une exécution ; une version plus ancienne peut ne pas les connaître. Les règles du guide de Firecracker ([network-setup.md:86-105][fc-ns-nft]) sont la seule syntaxe qui vienne d'un guide d'amont.
+- **Pare-feu de l'hôte.** Le comportement de Docker, d'ufw et de Tailscale vient de leur documentation et de leur code ([docker-pf][docker-pf], [ts-fwd][ts-fwd]) ; je n'ai pas observé une machine où ils coexistent avec fire2. Le diagnostic de l'issue [#5123][fc-i-5123] (TAP rattaché à un bridge libvirt `virbr1`, close avec « utiliser un TAP, pas un bridge ») n'est pas démontré ; le lien avec Docker est une hypothèse. La visibilité mutuelle d'iptables-legacy et de nft, `ip route get` et `log_martians` sont de la **connaissance non vérifiée ici**.
+- **IPv6.** Le comportement d'`apt` et de `npm` avec un enregistrement AAAA et sans route IPv6, et celui de `localhost` quand `::1` manque, ne sont pas testés ; seul le cas Node ≥ 17 est documenté ([nodejs/node#40537][node-40537]).
+- **Entrée par un socket ouvert dans le netns** (option C de la section 11) : déduction, jamais essayée ; le débit de vsock est inconnu.
+- **Noyau invité de fire2** : fourni par l'utilisateur ([README.md:157][fire2-readme-env]) ; la présence de `CONFIG_IP_PNP`, `IPV6` ou `VIRTIO_VSOCKETS` n'est pas vérifiée pour lui, seulement pour la configuration CI de Firecracker.
+- **Reprise des états de l'invité** (table de la section 9) : ce que fait un noyau invité précis aux caches ARP, aux routes et aux connexions après `LoadSnapshot` n'est établi que pour ce que dit la doc de Firecracker ; le reste vient du plan de test à quatre lignes.
+- Les liens Linux, Tailscale et x/sys pointent le dépôt à la date du 23/12/2026 (SHA dans les URL). `tun.c` a été relu au SHA épinglé (lignes 530, 2956, 2971, 3002 confirmées) ; `net.rst` et `nf_conntrack-sysctl.rst` ont été relus sur `master` quand le SHA épinglé n'était pas récupérable. Les pages de manuel sont celles de la machine de recherche, sans lien permanent : l'URL donnée est un renvoi générique.
 
 ## Sources
 
-Dépôts épinglés : Firecracker `4c43556`, firecracker-go-sdk `ef25456`, E2B infra `1753014`, fire2 `3ab2f45`, Linux `be3ef4e`, Tailscale `71dd0c8`.
+Dépôts épinglés : golang/sys `v0.49.0`, Firecracker `4c43556`, firecracker-go-sdk `ef25456`, E2B infra `1753014`, fire2 `3ab2f45`, Linux `be3ef4e`, Tailscale `71dd0c8`.
+
+Les pages de manuel (`man-*`) ont été lues en local sur la machine de recherche (nft(8) du 10/11/2023) ; l'URL est un renvoi générique, sans lien permanent. `docker-pf` a été lue le 23/12/2026.
 
 [fc-ns-note]: https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/network-setup.md#L7-L10
 [fc-ns-main]: https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/network-setup.md#L52-L116
@@ -490,3 +636,78 @@ Dépôts épinglés : Firecracker `4c43556`, firecracker-go-sdk `ef25456`, E2B i
 [ts-mtu]: https://github.com/tailscale/tailscale/blob/71dd0c84df5ff1b85cbe07bf5bdcef1a51b48238/net/tstun/mtu.go#L77-L79
 [netlink-tuntap]: https://github.com/vishvananda/netlink/blob/v1.3.1/link.go#L356-L366
 [netlink-tuntap-ioctl]: https://github.com/vishvananda/netlink/blob/v1.3.1/link_linux.go#L1449-L1524
+[fc-jailer-close]: https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/src/jailer/src/main.rs#L259-L288
+[fc-jailer-netns-test]: https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/src/jailer/src/env.rs#L1331-L1346
+[fc-tap-err]: https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/src/vmm/src/devices/virtio/net/tap.rs#L25-L38
+[fc-cfg-err]: https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/src/vmm/src/vmm_config/net.rs#L75-L82
+[fc-net-err]: https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/src/vmm/src/devices/virtio/net/mod.rs#L66-L67
+[fc-net-tapopen]: https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/src/vmm/src/devices/virtio/net/mod.rs#L48-L49
+[fc-snap-vsock]: https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/snapshotting/snapshot-support.md#L62-L67
+[fc-prod-flood]: https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/prod-host-setup.md#L282-L300
+[fc-kcfg-v6]: https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/resources/guest_configs/microvm-kernel-ci-x86_64-6.1.config#L1046
+[fc-kcfg-vnet]: https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/resources/guest_configs/microvm-kernel-ci-x86_64-6.1.config#L1813
+[sdk-startvmm]: https://github.com/firecracker-microvm/firecracker-go-sdk/blob/ef254567cf5dfd40e096e6e8a7a32c25937463e0/machine.go#L563-L569
+[e2b-net-stale]: https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/orchestrator/pkg/sandbox/network/network.go#L125-L135
+[e2b-net-rm]: https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/orchestrator/pkg/sandbox/network/network.go#L380-L471
+[e2b-reclaim]: https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/orchestrator/pkg/sandbox/network/reclaim.go#L10-L43
+[e2b-hf-open]: https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/orchestrator/pkg/sandbox/network/v2/host_firewall.go#L77-L80
+[e2b-hf-fwd]: https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/orchestrator/pkg/sandbox/network/v2/host_firewall.go#L174-L176
+[e2b-dnsallow]: https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/api/internal/orchestrator/create_instance.go#L148-L188
+[e2b-needs-denyall]: https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/api/internal/handlers/sandbox_create.go#L1224-L1233
+[e2b-ipv6]: https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/orchestrator/pkg/sandbox/fc/kernel_args.go#L166-L169
+[e2b-nat4]: https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/orchestrator/pkg/sandbox/network/v2/ns_nat.go#L72
+[e2b-ns-nat]: https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/orchestrator/pkg/sandbox/network/v2/ns_nat.go#L14-L130
+[e2b-fw4]: https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/orchestrator/pkg/sandbox/network/firewall.go#L1006
+[e2b-fw-inet]: https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/orchestrator/pkg/sandbox/network/firewall.go#L714-L716
+[e2b-txrl]: https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/orchestrator/pkg/sandbox/fc/process.go#L647
+[e2b-throttle]: https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/shared/pkg/featureflags/flags.go#L2081-L2092
+[e2b-udpmode]: https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/orchestrator/pkg/sandbox/network/firewall.go#L50-L52
+[e2b-dial-name]: https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/orchestrator/pkg/tcpfirewall/handlers.go#L79-L91
+[e2b-proxy-ports]: https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/orchestrator/pkg/tcpfirewall/proxy.go#L61-L65
+[e2b-cidr-only]: https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/orchestrator/pkg/tcpfirewall/handlers.go#L94-L97
+[e2b-proxy-hostip]: https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/orchestrator/pkg/proxy/proxy.go#L80
+[e2b-arch-vsock]: https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/docs/ARCHITECTURE.md#L883-L891
+[e2b-arch-proxy]: https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/docs/ARCHITECTURE.md#L838-L841
+[fire2-stdin]: https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/shim/server.go#L181-L188
+[fire2-console]: https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/shim/server.go#L165-L199
+[fire2-unit]: https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/templates/fire2-worker.service.j2#L29-L34
+[fire2-arch-uid]: https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L43
+[fire2-arch-console]: https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L45
+[fire2-arch-nodie]: https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L53
+[fire2-arch-idem]: https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L61
+[fire2-river5]: https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/orchestrator.go#L53
+[fire2-b1]: https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/jailer_e2e_test.go#L109-L136
+[fire2-lat]: https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/CLAUDE.md#L66
+[fire2-readme-env]: https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/README.md#L157
+[fire2-ansible-kernel]: https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/defaults/main.yml#L47
+[fire2-jailer-env]: https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/jailer.go#L27
+[fire2-jail-struct]: https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/shim/jail.go#L25-L36
+[fire2-uidpool]: https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/jail.go#L178-L248
+[fire2-audit]: https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/audit.go#L9-L10
+[fire2-schema]: https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/db/migrations/001_initial_schema.sql#L8-L9
+[fire2-proto]: https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/proto/worker/v1/worker.proto#L29-L38
+[linux-ct-alloc]: https://github.com/torvalds/linux/blob/be3ef4e8a41c3cd987d83a4e04f1c26d1aeec347/net/netfilter/nf_conntrack_core.c#L1655-L1670
+[linux-ct-ro]: https://github.com/torvalds/linux/blob/be3ef4e8a41c3cd987d83a4e04f1c26d1aeec347/net/netfilter/nf_conntrack_standalone.c#L1036-L1038
+[linux-ct-syn]: https://github.com/torvalds/linux/blob/be3ef4e8a41c3cd987d83a4e04f1c26d1aeec347/Documentation/networking/nf_conntrack-sysctl.rst#L150-L151
+[linux-ct-loose]: https://github.com/torvalds/linux/blob/be3ef4e8a41c3cd987d83a4e04f1c26d1aeec347/Documentation/networking/nf_conntrack-sysctl.rst#L115-L120
+[linux-rpf]: https://github.com/torvalds/linux/blob/be3ef4e8a41c3cd987d83a4e04f1c26d1aeec347/Documentation/networking/ip-sysctl.rst#L2109-L2128
+[linux-disable-ipv6]: https://github.com/torvalds/linux/blob/be3ef4e8a41c3cd987d83a4e04f1c26d1aeec347/Documentation/networking/ip-sysctl.rst#L3074-L3079
+[ts-clamp]: https://github.com/tailscale/tailscale/blob/71dd0c84df5ff1b85cbe07bf5bdcef1a51b48238/util/linuxfw/iptables_runner.go#L335-L346
+[ts-fwd]: https://github.com/tailscale/tailscale/blob/71dd0c84df5ff1b85cbe07bf5bdcef1a51b48238/util/linuxfw/iptables_runner.go#L246-L261
+[xsys-ifreq]: https://github.com/golang/sys/blob/v0.49.0/unix/ifreq_linux.go#L72-L75
+[xsys-addrt]: https://github.com/golang/sys/blob/v0.49.0/unix/zerrors_linux.go#L3529
+[node-40537]: https://github.com/nodejs/node/issues/40537
+[vite-host]: https://vite.dev/config/server-options
+[docker-pf]: https://docs.docker.com/engine/network/packet-filtering-firewalls/
+[man-netns]: https://man7.org/linux/man-pages/man7/network_namespaces.7.html
+[man-ipnetns]: https://man7.org/linux/man-pages/man8/ip-netns.8.html
+[man-nsenter]: https://man7.org/linux/man-pages/man1/nsenter.1.html
+[man-setns]: https://man7.org/linux/man-pages/man2/setns.2.html
+[man-nft-hooks]: https://www.netfilter.org/projects/nftables/manpage.html
+[man-nft-mss]: https://www.netfilter.org/projects/nftables/manpage.html
+[man-nft-limit]: https://www.netfilter.org/projects/nftables/manpage.html
+[man-nft-prio]: https://www.netfilter.org/projects/nftables/manpage.html
+[man-nft-verdict]: https://www.netfilter.org/projects/nftables/manpage.html
+[man-nft-ctcount]: https://www.netfilter.org/projects/nftables/manpage.html
+[man-nft-trace]: https://www.netfilter.org/projects/nftables/manpage.html
+[man-nft-conntrack-e]: https://www.netfilter.org/projects/nftables/manpage.html
