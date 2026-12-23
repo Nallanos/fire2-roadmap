@@ -173,8 +173,8 @@ const STYLE = `
 .mur.fin{stroke-width:1.5}.nom-lieu{font-weight:650;font-size:18px;font-stretch:108%;fill:#cfe3dd}.nom-lieu.petit{font-size:14px}.salle rect.fond{fill:#1b3f42;stroke:#3d6a69;stroke-width:1.5}
 .salle.absente rect.fond{fill:#112e31;stroke-dasharray:5 5}.salle .glyphe{fill:none;stroke:#8fb8b3;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .salle.absente .glyphe{stroke:#5f8f8c}.salle .nom{font-size:15.5px;font-weight:520;letter-spacing:-.01em;fill:#d5e6e0}.salle.absente .nom{fill:#a9c6c1}
-.salle .halo{opacity:0;transition:opacity .9s}.salle .lampe{fill:#0b1f21;stroke:#6f9f9b;stroke-width:1.2}.salle .lampe.prouvee{fill:#ffcf4a;stroke:#ffe9a8}
-.salle .lampe.main{fill:url(#hachure);stroke:#ffcf4a}.salle .lampe.encours{stroke:#eaf3ee;stroke-width:2}
+.salle .halo{opacity:0;pointer-events:none;transition:opacity .9s}.salle .lampe{fill:#0b1f21;stroke:#6f9f9b;stroke-width:1.2}.salle .lampe.prouvee{fill:#ffcf4a;stroke:#ffe9a8}
+.salle .lampe.main{fill:url(#hachure);stroke:#ffcf4a}.salle .lampe.encours{stroke:#eaf3ee;stroke-width:2}.salle .lampe.option{stroke-dasharray:2 1.500}.salle .lampe.option.prouvee,.salle .lampe.option.main{stroke-dasharray:none}
 .salle.partielle rect.fond{fill:#3a4a2f;stroke:#9c8a45}.salle.partielle .glyphe{stroke:#ffe9a8}.salle.partielle .nom{fill:#fff6dc}
 .salle.allumee rect.fond{fill:url(#lumiere);stroke:#ffe9a8;stroke-dasharray:none}.salle.allumee .glyphe{stroke:#3a2a05}.salle.allumee .nom{fill:#221804;font-weight:650}
 .salle.allumee .halo{opacity:1}.salle.allumee .lampe.prouvee{fill:#fff6d8;stroke:#7a5a10}
@@ -184,9 +184,14 @@ const STYLE = `
 
 function salleSVG(s) {
   const ts = tachesDe.get(s.id), bas = s.h < 80, e = bas ? 26 : 34;
+  /* Trois rangées de lampes au plus : au-delà, des lampes plus petites, pour ne jamais couvrir le nom. */
+  const colonnes = pas => Math.min(8, Math.floor((s.l - 32 - e) / pas) + 1);
+  const lignesMax = bas ? 2 : 3, petites = Math.ceil(ts.length / colonnes(13)) > lignesMax;
+  const [pas, rang, lg, ht] = petites ? [9.500, 12, 7, 9] : [13, 16, 9, 12], parLigne = petites ? Math.max(colonnes(pas), Math.ceil(ts.length / (lignesMax + 1))) : colonnes(pas);
   const lampes = ts.map((t, i) => {
-    const parLigne = Math.min(8, Math.floor((s.l - 32 - e) / 13) + 1), r = Math.floor(i / parLigne), c = i % parLigne;
-    return `<rect class="lampe" data-tache="${t.id}" x="${s.x + s.l - 18 - c * 13}" y="${s.y + 10 + r * 16}" width="9" height="12" rx="1.5"/>`;
+    const r = Math.floor(i / parLigne), c = i % parLigne;
+    /* Une tâche en option a une lampe ronde. */
+    return `<rect class="lampe${t.option ? ' option' : ''}" data-tache="${t.id}" x="${s.x + s.l - 9 - lg - c * pas}" y="${s.y + 10 + (t.option ? (ht - lg) / 2 : 0) + r * rang}" width="${lg}" height="${t.option ? lg : ht}" rx="${t.option ? lg / 2 : 1.500}"/>`;
   }).join('');
   const texte = s.lignes.map((x, i) => `<text class="nom" x="${s.x + 11}" y="${s.y + s.h - 12 - (s.lignes.length - 1 - i) * 17}">${echap(x)}</text>`).join('');
   return `<g class="salle" data-salle="${s.id}" ${ts.length ? 'role="button" tabindex="-1"' : ''}>
@@ -230,7 +235,7 @@ function decor() {
 }
 
 function svgComplet() {
-  return `<svg xmlns="${NS}" viewBox="0 0 ${L} ${H}" role="group" aria-label="Coupe de la machine fire2" preserveAspectRatio="xMidYMid meet">
+  return `<svg xmlns="${NS}" viewBox="0 0 ${L} ${H}" role="group" focusable="false" aria-label="Coupe de la machine fire2. Les flèches passent d’une salle à l’autre, Entrée ouvre sa tâche." preserveAspectRatio="xMidYMid meet">
   <defs><style>${STYLE}</style>
     <linearGradient id="lumiere" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe08a"/><stop offset="1" stop-color="#f3b431"/></linearGradient>
     <linearGradient id="ciel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcf4a" stop-opacity="0"/><stop offset="1" stop-color="#ffb347" stop-opacity=".55"/></linearGradient>
@@ -250,7 +255,11 @@ function monter(el, options) {
     <div class="mach-barre"><div id="legende" aria-hidden="true">
       <span><svg viewBox="0 0 20 13"><rect x="1" y="1" width="18" height="11" rx="2" fill="#112e31" stroke="#5f8f8c" stroke-dasharray="3 3"/></svg>à construire</span>
       <span><svg viewBox="0 0 20 13"><rect x="1" y="1" width="18" height="11" rx="2" fill="#1b3f42" stroke="#6f9f9b"/></svg>existe, sans preuve</span>
-      <span><svg viewBox="0 0 20 13"><rect x="1" y="1" width="18" height="11" rx="2" fill="#ffcf4a"/></svg>prouvé</span></div>
+      <span><svg viewBox="0 0 20 13"><rect x="1" y="1" width="18" height="11" rx="2" fill="#3a4a2f" stroke="#9c8a45"/></svg>en partie prouvé</span>
+      <span><svg viewBox="0 0 20 13"><rect x="1" y="1" width="18" height="11" rx="2" fill="#ffcf4a"/></svg>prouvé</span>
+      <span><svg viewBox="0 0 20 13"><rect x="1" y="1" width="18" height="11" rx="2" fill="url(#hachure-large)" stroke="#ffcf4a"/></svg>validé à la main</span>
+      <span><svg viewBox="0 0 20 13"><rect x="5" y="1" width="9" height="11" rx="1.500" fill="#0b1f21" stroke="#6f9f9b"/></svg>une tâche</span>${D.etapes.some(e => e.taches.some(t => t.option)) ? `
+      <span><svg viewBox="0 0 20 13"><circle cx="10" cy="6.500" r="4.500" fill="#0b1f21" stroke="#6f9f9b" stroke-dasharray="2 1.500"/></svg>en option</span>` : ''}</div>
     <div class="mach-outils"><button type="button" data-machine="tout" hidden>Voir toute la machine</button><button type="button" data-machine="rejouer" hidden>Faire tourner</button></div></div>
     <div id="bulle" hidden></div>`;
   svg = el.querySelector('svg');
@@ -318,10 +327,10 @@ function cacherBulle() { const b = racine.querySelector('#bulle'); b.hidden = tr
 /* ---------- mise à jour ---------- */
 
 function etatSalle(s, statuts) {
-  const ts = tachesDe.get(s.id);
-  const faites = ts.filter(t => statuts[t.id] === 'prouvee' || statuts[t.id] === 'main').length;
-  if (!ts.length || !faites) return s.existe ? 'construite' : 'absente';
-  if (faites < ts.length) return 'partielle';
+  const toutes = tachesDe.get(s.id), sures = toutes.filter(t => !t.option), ts = sures.length ? sures : toutes;
+  const faite = t => statuts[t.id] === 'prouvee' || statuts[t.id] === 'main';
+  if (!toutes.some(faite)) return s.existe ? 'construite' : 'absente';
+  if (!ts.every(faite)) return 'partielle';
   return ts.some(t => statuts[t.id] === 'main') ? 'hachuree' : 'allumee';
 }
 
@@ -335,10 +344,10 @@ function actualiser(e) {
     g.setAttribute('class', `salle ${etat}`);
     for (const t of ts) {
       total++; if (e.statuts[t.id] === 'prouvee') faites++;
-      g.querySelector(`[data-tache="${t.id}"]`).setAttribute('class', `lampe ${e.statuts[t.id]}`);
+      g.querySelector(`[data-tache="${t.id}"]`).setAttribute('class', `lampe${t.option ? ' option' : ''} ${e.statuts[t.id]}`);
     }
-    const f = ts.filter(t => ['prouvee', 'main'].includes(e.statuts[t.id])).length;
-    if (ts.length) g.setAttribute('aria-label', `${s.nom}, ${f} sur ${ts.length} prouvées${etat === 'absente' ? ', à construire' : ''}`);
+    const f = ts.filter(t => e.statuts[t.id] === 'prouvee').length, main = ts.filter(t => e.statuts[t.id] === 'main').length;
+    if (ts.length) g.setAttribute('aria-label', `${s.nom}, ${f} sur ${ts.length} prouvées${main ? `, ${main} à la main` : ''}${ts.some(t => t.id === e.courante) ? ', tâche en cours' : ''}${etat === 'absente' ? ', à construire' : ''}`);
   }
   const vif = s => ['allumee', 'hachuree', 'partielle'].includes(etatSalle(parSalle.get(s), e.statuts));
   for (const [id, a, b] of TUYAUX) svg.querySelector(`#tuyau-${id}`).classList.toggle('actif', vif(a) && vif(b));
@@ -364,9 +373,11 @@ function coins({ x, y, l, h }) {
 }
 
 let cible = [0, 0, L, H];
+/* Sous cette largeur, la machine entière rend les noms illisibles : on cadre sur la salle en cours. */
+const etroit = () => racine.clientWidth < 800;
 const vueActuelleEstTout = () => cible[2] >= L;
 function cadrer(e, calme) {
-  const petit = racine.clientWidth < 620;
+  const petit = etroit();
   let salles = e.zone ? sallesDe(e.zone) : [];
   if (petit && !salles.length && !libre && e.courante) {
     const et = D.etapes.find(x => x.taches.some(t => t.id === e.courante));
@@ -391,11 +402,10 @@ function allerVers(nouvelle, calme) {
   animation = requestAnimationFrame(pas);
 }
 const poser = v => { vueActuelle = v; svg.setAttribute('viewBox', v.map(n => Math.round(n * 10) / 10).join(' ')); };
-function boite(salles, petit) {
-  const m = 46;
+function boite(salles, petit, m = 46) {
   let x = Math.min(...salles.map(s => s.x)) - m, y = Math.min(...salles.map(s => s.y)) - m;
   let l = Math.max(...salles.map(s => s.x + s.l)) + m - x, h = Math.max(...salles.map(s => s.y + s.h)) + m - y;
-  const min = petit ? 430 : 640;
+  const min = petit ? Math.max(430, Math.min(900, racine.clientWidth / 0.85)) : 640;
   if (l < min) { x -= (min - l) / 2; l = min; }
   const format = svg.clientWidth / Math.max(1, svg.clientHeight) || L / H;
   if (l / h < format) { x -= (h * format - l) / 2; l = h * format; } else { y -= (l / format - h) / 2; h = l / format; }
@@ -418,7 +428,7 @@ function eclat(id) {
 function voyage(idTuyau, delai, sorte, lenteur) {
   const p = svg.querySelector(`#tuyau-${idTuyau}`); if (!p) return;
   const long = p.getTotalLength(), c = document.createElementNS(NS, 'circle');
-  c.setAttribute('r', 7.500); c.setAttribute('stroke', sorte === 'refus' ? '#ff7a59' : '#ffcf4a'); c.setAttribute('stroke-opacity', .35); c.setAttribute('stroke-width', 9); c.setAttribute('fill', sorte === 'refus' ? '#ff7a59' : '#ffe9a8'); c.setAttribute('opacity', 0);
+  c.setAttribute('r', 9); c.setAttribute('stroke', '#0b1f21'); c.setAttribute('stroke-width', 4); c.setAttribute('fill', sorte === 'refus' ? '#ff7a59' : '#f4fffc'); c.setAttribute('opacity', 0);
   svg.querySelector('#vifs').append(c);
   const t0 = performance.now() + delai, d = Math.max(420, Math.min(1300, long * 2.600)) * lenteur;
   const pas = t => {
@@ -459,7 +469,7 @@ function scene(etape) {
   if (!nom || dernier?.calme || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const vues = new Set(SCENES[nom].flatMap(([t]) => TUYAUX.find(x => x[0] === t).slice(1, 3)));
   if (nom === 'gel' || nom === 'clones') for (const s of SALLES) if (s.id.startsWith('v.')) vues.add(s.id);
-  allerVers(boite([...vues].map(p => parSalle.get(p)), racine.clientWidth < 620), false);
+  allerVers(boite([...vues].map(p => parSalle.get(p)), etroit(), 70), false);
   racine.querySelector('[data-machine=tout]').hidden = vueActuelleEstTout();
   clearInterval(minuterie); clearTimeout(reprise);
   const duree = 1700 * LENTEUR + LENTEUR * Math.max(...SCENES[nom].map(x => x[1]));
@@ -490,23 +500,24 @@ function svgHorsPage(mesures) {
   for (const salle of SALLES) {
     const g = s.querySelector(`[data-salle="${salle.id}"]`);
     g.setAttribute('class', `salle ${etatSalle(salle, dernier.statuts)}`);
-    for (const t of tachesDe.get(salle.id)) g.querySelector(`[data-tache="${t.id}"]`).setAttribute('class', `lampe ${dernier.statuts[t.id]}`);
+    for (const t of tachesDe.get(salle.id)) g.querySelector(`[data-tache="${t.id}"]`).setAttribute('class', `lampe${t.option ? ' option' : ''} ${dernier.statuts[t.id]}`);
   }
   return finaliser(s, mesures);
 }
 function finaliser(source, mesures) {
-  const c = source.cloneNode(true), n = Math.min(mesures.length, 6);
-  c.setAttribute('viewBox', `0 0 ${L} ${H + (n ? 56 : 0)}`); c.setAttribute('width', L);
+  const c = source.cloneNode(true), n = Math.min(mesures.length, 4);
+  c.setAttribute('viewBox', `0 0 ${L} ${H + (n ? 56 : 0)}`); c.setAttribute('width', L); c.setAttribute('height', H + (n ? 56 : 0));
+  c.querySelector('defs').insertAdjacentHTML('afterend', '<rect x="-900" y="-900" width="3040" height="2700" fill="#091a1c"/>');
   for (const x of c.querySelectorAll('#vifs,#viseur,#jumelles')) x.innerHTML = '';
   for (const x of c.querySelectorAll('[tabindex],[role=button]')) { x.removeAttribute('tabindex'); x.removeAttribute('role'); }
   c.querySelector('style').textContent += 'text{font-family:Archivo,system-ui,sans-serif}';
   if (n) {
     const g = document.createElementNS(NS, 'g');
-    g.innerHTML = mesures.slice(-n).map((m, i) => `<text x="${30 + i * (L - 60) / n}" y="${H + 20}" fill="#eaf3ee" font-size="20" font-weight="650">${echap(m.valeur.toLocaleString('fr-FR'))} ${echap(m.unite)}</text><text x="${30 + i * (L - 60) / n}" y="${H + 42}" fill="#a9c6c1" font-size="13">${echap(m.nom)}</text>`).join('');
+    g.innerHTML = mesures.slice(-n).map((m, i) => `<text x="${30 + i * (L - 60) / n}" y="${H + 20}" fill="#eaf3ee" font-size="20" font-weight="650">${echap(m.valeur.toLocaleString('fr-FR'))} ${echap(m.unite)}</text><text x="${30 + i * (L - 60) / n}" y="${H + 42}" fill="#a9c6c1" font-size="13">${echap(m.nom.length > 40 ? `${m.nom.slice(0, 39)}…` : m.nom)}</text>`).join('');
     c.append(g);
   }
   return '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(c);
 }
 
-return { monter, actualiser, scene, exporterSVG, SALLES: SALLES.map(s => s.id), SCENES: Object.keys(SCENES) };
+return { monter, actualiser, scene, exporterSVG, nomSalle: id => parSalle.get(id).nom, SALLES: SALLES.map(s => s.id), SCENES: Object.keys(SCENES) };
 })();

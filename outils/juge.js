@@ -6,14 +6,15 @@ const EXTRAIT_MAX = 4000;
 
 const nettoyer = s => s
   .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '')
-  .replace(/\u001b\][^\u0007]*(\u0007|\u001b\\)/g, '')
+  .replace(/\u001b\][^\u0007\u001b]{0,2048}(?:\u0007|\u001b\\)?/g, '')
   .replace(/\r\n?/g, '\n');
 
 const SECRETS = [
   /\b(Bearer\s+)[\w.~+/=-]{12,}/gi, /\b(ts(?:key|auth)-)[\w-]+/g, /\b(gh[pousr]_)\w{16,}/g, /\b(github_pat_)\w+/g,
   /\b(sk-)[\w-]{16,}/g, /((?:password|passwd|token|secret|api[_-]?key)["']?\s*[:=]\s*["']?)[^\s"',}]{6,}/gi,
   /(-----BEGIN [A-Z ]*PRIVATE KEY-----)[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
-  /(postgres(?:ql)?:\/\/[^:\s]+:)[^@\s]+(?=@)/g,
+  /\b(\w{1,20}:\/\/[^:@\s/]{0,100}:)[^@\s]{1,200}(?=@)/g, /\b(Authorization:\s*(?:Basic|Digest)\s+)[^\n]+/gi, /\b((?:Set-)?Cookie:\s*)[^\n]+/gi,
+  /\b(AKIA)[0-9A-Z]{16}\b/g, /\b(eyJ)[\w-]{8,}\.[\w-]+\.[\w-]+/g, /\b(xox[abprs]-)[\w-]+/g,
 ];
 const masquer = s => SECRETS.reduce((x, r) => x.replace(r, '$1[masqué]'), s);
 

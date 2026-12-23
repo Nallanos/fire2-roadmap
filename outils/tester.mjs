@@ -68,7 +68,7 @@ const telecharge = async (page, geste) => {
 
 /* ---------- les promesses ---------- */
 
-const t1 = taches[0], t2 = taches[1];
+const [t1, t2] = taches.filter(t => !t.option);
 
 await essai('premier lancement : 0 XP, une première tâche proposée', async page => {
   egal(await xp(page), 0, 'XP');
@@ -101,6 +101,7 @@ await essai('preuve acceptée, rechargement, même progression', async page => {
   await prouver(page, t1);
   egal(await xp(page), xpDe(t1), 'XP');
   vrai(await page.isVisible('.succes'), 'pas de retour de réussite');
+  await page.click('nav [data-vue=machine]');
   egal(await page.locator('.lampe.prouvee').count(), 1, 'lampes allumées');
   await page.reload();
   egal(await xp(page), xpDe(t1), 'XP après rechargement');
@@ -155,16 +156,80 @@ await essai('export, effacement, import : la partie revient à l’identique', a
   egal(await xp(page), xpDe(t1) + xpDe(t2), 'XP après import');
 });
 
-await essai('temps réel : facultatif, sans effet sur les XP, il corrige le reste à faire', async page => {
+await essai('temps réel : facultatif, noté sur le reçu, sans effet sur les XP', async page => {
   for (const t of taches.slice(0, 3)) {
     await prendre(page, t.id);
     await prouver(page, t);
-    await page.click(`.succes [data-act=temps-reel][data-min="240"]`);
+    egal(await page.locator('.succes [data-act=temps-reel]').count(), 0, 'le temps est demandé au moment de la réussite');
+    await page.click(`.recu [data-act=temps-reel][data-min="240"]`);
   }
   egal(await xp(page), taches.slice(0, 3).reduce((n, t) => n + xpDe(t), 0), 'XP');
   await page.click('nav [data-vue=plan]');
   const rapport = Math.round(7200 / taches.slice(0, 3).reduce((n, t) => n + t.minutes, 0)) / 10;
-  vrai((await page.textContent('.rythme')).includes(`${rapport.toLocaleString('fr-FR')} fois`), 'le rapport réel sur prévu manque');
+  const texte = await page.textContent('.rythme');
+  vrai(texte.includes(`${rapport.toLocaleString('fr-FR')} fois`), 'le rapport réel sur prévu manque');
+  vrai(!/il reste/i.test(texte), 'le jeu affiche un compte à rebours');
+});
+
+await essai('une sauvegarde illisible n’est ni écrasée ni perdue', async page => {
+  egal(await page.evaluate(() => localStorage.getItem('fire2-quest')), '{"v":1,"preuves":{"1.1"', 'sauvegarde au chargement');
+  vrai(await page.isVisible('#alerte-illisible'), 'aucune alerte');
+  vrai(!await page.isVisible('#alerte-memoire'), 'fausse alerte sur la mémoire');
+  await prendre(page, t1.id);
+  await prouver(page, t1);
+  egal(await page.evaluate(() => localStorage.getItem('fire2-quest')), '{"v":1,"preuves":{"1.1"', 'sauvegarde après une preuve');
+  egal((await telecharge(page, () => page.click('[data-act=garder-illisible]'))).texte, '{"v":1,"preuves":{"1.1"', 'fichier enregistré');
+}, { avant: page => page.addInitScript(() => { if (!localStorage.getItem('fire2-quest')) localStorage.setItem('fire2-quest', '{"v":1,"preuves":{"1.1"'); }) });
+
+await essai('import abîmé ou forgé : refusé ou rendu inoffensif, la partie en cours reste', async page => {
+  await prendre(page, t1.id);
+  await prouver(page, t1);
+  const avant = JSON.stringify((await etat(page)).preuves);
+  await page.click('[data-act=donnees]');
+  for (const mauvais of ['{"v":1,"preuves":{},"essais":{"1.1":5}}', '{"v":1,"preuves":[]}', '{"v":2,"preuves":{}}', `{"v":1,"preuves":{},"essais":{"${t1.id}":[5]}}`]) {
+    await page.fill('#import-texte', mauvais);
+    await page.click('[data-act=importer]');
+    vrai((await page.textContent('#import-msg')).length > 10, `accepté sans message : ${mauvais}`);
+    egal(JSON.stringify((await etat(page)).preuves), avant, `preuves après ${mauvais}`);
+  }
+  await page.fill('#import-texte', JSON.stringify({ v: 1, preuves: { [t1.id]: { le: '2026-12-01T10:00:00Z', sortie: 'x', xp: '<img src=x onerror="window.__xss=1">' } } }));
+  await page.click('[data-act=importer]');
+  await page.click('nav [data-vue=carnet]');
+  await page.waitForTimeout(100);
+  vrai(!await page.evaluate(() => window.__xss || document.querySelector('#vue img')), 'du HTML importé s’exécute');
+});
+
+await essai('le focus reste en place après un indice, une étape, le temps choisi', async page => {
+  await prendre(page, t1.id);
+  await page.focus('[data-act=indice]');
+  await page.keyboard.press('Enter');
+  vrai(await page.evaluate(() => document.activeElement.matches('[data-act=indice]')), 'focus perdu après un indice');
+  await page.focus('.etage[data-id="2"]');
+  await page.keyboard.press('Enter');
+  egal(await page.evaluate(() => document.activeElement.dataset.id), '2', 'focus après une étape');
+  await page.click('[data-act=reprise]');
+  await page.focus('[data-min="60"]');
+  await page.keyboard.press('Enter');
+  egal(await page.evaluate(() => document.activeElement.dataset.min), '60', 'focus après le temps');
+});
+
+await essai('le mot laissé revient à la reprise, avec la date de la dernière preuve', async page => {
+  await prendre(page, t1.id);
+  await prouver(page, t1);
+  await page.click('.succes [data-act=prendre]');
+  await page.fill('#mot', 'relire le Makefile avant de commencer');
+  await page.reload();
+  const texte = await page.textContent('.reprise');
+  vrai(texte.includes('relire le Makefile'), 'le mot est absent');
+  vrai(texte.includes(new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })), 'la date est absente');
+});
+
+await essai('la première étape finie : le jeu le dit, et le plan garde l’acquis', async page => {
+  const e = D.etapes[0];
+  for (const t of e.taches) { await prendre(page, t.id); await prouver(page, t); }
+  vrai((await page.textContent('.succes h2')).includes('Étape 1 terminée'), 'fin d’étape non dite');
+  await page.click('nav [data-vue=plan]');
+  egal(await page.locator('.plan-etape.finie .acquis').count(), 1, 'acquis au plan');
 });
 
 await essai('la trousse f2.sh s’enregistre depuis le jeu, à l’identique', async page => {
@@ -270,6 +335,20 @@ await essai('contraste : tout texte visible atteint 4,5:1 (3:1 en grand)', async
     })) fautes.add(`${vue} ${f}`);
   }
   egal([...fautes].join(' ; '), '', 'textes trop pâles');
+});
+
+await essai('les tâches en option ne retiennent rien : l’essentiel seul mène à Plein jour', async page => {
+  const options = taches.filter(t => t.option);
+  if (!options.length) return 'aucune option dans cette version';
+  await page.evaluate(ids => {
+    const preuves = Object.fromEntries(window.FIRE2_JEU.taches.filter(t => !ids.includes(t.id)).map(t => [t.id, { le: '2026-12-01T10:00:00Z', sortie: 'x', xp: window.FIRE2_JEU.xpDe(t) }]));
+    localStorage.setItem('fire2-quest', JSON.stringify({ v: 1, preuves, courante: null }));
+  }, options.map(t => t.id));
+  await page.reload();
+  vrai((await page.textContent('#xp')).includes('Plein jour'), 'dernier palier non atteint');
+  vrai(await page.isVisible('.reprise [data-act=exporter-svg]'), 'pas de bouton d’export à la fin');
+  vrai(await page.locator('.choix button').count() > 0, 'les options ne sont plus proposées');
+  return `${options.length} options`;
 });
 
 await essai('partie complète : chaque preuve passe, chaque démo tourne, Plein jour', async page => {

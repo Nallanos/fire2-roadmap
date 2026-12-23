@@ -20,7 +20,7 @@
    {
     "titre": "Pourquoi cet ordre",
     "texte": [
-     "Ton plan est « réseau, puis snapshots ». Une dépendance lui donne raison : un snapshot enregistre le nom du TAP et l’adresse MAC, et Firecracker rouvre ce TAP par son nom à la restauration. Avec le transport MMIO de fire2, on n’ajoute pas de carte réseau après coup. Un snapshot pris sans carte n’en aura jamais ([doc 81](recherche/81-ordre-des-etapes.md)).",
+     "Le plan de départ était « réseau, puis snapshots ». Une dépendance lui donne raison : un snapshot enregistre le nom du TAP et l’adresse MAC, et Firecracker rouvre ce TAP par son nom à la restauration. Avec le transport MMIO de fire2, on n’ajoute pas de carte réseau après coup. Un snapshot pris sans carte n’en aura jamais ([doc 81](recherche/81-ordre-des-etapes.md)).",
      "Le reste du plan change, sur cinq points :",
      "| Ce qui bouge | Pourquoi |\n|---|---|\n| L’authentification entre machines passe avant la première carte réseau | Le gRPC du worker, qui tourne en root, n’a aucune authentification. Une VM qui a une adresse IP peut joindre celle de l’hôte ([doc 61](recherche/61-securite-egress-secrets.md)) |\n| La montée de Firecracker passe avant le réseau | La 1.16.1 n’est plus maintenue depuis le 03/12/2026, bloque la vsock après une pause suivie d’une reprise, et le format de snapshot change à presque chaque version. Tant qu’aucun snapshot n’existe, la montée ne casse rien ([doc 31](recherche/31-firecracker-snapshots.md)) |\n| Un snapshot pris à la main arrive dès l’étape 5 | Quelques heures d’essai en shell valident le schéma réseau avant de le coder dans le worker |\n| Flux, fichiers, image de dev et installation passent entre le réseau et les snapshots | Dans les traces d’un laboratoire (433 000 appels d’outils d’agents de code), 76 % sont des commandes shell. Un agent travaille sans snapshot, jamais sans `git clone` ([doc 60](recherche/60-besoins-agents-dev.md)) |\n| Le disque seul passe avant la mémoire | Il donne tout de suite un cache d’installation, et il oblige à régler la vie des volumes avant d’y ajouter la mémoire |",
      "Cinq ordres ont été plaidés, attaqués, puis notés par quatre juges : tranches fines alternées 7,75 sur 10, réseau puis snapshots 6,4, agent utile d’abord 6,1, snapshots d’abord 4,4, socle d’abord 4,1. Cette feuille de route part du premier et reprend les corrections des autres. Le doc 81 donne aussi les conditions qui feraient changer d’avis.",
@@ -42,7 +42,7 @@
      "Chaque tâche donne une commande, ce que sa sortie doit montrer, et une liste de points à contrôler. Les commandes utilisent parfois `f2` et `f2h`, définis dans [`outils/f2.sh`](outils/f2.sh). Pour préparer un terminal, depuis ton clone de fire2 :",
      "```bash\nexport API_HOST=localhost:8081      # ton orchestrateur d'essai, jamais la production\nexport FIRE2_HOTE=local             # ou le nom ssh de ta machine KVM d'essai\nsource ../fire2-roadmap/outils/f2.sh\nmake sandbox-token API_HOST=$API_HOST\nf2 api GET /api/sandboxes\n```",
      "`f2 new` crée une sandbox, `f2 run ID 'commande'` y lance une commande, `f2 clean` supprime celles que ce terminal a créées. `f2` refuse l’adresse de production écrite dans `make/sandbox.mk`.",
-     "Dans le jeu, la commande copiée commence par une ligne `echo` avec un jeton propre à ta partie, et la sortie collée est vérifiée motif par motif. Rien n’empêche de tricher : le jeu tourne chez toi et n’a pas de secret. Il attrape les oublis, les copies tronquées et les preuves d’une autre tâche. Une preuve juste mais refusée se valide à la main, avec une phrase d’explication."
+     "Avec le jeu, copie la commande depuis le jeu, pas depuis ce document : elle commence par une ligne `echo` avec un jeton propre à ta partie, et la sortie collée est vérifiée motif par motif. Rien n’empêche de tricher : le jeu tourne chez toi et n’a pas de secret. Il attrape les oublis, les copies tronquées et les preuves d’une autre tâche. Une preuve juste mais refusée se valide à la main, avec une phrase d’explication."
     ]
    },
    {
@@ -87,7 +87,7 @@
    {
     "titre": "Ce qui reste incertain",
     "texte": [
-     "- **Aucune VM n’a tourné pendant cette recherche.** La machine utilisée n’a pas `/dev/kvm`. Tout ce qui touche au comportement de Firecracker, du réseau et des snapshots vient de la lecture du code et des documentations. Les sorties d’exemple des preuves sont construites, pas enregistrées : la première fois, compare la forme de ta sortie avant de douter de ton code.\n- **Les durées sont des estimations.** Tes premières étapes valent mieux que toute fourchette.\n- **Les chiffres d’E2B viennent de tiers** qui ne mesurent pas tous le même intervalle. L’étape 2 crée ton propre banc, l’étape 17 le publie.\n- **Firecracker bouge vite** : la branche principale est déjà au format de snapshot 14. Relis l’étape 4 si tu la commences dans plusieurs mois.",
+     "- **Aucune VM n’a tourné pendant cette recherche.** La machine utilisée n’a pas `/dev/kvm`. Tout ce qui touche au comportement de Firecracker, du réseau et des snapshots vient de la lecture du code et des documentations. Les contrôles des preuves ont été écrits sur des sorties construites, pas enregistrées : si une preuve juste est refusée, c’est peut-être le contrôle qui a tort. Valide-la à la main et corrige `outils/etapes/`.\n- **Les durées sont des estimations.** Tes premières étapes valent mieux que toute fourchette.\n- **Les chiffres d’E2B viennent de tiers** qui ne mesurent pas tous le même intervalle. L’étape 2 crée ton propre banc, l’étape 17 le publie.\n- **Firecracker bouge vite** : la branche principale est déjà au format de snapshot 14. Relis l’étape 4 si tu la commences dans plusieurs mois.",
      "Le [résumé de la recherche](recherche/00-resume.md) liste les autres points ouverts."
     ]
    }
@@ -184,5 +184,10 @@
    "20": "C",
    "21": "B"
   }
- }
+ },
+ "guide": [
+  "Avant de commencer : ta machine",
+  "Où t’arrêter",
+  "Ce qui reste incertain"
+ ]
 }
