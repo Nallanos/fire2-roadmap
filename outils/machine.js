@@ -374,7 +374,7 @@ function coins({ x, y, l, h }) {
 
 let cible = [0, 0, L, H];
 /* Sous cette largeur, la machine entière rend les noms illisibles : on cadre sur la salle en cours. */
-const etroit = () => racine.clientWidth < 800;
+const etroit = () => racine.clientWidth < 700 || innerWidth <= 1000;
 const vueActuelleEstTout = () => cible[2] >= L;
 function cadrer(e, calme) {
   const petit = etroit();

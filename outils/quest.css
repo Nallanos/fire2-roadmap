@@ -170,6 +170,7 @@ textarea::placeholder, input::placeholder { color: #8fb0ab; opacity: 1; }
 .alamain { display: grid; gap: 9px; justify-items: start; }
 
 .succes { background: var(--lumiere); color: #1d1a08; border-radius: 8px; padding: 18px 20px; margin-bottom: 22px; animation: monter .5s var(--ease); }
+.succes { scroll-margin-top: 28px; }
 .succes:focus { outline: none; }
 .succes :focus-visible { outline-color: #1d1a08; }
 .succes .capacite { font-size: 1.15rem; line-height: 1.4; font-weight: 600; }
