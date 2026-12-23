@@ -276,3 +276,10 @@ dialog input[type=file] { max-width: 100%; }
 @media (forced-colors: active) { .fenetres i.prouvee, .temoin.prouvee { background: Highlight; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 .calme *, .calme *::before, .calme *::after { animation: none !important; transition: none !important; }
+
+/* Petit écran : le bouton Copier passe au-dessus de la commande au lieu de la couvrir. */
+@media (max-width: 640px) {
+  .code { display: flex; flex-direction: column-reverse; }
+  .code pre { padding-right: 14px; }
+  .copier { position: static; align-self: flex-end; margin-bottom: 6px; }
+}

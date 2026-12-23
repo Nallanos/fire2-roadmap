@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Construit ROADMAP.md et fire2-quest.html depuis outils/commun.json et outils/etapes/*.json.
+// Construit ROADMAP.md, roadmap/*.md et fire2-quest.html depuis outils/commun.json et outils/etapes/*.json.
 // Usage : node outils/construire.mjs            construit après contrôle
 //         node outils/construire.mjs --verifier  contrôle seulement
 //         FIRE2=/chemin/du/clone node outils/construire.mjs  contrôle aussi les liens fichier:ligne vers fire2
-import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
@@ -27,9 +27,61 @@ export function chargerDonnees(seule) {
   /* « etape:6 » dans deps veut dire : la démo de l'étape 6. */
   const demo = new Map(etapes.map(e => [String(e.id), e.taches.at(-1)?.id]));
   for (const e of etapes) for (const t of e.taches) t.deps = (t.deps || []).map(d => (d.startsWith('etape:') ? demo.get(d.slice(6)) || d : d));
+  etapes.forEach(typographier);
   /* Chaque étape définit les notions qu'elle introduit ; commun.json l'emporte en cas de doublon. */
   const notions = Object.assign({}, ...etapes.map(e => e.notions || {}), commun.notions);
-  return { ...commun, notions, etapes: etapes.map(({ notions: _, ...e }) => e) };
+  const D = { ...commun, notions, etapes: etapes.map(({ notions: _, ...e }) => e) };
+  const remplir = s => s.replace(/\{\{(\w+):(\d+)(?::(\d+))?\}\}/g, (_, quoi, n, x) => chiffre(D, quoi, Number(n), Number(x)));
+  D.roadmap = { intro: D.roadmap.intro.map(remplir), sections: D.roadmap.sections.map(x => ({ ...x, texte: x.texte.map(remplir) })) };
+  return D;
+}
+
+/* Apostrophe typographique dans la prose, jamais dans le code, les commandes ni les motifs. */
+const TECHNIQUE = new Set(['id', 'deps', 'piece', 'scene', 'url', 'nom_court', 'commandes', 'motif', 'absent', 'compte', 'exemple_sortie', 'exemple_rate', 'cle', 'unite', 'lien', 'jeton']);
+const apostrophes = s => s.split(/(`[^`]*`)/).map((x, i) => (i % 2 ? x : x.replace(/(\p{L})'(?=[\p{L}\p{N}`«]|$)/gu, '$1’'))).join('');
+function typographier(o) {
+  for (const [k, v] of Object.entries(o)) {
+    if (TECHNIQUE.has(k) || (k === 'nom' && 'url' in o)) continue;
+    if (k === 'notions' && Array.isArray(v)) continue;
+    if (typeof v === 'string') o[k] = apostrophes(v);
+    else if (v && typeof v === 'object') typographier(v);
+  }
+}
+
+/* Nombres calculés dans les textes de commun.json : {{h:9}} heures prévues jusqu'à l'étape 9, {{c:9}} calibrées,
+   {{m:9:10}} mois à 10 h par mois, {{seuil:3}} 1,5 fois le prévu, {{chemin:7}} tâches nécessaires avant la démo de l'étape 7. */
+export function calibrer(D, jusqua) {
+  const heures = e => e.taches.reduce((n, t) => n + t.minutes, 0) / 60;
+  const { coefficients, etapes: classe } = D.classes;
+  return D.etapes.filter(e => Number(e.id) <= jusqua).reduce((x, e) => {
+    const [bas, haut] = coefficients[classe[e.id]];
+    return { prevu: x.prevu + heures(e), bas: x.bas + heures(e) * bas, haut: x.haut + heures(e) * haut };
+  }, { prevu: 0, bas: 0, haut: 0 });
+}
+
+function chiffre(D, quoi, n, x) {
+  const c = calibrer(D, n);
+  if (quoi === 'h') return String(Math.round(c.prevu));
+  if (quoi === 'c') return `${Math.round(c.bas)} à ${Math.round(c.haut)}`;
+  if (quoi === 'm') return `${Math.round(c.bas / x)} à ${Math.round(c.haut / x)}`;
+  if (quoi === 'seuil') return String(Math.round(c.prevu * 1.5));
+  if (quoi === 'chemin') return chemin(D, String(n));
+  throw new Error(`nombre inconnu : ${quoi}`);
+}
+
+function chemin(D, etape) {
+  const toutes = D.etapes.flatMap(e => e.taches), parId = new Map(toutes.map(t => [t.id, t])), pris = new Set();
+  const suivre = id => { if (pris.has(id) || !parId.has(id)) return; pris.add(id); parId.get(id).deps.forEach(suivre); };
+  const but = D.etapes.find(e => String(e.id) === etape)?.taches.at(-1);
+  if (!but) return 'étape absente';
+  suivre(but.id);
+  const l = toutes.filter(t => pris.has(t.id)), heures = Math.round(l.reduce((n, t) => n + t.minutes, 0) / 60);
+  const parEtape = D.etapes.flatMap(e => {
+    const s = e.taches.filter(t => pris.has(t.id));
+    if (!s.length) return [];
+    return [s.length === e.taches.length ? `étape ${e.id} entière` : s.map(t => t.id).join(', ')];
+  });
+  return `${l.length} tâches, ${heures} h prévues. ${parEtape.join(' ; ')}.`;
 }
 
 /* ---------- contrôles ---------- */
@@ -107,43 +159,69 @@ export function bacASable(D) {
 const duree = m => (m < 60 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m / 60} h`);
 const ancre = s => s.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').trim().replace(/\s/g, '-');
 const titreEtape = e => `Étape ${e.id}. ${e.titre}`;
+const sansAccent = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
+const fichierEtape = e => `${String(e.id).padStart(2, '0')}-${sansAccent(e.court || e.titre).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}.md`;
+const titreTache = t => `${t.id} ${t.titre}`;
+const minutes = e => e.taches.reduce((n, t) => n + t.minutes, 0);
+const GENERE = '<!-- Fichier généré par outils/construire.mjs depuis outils/etapes/*.json : modifie la source, pas ce fichier. -->';
 
+function infos(t) {
+  const l = [duree(t.minutes)];
+  if (t.demo) l.push('démo de l’étape');
+  if (t.seul) l.push('à coder seul');
+  if (t.deps?.length) l.push(`après ${t.deps.join(', ')}`);
+  return `*${l.join(' ; ')}*`;
+}
+
+/* Le document principal : chaque tâche avec son but et sa preuve. Le détail (pas, liens, indices) est dans roadmap/. */
 function markdown(D) {
-  const l = [];
-  const w = (...x) => l.push(...x);
+  const l = [], w = (...x) => l.push(...x);
   const toutes = D.etapes.flatMap(e => e.taches);
-  const heures = Math.round(toutes.reduce((n, t) => n + t.minutes, 0) / 60);
-  w('<!-- Fichier généré par outils/construire.mjs depuis outils/etapes/*.json : modifie la source, pas ce fichier. -->', '', '# Feuille de route de fire2', '');
+  w(GENERE, '', '# Feuille de route de fire2', '');
   w(...D.roadmap.intro.flatMap(p => [p, '']));
-  w(`${D.etapes.length} étapes, ${toutes.length} tâches, environ ${heures} heures de travail effectif. Les durées sont des estimations, pas des mesures.`, '');
-  w('## Vue d’ensemble', '', '| Étape | Ce que fire2 sait faire à la fin | Tâches | Durée |', '|---|---|---|---|');
-  for (const e of D.etapes) w(`| [${e.id}. ${e.titre}](#${ancre(titreEtape(e))}) | ${e.capacite} | ${e.taches.length} | ${duree(e.taches.reduce((n, t) => n + t.minutes, 0))} |`);
-  w('');
+  w('## Vue d’ensemble', '', `${D.etapes.length} étapes, ${toutes.length} tâches, environ ${Math.round(D.etapes.reduce((n, e) => n + minutes(e), 0) / 60)} heures prévues. Les durées sont des estimations, pas des mesures.`, '');
+  for (const a of D.arcs) {
+    w(`**${a.titre}**`, '', '| Étape | Ce que fire2 sait faire à la fin | Tâches | Prévu |', '|---|---|---|---|');
+    for (const e of D.etapes.filter(x => a.etapes.includes(String(x.id)))) w(`| [${e.id}. ${e.titre}](#${ancre(titreEtape(e))}) | ${e.capacite} | ${e.taches.length} | ${duree(minutes(e))} |`);
+    w('');
+  }
   for (const s of D.roadmap.sections) w(`## ${s.titre}`, '', ...s.texte.flatMap(p => [p, '']));
   for (const e of D.etapes) {
-    w(`## ${titreEtape(e)}`, '', e.pourquoi, '', `À la fin : ${e.capacite}`, '');
-    if (e.arret) w(`Si tu t’arrêtes ici : ${e.arret}`, '');
-    for (const t of e.taches) tacheMarkdown(D, t, w);
+    const detail = `roadmap/${fichierEtape(e)}`;
+    w(`## ${titreEtape(e)}`, '', e.pourquoi, '', `**À la fin** : ${e.capacite}`, '', `**La démo** : ${e.taches.at(-1).demo}`, '');
+    if (e.arret) w(`**Si tu t’arrêtes ici** : ${e.arret}`, '');
+    w(`Pas à pas, liens dans le code, notions et indices : [${detail}](${detail}).`, '');
+    for (const t of e.taches) {
+      w(`### ${titreTache(t)}`, '', infos(t), '', t.but, '', `**Preuve** ([détail](${detail}#${ancre(titreTache(t))})) :`, '', ...t.preuve.controles.map(c => `- [ ] ${c.libelle}`), '');
+      w('<details><summary>La commande</summary>', '', '```bash', t.preuve.commandes.trim(), '```', '', '</details>', '');
+    }
   }
-  w('## Notions', '');
-  for (const n of Object.values(D.notions).sort((a, b) => a.titre.localeCompare(b.titre, 'fr'))) w(`- **${n.titre}** : ${n.texte}${n.lien ? ` ([source](${n.lien}))` : ''}`);
+  return l.join('\n').replace(/\n{3,}/g, '\n\n') + '\n';
+}
+
+function markdownEtape(D, e) {
+  const l = [], w = (...x) => l.push(...x);
+  const i = D.etapes.indexOf(e), lien = (x, mot) => (x ? `[${mot} : ${x.id}. ${x.titre}](${fichierEtape(x)})` : '');
+  w(GENERE, '', `# ${titreEtape(e)}`, '', [`[Feuille de route](../ROADMAP.md#${ancre(titreEtape(e))})`, lien(D.etapes[i - 1], 'avant'), lien(D.etapes[i + 1], 'après')].filter(Boolean).join(' · '), '');
+  w(e.pourquoi, '', `**À la fin** : ${e.capacite}`, '');
+  if (e.arret) w(`**Si tu t’arrêtes ici** : ${e.arret}`, '');
+  w('| Tâche | Durée |', '|---|---|', ...e.taches.map(t => `| [${titreTache(t)}](#${ancre(titreTache(t))}) | ${duree(t.minutes)} |`), '');
+  for (const t of e.taches) tacheMarkdown(D, t, w);
+  const mots = [...new Set(e.taches.flatMap(t => t.notions || []))].map(n => D.notions[n]).sort((a, b) => a.titre.localeCompare(b.titre, 'fr'));
+  if (mots.length) w('## Les mots de cette étape', '', ...mots.map(n => `- **${n.titre}** : ${n.texte}${n.lien ? ` ([source](${n.lien}))` : ''}`));
   return l.join('\n').replace(/\n{3,}/g, '\n\n') + '\n';
 }
 
 function tacheMarkdown(D, t, w) {
-  w(`### ${t.id} ${t.titre}`, '');
-  const infos = [duree(t.minutes)];
-  if (t.demo) infos.push('démo de l’étape');
-  if (t.seul) infos.push('à coder seul');
-  if (t.deps?.length) infos.push(`après ${t.deps.join(', ')}`);
-  w(`*${infos.join(' ; ')}*`, '', t.but, '');
+  w(`## ${titreTache(t)}`, '', infos(t), '', t.but, '');
   if (t.pourquoi) w(t.pourquoi, '');
+  if (t.seul) w('> Tu codes cette tâche toi-même. Ni les étapes ni les indices ne donnent la solution.', '');
   if (t.demo) w(`**La démo.** ${t.demo}`, '');
   if (t.prediction) w(`**Avant de commencer, parie.** ${t.prediction}`, '');
-  w('**Le travail**', '', ...t.pas.map((x, i) => `${i + 1}. ${x}`), '');
-  if (t.ou?.length) w('**Où regarder**', '', ...t.ou.map(o => `- [\`${o.nom}\`](${o.url})${o.note ? ` : ${o.note}` : ''}`), '');
-  if (t.notions?.length) w(`**Notions** : ${t.notions.map(n => D.notions[n].titre).join(', ')}.`, '');
-  w('**La preuve**', '', '```bash', t.preuve.commandes.trim(), '```', '', t.preuve.attendu, '');
+  w('### Le travail', '', ...t.pas.map((x, i) => `${i + 1}. ${x}`), '');
+  if (t.ou?.length) w('### Où regarder', '', ...t.ou.map(o => `- [\`${o.nom}\`](${o.url})${o.note ? ` : ${o.note}` : ''}`), '');
+  if (t.notions?.length) w(`Notions : ${t.notions.map(n => D.notions[n].titre).join(', ')}.`, '');
+  w('### La preuve', '', '```bash', t.preuve.commandes.trim(), '```', '', t.preuve.attendu, '');
   if (t.preuve.avant) w(t.preuve.avant, '');
   w(...t.preuve.controles.map(c => `- [ ] ${c.libelle}`), '');
   w('<details><summary>Trois indices</summary>', '', ...t.indices.map((x, i) => `${i + 1}. ${x}`), '', '</details>', '');
@@ -154,7 +232,7 @@ function tacheMarkdown(D, t, w) {
 
 function html(D) {
   const police = (nom, fichier, extra) => `@font-face{font-family:'${nom}';src:url(data:font/woff2;base64,${readFileSync(join(ICI, 'polices', fichier)).toString('base64')}) format('woff2');font-display:block;${extra}}`;
-  const jeu = { arcs: D.arcs, accueil: D.accueil, fin: D.fin, remise: D.remise, notions: D.notions, etapes: D.etapes.map(e => ({ ...e, taches: e.taches.map(({ exemple_sortie, exemple_rate, ...t }) => t) })) };
+  const jeu = { arcs: D.arcs, accueil: D.accueil, fin: D.fin, remise: D.remise, trousse: lire('f2.sh'), notions: D.notions, etapes: D.etapes.map(e => ({ ...e, taches: e.taches.map(({ exemple_sortie, exemple_rate, ...t }) => t) })) };
   const sansFin = s => s.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
   const morceaux = {
     '/*POLICES*/': police('Archivo', 'archivo-latin-standard-normal.woff2', 'font-weight:100 900;font-stretch:62% 125%') + police('Red Hat Mono', 'red-hat-mono-latin-wght-normal.woff2', 'font-weight:300 700'),
@@ -177,7 +255,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   console.log(`${D.etapes.length} étapes, ${n} tâches : contrôles passés.`);
   if (!process.argv.includes('--verifier')) {
     writeFileSync(join(RACINE, 'ROADMAP.md'), markdown(D));
+    rmSync(join(RACINE, 'roadmap'), { recursive: true, force: true });
+    mkdirSync(join(RACINE, 'roadmap'));
+    for (const e of D.etapes) writeFileSync(join(RACINE, 'roadmap', fichierEtape(e)), markdownEtape(D, e));
     writeFileSync(join(RACINE, 'fire2-quest.html'), html(D));
-    console.log('ROADMAP.md et fire2-quest.html écrits.');
+    console.log('ROADMAP.md, roadmap/ et fire2-quest.html écrits.');
   }
 }

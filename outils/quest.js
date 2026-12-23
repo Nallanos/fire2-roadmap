@@ -210,7 +210,8 @@ function carnetMarkdown() {
 const $ = (s, r = document) => r.querySelector(s);
 const echap = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 /* Texte riche minimal : `code` et rien d'autre. */
-const riche = s => echap(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+const insecables = s => s.replace(/ ([:;?!»%])/g, '\u00a0$1').replace(/« /g, '«\u00a0');
+const riche = s => echap(s).split(/`([^`]+)`/).map((x, i) => (i % 2 ? `<code>${x}</code>` : insecables(x))).join('');
 const dateLisible = iso => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
 const duree = m => (m < 60 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m / 60} h`);
 
@@ -334,16 +335,17 @@ function vueInstruments() {
   <div class="cadrans">${avec.map(t => cadran(t)).join('')}</div></div>`;
 }
 
+const fmt = n => n.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
+
 function cadran(t) {
   const m = t.preuve.mesure, ms = etat.preuves[t.id]?.mesures || [];
   const u = echap(m.unite);
-  if (!ms.length) return `<article class="cadran eteint"><h3>${echap(m.nom)}</h3><p>Pas encore mesuré. C’est la tâche <button type="button" class="lien" data-act="tache" data-id="${t.id}">${t.id}</button>.</p>${m.repere ? `<p class="repere-txt">Repère : ${echap(m.repere.libelle)}, ${m.repere.valeur} ${u}.</p>` : ''}</article>`;
+  if (!ms.length) return `<article class="cadran eteint"><h3>${echap(m.nom)}</h3><p>Pas encore mesuré. C’est la tâche <button type="button" class="lien" data-act="tache" data-id="${t.id}">${t.id}</button>.</p>${m.repere ? `<p class="repere-txt">Repère, ${fmt(m.repere.valeur)} ${u} : ${riche(m.repere.libelle.replace(/\.$/, ''))}.</p>` : ''}</article>`;
   const vals = ms.map(x => x.v), der = vals[vals.length - 1];
   const haut = Math.max(...vals, m.repere?.valeur ?? 0) * 1.15 || 1;
   const L = 300, H = 110, G = 8, B = 14;
   const x = i => G + (vals.length === 1 ? (L - 2 * G) / 2 : i * (L - 2 * G) / (vals.length - 1));
   const y = v => H - B - (v / haut) * (H - B - 12);
-  const fmt = n => n.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
   return `<article class="cadran"><h3>${echap(m.nom)}</h3>
     <p class="cadran-val">${fmt(der)} <small>${u}</small></p>
     <svg viewBox="0 0 ${L} ${H}" role="img" aria-label="${echap(m.nom)} : ${vals.map(fmt).join(', ')} ${u}">
@@ -352,7 +354,7 @@ function cadran(t) {
       ${vals.length > 1 ? `<polyline points="${vals.map((v, i) => `${x(i)},${y(v)}`).join(' ')}" class="courbe"/>` : ''}
       ${vals.map((v, i) => `<g class="point"><circle cx="${x(i)}" cy="${y(v)}" r="4.5"/><circle cx="${x(i)}" cy="${y(v)}" r="13" class="cible"><title>${fmt(v)} ${u}, le ${dateLisible(ms[i].le)}</title></circle></g>`).join('')}
     </svg>
-    ${m.repere ? `<p class="repere-txt">Trait pointillé : ${echap(m.repere.libelle)}, ${fmt(m.repere.valeur)} ${u}.</p>` : ''}
+    ${m.repere ? `<p class="repere-txt">Trait pointillé, ${fmt(m.repere.valeur)} ${u} : ${riche(m.repere.libelle.replace(/\.$/, ''))}.</p>` : ''}
     <details><summary>Valeurs</summary><table><tbody>${ms.map(z => `<tr><td>${dateLisible(z.le)}</td><td>${fmt(z.v)} ${u}</td></tr>`).join('')}</tbody></table></details>
     <button type="button" class="lien" data-act="tache" data-id="${t.id}">Refaire la mesure (${t.id})</button></article>`;
 }
@@ -383,12 +385,17 @@ function tete() {
   return `<section class="reprise">
     <h2>${debut ? 'Par où commencer' : 'Où tu en étais'}</h2>
     ${debut ? `<p>${riche(D.accueil)}</p>` : `<p>Dernière preuve : <b>${derniere ? `${derniere.id} ${riche(parId.get(derniere.id).titre)}` : 'aucune pour l’instant'}</b>.</p>`}
-    ${!debut && D.remise ? `<details class="remise"><summary>Remettre la pile en route</summary>${blocCode(D.remise.commandes, 'remise')}<p>${riche(D.remise.note)}</p></details>` : ''}
+    ${remise(debut ? 'Avant la première preuve : préparer le terminal' : 'Remettre la pile en route')}
     ${carte ? carteRappel(carte) : ''}
     <div class="temps" role="group" aria-label="Temps devant toi"><span>J’ai</span>${[[60, '1 h'], [90, '1 h 30'], [120, '2 h']].map(([m, n]) =>
       `<button type="button" data-act="temps" data-min="${m}" aria-pressed="${etat.reglages.temps === m}">${n}</button>`).join('')}</div>
     ${choix()}
   </section>`;
+}
+
+function remise(titre) {
+  return `<details class="remise"><summary>${titre}</summary>${D.remise.pas.map(x => `<p>${riche(x)}</p>`).join('')}${blocCode(D.remise.commandes, 'remise')}<p>${riche(D.remise.note)}</p>
+    <button type="button" class="bouton" data-act="trousse">Enregistrer f2.sh</button></details>`;
 }
 
 function choix() {
@@ -453,6 +460,7 @@ function preuve(t, fait) {
     <p>${riche(t.preuve.attendu)}</p>
     ${blocCode(commande(t), 'preuve')}
     ${t.preuve.avant ? `<p class="note">${riche(t.preuve.avant)}</p>` : ''}
+    ${/(^|[\s(`])f2h?\s/m.test(t.preuve.commandes) ? remise('<code>f2</code> est introuvable ? Préparer le terminal') : ''}
     <label for="collage">Colle toute la sortie ici</label>
     <textarea id="collage" data-id="${t.id}" rows="4" spellcheck="false" autocomplete="off">${echap(ui.collage)}</textarea>
     <div class="rang"><button type="button" class="bouton principal" data-act="verifier" data-id="${t.id}">Vérifier la preuve</button>
@@ -555,6 +563,7 @@ const actions = {
     $('span', b).textContent = ok ? 'Copié' : 'Sélectionne et copie';
     setTimeout(() => { const s = $('span', b); if (s) s.textContent = 'Copier'; }, 1800);
   },
+  trousse: () => telecharger('f2.sh', D.trousse, 'text/x-shellscript'),
   'carte-voir': b => { ui.points['c' + b.dataset.id] = true; rendrePanneau(); },
   'carte-su': b => { ouvrirSeance(); repondreCarte(b.dataset.id, true); rendrePanneau(); },
   'carte-non': b => { ouvrirSeance(); repondreCarte(b.dataset.id, false); rendrePanneau(); },
