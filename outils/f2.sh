@@ -93,7 +93,7 @@ f2() {
       echo "ms=$(( (b - a) / 1000000 ))"; return $code ;;
     inv) # avant | apres
       local etat
-      etat=$(f2h "$_F2_INVENTAIRE") || return
+      etat=$(f2h "$_F2_INVENTAIRE" </dev/null) || return
       if [ "$1" = avant ]; then F2_AVANT=$etat; echo "$etat" | sed 's/^/avant /'; return; fi
       [ -n "${F2_AVANT:-}" ] || { echo "f2 inv: lance d'abord 'f2 inv avant'" >&2; return 2; }
       echo "$etat" | sed 's/^/apres /'
@@ -122,7 +122,7 @@ _f2_sur_hote() {
 # À faire une fois par machine : f2h y lance des commandes en root, dont certaines arrêtent le worker ou changent le réseau.
 _f2_essai() {
   [ -n "${FIRE2_HOTE:-}" ] || { echo "f2 essai: FIRE2_HOTE est vide. FIX: export FIRE2_HOTE=local, ou un nom ssh" >&2; return 2; }
-  echo "Machine : $(_f2_sur_hote 'hostname; systemctl is-active fire2-worker 2>/dev/null' | paste -sd' ')"
+  echo "Machine : $(_f2_sur_hote 'hostname; systemctl is-active fire2-worker 2>/dev/null' </dev/null | paste -sd' ')"
   local mot; read -rp "Les preuves y lanceront des commandes en root. Écris « essai » si aucune instance en ligne n'en dépend : " mot
   [ "$mot" = essai ] || { echo "f2 essai: rien n'a changé" >&2; return 1; }
   _f2_sur_hote 'touch /etc/fire2-essai' && echo "marquée : /etc/fire2-essai"
@@ -133,7 +133,8 @@ f2h() {
     echo "f2h: FIRE2_HOTE est vide. FIX: export FIRE2_HOTE=local, ou le nom ssh de ton worker d'essai" >&2; return 2; }
   case " ${_F2_ESSAIS:-} " in
     *" $FIRE2_HOTE "*) ;;
-    *) _f2_sur_hote 'test -e /etc/fire2-essai' || {
+    # Sans </dev/null, ssh avalerait ici l'entrée destinée à la commande.
+    *) _f2_sur_hote 'test -e /etc/fire2-essai' </dev/null || {
          echo "f2h: $FIRE2_HOTE est injoignable, ou pas déclarée machine d'essai. FIX: f2 essai" >&2; return 2; }
        _F2_ESSAIS="${_F2_ESSAIS:-} $FIRE2_HOTE" ;;
   esac
