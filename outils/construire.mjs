@@ -89,7 +89,7 @@ function chemin(D, etape) {
   const parEtape = D.etapes.flatMap(e => {
     const s = e.taches.filter(t => pris.has(t.id));
     if (!s.length) return [];
-    return [s.length === e.taches.length ? `étape ${e.id} entière` : s.map(t => t.id).join(', ')];
+    return [essentielles(e).every(t => pris.has(t.id)) ? `tout l’essentiel de l’étape ${e.id}` : s.map(t => t.id).join(', ')];
   });
   return `${l.length} tâches, ${heures} h prévues. ${parEtape.join(' ; ')}.`;
 }

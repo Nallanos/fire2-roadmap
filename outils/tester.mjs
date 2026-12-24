@@ -312,6 +312,20 @@ for (const [largeur, hauteur] of [[320, 640], [390, 844], [768, 1024], [1280, 72
   }, { viewport: { width: largeur, height: hauteur } });
 }
 
+await essai('navigateur en retard : le cadrage du schéma reste valable', async page => {
+  await prendre(page, t1.id);
+  await page.click('nav [data-vue=machine]');
+  await page.waitForTimeout(1300);
+  const largeur = async () => Number((await page.getAttribute('#machine svg[role=group]', 'viewBox')).split(' ')[2]);
+  const serre = await largeur();
+  await page.click('[data-machine=tout]');
+  await page.waitForTimeout(1300);
+  vrai(await largeur() > serre, 'la vue entière ne s’est pas ouverte');
+}, { viewport: { width: 900, height: 900 }, avant: page => page.addInitScript(() => {
+  const vraie = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = f => vraie(t => f(t - 300));
+}) });
+
 await essai('contraste : tout texte visible atteint 4,5:1 (3:1 en grand)', async page => {
   await prendre(page, t1.id);
   await prouver(page, t1);

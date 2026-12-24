@@ -395,7 +395,8 @@ function allerVers(nouvelle, calme) {
   if (calme || premier) { poser(cible); return; }
   const t0 = performance.now(), duree = 650;
   const pas = t => {
-    const k = Math.min(1, (t - t0) / duree), f = 1 - (1 - k) ** 4;
+    /* L'heure donnée par le navigateur est celle du début de l'image : elle peut précéder t0. */
+    const k = Math.min(1, Math.max(0, (t - t0) / duree)), f = 1 - (1 - k) ** 4;
     poser(depart.map((v, i) => v + (cible[i] - v) * f));
     if (k < 1) animation = requestAnimationFrame(pas);
   };
