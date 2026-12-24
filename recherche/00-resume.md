@@ -1,6 +1,6 @@
 # Résumé : amener fire2 au niveau technique d'E2B
 
-Recherche faite le 23/12/2026 sur fire2 (commit `3ab2f45`), le code public d'E2B, celui de projets voisins (microsandbox, CubeSandbox, OpenSandbox, flintlock et d'autres), Firecracker 1.16.1 à 1.19.0 et des articles de recherche. Trente et un documents détaillés suivent, chaque fait y porte sa source. **Aucune machine virtuelle n'a tourné** : pas de `/dev/kvm` ici. Ce qui concerne le comportement des VM vient de la lecture du code. fire2 a seulement été compilé et testé sans VM : `go build` et `go vet` passent, 189 tests réussissent, aucun n'échoue, et ceux qui demandent root, KVM ou Docker n'ont pas été lancés ([12](12-fire2-exploitation.md)).
+Recherche faite le 23/12/2026 sur fire2 (commit `3ab2f45`), le code public d'E2B, celui de projets voisins (microsandbox, CubeSandbox, OpenSandbox, flintlock et d'autres), Firecracker 1.16.1 à 1.19.0 et des articles de recherche. Trente et un documents détaillés suivent, chaque fait y porte sa source. **Aucune machine virtuelle n'a tourné** : pas de `/dev/kvm` ici. Ce qui concerne le comportement des VM vient de la lecture du code. fire2 a seulement été compilé et testé sans VM : `go build` et `go vet` passent, 189 tests réussissent, aucun n'échoue, et ceux qui demandent root, KVM ou Docker n'ont pas été lancés, sauf le scénario de dérive A1, réussi avec un vrai Postgres sous Docker ([12](12-fire2-exploitation.md)).
 
 ## La réponse
 
