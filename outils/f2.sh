@@ -13,6 +13,8 @@
 #   f2 ms COMMANDE...        lance une commande, imprime ms=DURÉE
 #   f2 inv avant | f2 inv apres    compte ce qui vit sur le worker, puis dit ce qui n'est pas rentré (residu=N)
 #   f2h 'commande'           lance la commande en root sur la machine du worker
+#   f2 e2e 'MOTIF' [VAR=valeur...]   lance les tests jailer_e2e de ce nom sur cette machine, dans FIRE2_SRC (ton clone
+#                            là-bas, à jour ; par défaut le dossier courant), worker arrêté puis relancé
 #   f2 essai                 déclare une fois la machine de FIRE2_HOTE « machine d'essai » : sans ça, f2h refuse
 # Dépendances : bash, curl, jq, ssh.
 
@@ -53,7 +55,10 @@ _f2_partie() {
 }
 
 f2() {
-  [ "${1:-}" = essai ] && { _f2_essai; return; }
+  case "${1:-}" in
+    essai) _f2_essai; return ;;
+    e2e) shift; _f2_e2e "$@"; return ;;
+  esac
   _f2_garde || return
   local verbe=${1:-aide}; [ $# -gt 0 ] && shift
   case "$verbe" in
@@ -73,7 +78,9 @@ f2() {
       local rep corps
       corps=$(jq -nc --arg c "$2" '{command:["/bin/sh","-c",$c]}')
       rep=$(_f2_curl -X POST --data "$corps" "http://$API_HOST/api/sandboxes/$1/exec") || return
+      # Un refus de l'API : du texte, ou l'objet JSON de la tâche 17.8.
       jq -e . >/dev/null 2>&1 <<<"$rep" || { echo "f2 run: $rep"; return 1; }
+      jq -e 'has("error_code")' >/dev/null <<<"$rep" && { jq -r '"f2 run: \(.error_code): \(.message // "")"' <<<"$rep"; return 1; }
       jq -r '(.stdout, .stderr | select(. != null and . != "") | rtrimstr("\n")), "exit=\(.exit_code // 0)"' <<<"$rep" ;;
     rm)
       _f2_curl -X DELETE -o /dev/null -w 'suppression http=%{http_code}\n' "http://$API_HOST/api/sandboxes/$1"
@@ -99,7 +106,7 @@ f2() {
       echo "$etat" | sed 's/^/apres /'
       paste -d' ' <(echo "$F2_AVANT") <(echo "$etat") |
         awk '{split($1,a,"="); split($2,b,"="); d=b[2]-a[2]; if (d>0) {n+=d; print "pas rentré: " a[1] " +" d}} END {print "residu=" n+0}' ;;
-    *) sed -n '2,18p' "${BASH_SOURCE[0]}" ;;
+    *) sed -n '2,20p' "${BASH_SOURCE[0]}" ;;
   esac
 }
 
@@ -117,6 +124,19 @@ _f2_sur_hote() {
     local) sudo bash -c "$1" ;;
     *) ssh -o BatchMode=yes "$FIRE2_HOTE" "sudo bash -c $(printf %q "$1")" ;;
   esac
+}
+
+# Les tests jailer_e2e lisent l'environnement du worker et partagent son dossier : son audit détruirait leurs VM, donc il s'arrête le temps du test.
+_f2_e2e() {
+  local motif=${1:?usage : f2 e2e MOTIF [VAR=valeur...]} vars='' go=/usr/local/go/bin v; shift
+  for v in "$@"; do vars+=" $(printf %q "$v")"; done
+  [ "${FIRE2_HOTE:-}" = local ] && command -v go >/dev/null && go=$(dirname "$(command -v go)")
+  f2h "cd $(printf %q "${FIRE2_SRC:-$PWD}") || { echo 'f2 e2e: clone absent. FIX: export FIRE2_SRC=<ton clone sur la machine du worker>'; exit 2; }
+    [ -r /opt/fire2/worker.env ] || { echo 'f2 e2e: /opt/fire2/worker.env absent. FIX: ~/fire2-essai.sh (tâche 1.8)'; exit 2; }
+    set -a; . /opt/fire2/worker.env; set +a
+    export PATH=\$PATH:$(printf %q "$go") GOFLAGS=-buildvcs=false
+    systemctl is-active --quiet fire2-worker && { trap 'systemctl start fire2-worker' EXIT; systemctl stop fire2-worker; }
+    env$vars go test -tags jailer_e2e -count=1 -v -run $(printf %q "$motif") ./internal/packages/sandboxmgr 2>&1" </dev/null
 }
 
 # À faire une fois par machine : f2h y lance des commandes en root, dont certaines arrêtent le worker ou changent le réseau.

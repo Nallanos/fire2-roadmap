@@ -464,12 +464,10 @@
    ],
    "preuve": {
     "avant": [
-     "`FIRE2_HOTE` vise la machine KVM du worker d'essai et `FIRE2_SRC` son clone de fire2 (comme en 9.9).",
-     "La commande charge elle-même `/opt/fire2/worker.env` (`fire2_install_dir` vaut `/opt/fire2` dans `ansible/roles/fire2_worker/defaults/main.yml`) ; `FIRE2_THINPOOL_CONF` garde sa valeur par défaut.",
-     "L'hôte doit avoir `e2fsck` et `debugfs`.",
-     "La commande arrête le worker (`systemctl stop fire2-worker` : les VM survivent, `KillMode=process`) puis le relance : son audit de 30 s détruirait les VM du test."
+     "Le test se lance sur la machine du worker, dans ton clone de là-bas : pousse puis tire avant chaque essai, et règle `FIRE2_SRC` (9.9), sauf si `FIRE2_HOTE=local`. `f2 e2e` arrête le worker le temps du test, puis le relance.",
+     "L'hôte doit avoir `e2fsck` et `debugfs`."
     ],
-    "commandes": "f2h 'systemctl stop fire2-worker'\nf2h \"cd ${FIRE2_SRC:?exporte FIRE2_SRC, le chemin du clone sur la machine KVM} && set -a && . /opt/fire2/worker.env && set +a && export PATH=\\$PATH:/usr/local/go/bin && go test -count=1 -v -tags jailer_e2e -run 'TestJailerCheckpointConsistent' ./internal/packages/sandboxmgr/ 2>&1\"\nf2h 'systemctl start fire2-worker'",
+    "commandes": "f2 e2e TestJailerCheckpointConsistent",
     "attendu": "Le test passe. Le système de fichiers du checkpoint est propre (`e2fsck -fn` rend 0), le fichier écrit avant le checkpoint y est, et la sandbox répond encore ensuite. Non vérifié ici : le résultat du cas « sandbox arrêtée », qui dépend de ton noyau.",
     "controles": [
      {
@@ -618,7 +616,7 @@
     "Écris d'abord, rouge, `TestCheckpointSandboxRoute` sur le modèle de `http_exec_test.go` avec un faux worker : 404 pour une sandbox inconnue ou d'un autre utilisateur, 400 si elle ne tourne pas, et pour une sandbox qui tourne une ligne `ready` avec `image`, `vcpu_count` et `mem_size_mib` copiés de la sandbox.",
     "Ajoute `CheckpointSandbox` à `proto/worker/v1/worker.proto`, régénère avec `make proto`, puis ajoute la méthode à `WorkerService`, à `WorkerGRPCServer` et à l'interface `SandboxManager`. Étends `FakeVMs` (`test/divergence/fakevms.go`) pour que `go vet -tags integration ./...` compile. Ajoute aussi `CheckpointSandbox` à `Client` (`orchestrator/grpc_client.go`, sur le modèle de `Exec`) et un `CheckpointFunc` à `FakeWorkerServer` (`internal/testutil/fakeworker.go`, sur le modèle de `ExecFunc`) pour le test du handler.",
     "Écris le handler : la réponse du `POST` porte `snapshot_id` et `status`. Il écrit en base et appelle le worker ; décide dans quel ordre, et ce que verra le balayage de la tâche 12.9 si l'orchestrateur tombe entre les deux. Donne à l'appel un délai et décide ce que l'API répond s'il est dépassé alors que le worker a fini.",
-    "Applique la migration à la base d'essai avec `make sandbox-migrate` (le `.env` de 1.7 vise la base de ton orchestrateur d'essai, jamais la production), puis relance l'API d'essai avec `bash ~/fire2-api-essai.sh` (1.7) et redéploie le worker d'essai avec `~/fire2-essai.sh` (1.8). Ne lance pas `make orchestrator-deploy` : il vise la production. Joue ensuite la preuve."
+    "Mets la pile d'essai à la version de ta branche par `~/fire2-essai.sh` (1.8 : migrations, worker, API ; le `.env` de 1.7 vise la base d'essai, jamais la production). Ne lance pas `make orchestrator-deploy` : il vise la production. Joue ensuite la preuve."
    ],
    "ou": [
     {
@@ -647,7 +645,7 @@
     "idempotence"
    ],
    "preuve": {
-    "avant": "La trousse f2 est chargée, l'orchestrateur et le worker d'essai tournent avec ta branche (`bash ~/fire2-api-essai.sh` de 1.7, `~/fire2-essai.sh` de 1.8), la migration `snapshots` est appliquée à la base d'essai (`make sandbox-migrate`), Docker tourne pour le banc. Un checkpoint créé ici reste dans le pool jusqu'à la tâche 12.9.",
+    "avant": "La trousse f2 est chargée, la pile d'essai est à la version de ta branche, migration `snapshots` comprise, Docker tourne pour le banc. Un checkpoint créé ici reste dans le pool jusqu'à la tâche 12.9.",
     "commandes": "id=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":600}')\nf2 run $id 'echo valeur-12-7 > /home/user/marqueur && sync'\necho \"== checkpoint\"\nrep=$(f2 api POST /api/sandboxes/$id/checkpoints '{}')\necho \"$rep\"\nsnap=$(echo \"$rep\" | grep -v '^http=' | jq -r '.snapshot_id // empty')\necho \"== relecture\"\nrel=$(f2 api GET /api/snapshots/$snap)\necho \"$rel\"\nst=$(echo \"$rel\" | grep -v '^http=' | jq -r '.status // empty')\necho \"statut_relu=$st\"\necho \"== cas refusés\"\nf2 api GET /api/snapshots/00000000-0000-0000-0000-000000000000\nf2 api POST /api/sandboxes/00000000-0000-0000-0000-000000000000/checkpoints '{}'\necho \"== la sandbox répond encore\"\nf2 run $id 'cat /home/user/marqueur'\necho \"== tests\"\ngo test -count=1 -v -run 'TestCheckpointSandboxRoute' ./internal/packages/orchestrator/ 2>&1 | grep -E '^(--- (PASS|FAIL|SKIP)|FAIL)'\ngo test -tags integration -count=1 -run 'TestC1_|TestC3_' ./test/divergence/ 2>&1 | grep -E '^(ok|FAIL|--- FAIL)'\nf2 clean",
     "attendu": "Le checkpoint rend un `snapshot_id`, la relecture montre la ligne à l'état `ready`, les deux appels sur des identifiants inconnus répondent 404, la sandbox d'origine répond encore, et le banc de divergence reste vert. Non vérifié ici : le code exact (200 ou 201) de ton choix.",
     "controles": [
@@ -715,7 +713,7 @@
       "Crée la ligne avec le `worker_id`, l'`image`, `vcpu_count` et `mem_size_mib` de la ligne `snapshots`."
      ]
     },
-    "Vérifie qu'une création sans `from` se comporte comme avant : `go test -tags integration ./test/divergence/` reste vert. Déploie sur l'essai (`make sandbox-migrate`, `bash ~/fire2-api-essai.sh`, `~/fire2-essai.sh`, jamais `make orchestrator-deploy`) et joue la preuve."
+    "Vérifie qu'une création sans `from` se comporte comme avant : `go test -tags integration ./test/divergence/` reste vert. Déploie sur l'essai (`~/fire2-essai.sh`, jamais `make orchestrator-deploy`) et joue la preuve."
    ],
    "ou": [
     {
@@ -752,7 +750,7 @@
     "dmthin"
    ],
    "preuve": {
-    "avant": "Docker tourne (les tests de l'orchestrateur démarrent un Postgres). Orchestrateur et worker d'essai redéployés avec ta branche (`bash ~/fire2-api-essai.sh` de 1.7, puis `~/fire2-essai.sh` de 1.8), migration de `source_snapshot_id` appliquée à la base d'essai (`make sandbox-migrate`), trousse f2 chargée. Les checkpoints créés ici restent dans le pool jusqu'à la tâche 12.9.",
+    "avant": "Docker tourne (les tests de l'orchestrateur démarrent un Postgres). Pile d'essai à la version de ta branche, migration de `source_snapshot_id` comprise ; trousse f2 chargée. Les checkpoints créés ici restent dans le pool jusqu'à la tâche 12.9.",
     "commandes": "id=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":600}')\nf2 run $id 'echo valeur-12-8 > /home/user/marqueur && sync'\nsnap=$(f2 api POST /api/sandboxes/$id/checkpoints '{}' | grep -v '^http=' | jq -r '.snapshot_id // empty')\necho \"== depuis le checkpoint\"\nnew=$(f2 new \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":600,\\\"from\\\":\\\"$snap\\\"}\")\nf2 run $new 'cat /home/user/marqueur'\necho \"== indépendance\"\nf2 run $new 'echo seulement-ici > /home/user/autre; test -e /home/user/autre; echo ecrit=$?'\nf2 run $id 'test ! -e /home/user/autre; echo absent=$?'\necho \"== cas refusés\"\nfor b in \"{\\\"runtime\\\":\\\"node\\\",\\\"from\\\":\\\"00000000-0000-0000-0000-000000000000\\\"}\" \"{\\\"runtime\\\":\\\"node\\\",\\\"image\\\":\\\"dev\\\",\\\"from\\\":\\\"$snap\\\"}\"; do\nr=$(f2 api POST /api/sandboxes \"$b\"); echo \"$r\"\necho \"$r\" | grep -v '^http=' | jq -r '.id // empty' 2>/dev/null | while read i; do f2 rm $i; done\ndone\necho \"== tests\"\ngo test -tags integration -count=1 -v -run 'TestCreateFromCheckpoint' ./internal/packages/orchestrator/ 2>&1 | grep -E '^(--- (PASS|FAIL|SKIP)|FAIL)'\nf2 clean",
     "attendu": "La nouvelle sandbox relit le fichier écrit dans l'original avant le checkpoint. Un fichier créé dans la copie existe dans la copie et n'existe pas dans l'original. Un checkpoint inconnu donne 404, `from` avec `image` donne 400. Les deux tests de l'orchestrateur passent. Non vérifié ici : le 400 est la recommandation de la tâche, pas une contrainte de l'API.",
     "controles": [

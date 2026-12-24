@@ -4,11 +4,12 @@
  "remise": {
   "pas": [
    "Il te faut un clone de `fire2` et, à côté, celui de `fire2-roadmap`. Sans le second, enregistre `f2.sh` avec le bouton ci-dessous et charge-le depuis l’endroit où tu l’as mis.",
-   "`f2` parle à ton orchestrateur d’essai et refuse la production. `f2h` lance une commande en root sur la machine KVM qui porte ton worker d’essai ; il refuse une machine que tu n’as pas déclarée une fois avec `f2 essai`."
+   "`f2` parle à ton orchestrateur d’essai et refuse la production. `f2h` lance une commande en root sur la machine KVM qui porte ton worker d’essai ; il refuse une machine que tu n’as pas déclarée une fois avec `f2 essai`. `f2 e2e` lance là-bas un test qui démarre de vraies VM, worker arrêté puis relancé."
   ],
-  "commandes": "export API_HOST=localhost:8081      # ton orchestrateur d'essai, jamais la production\nexport FIRE2_HOTE=local             # ou le nom ssh de ta machine KVM d'essai\nsource ../fire2-roadmap/outils/f2.sh\nmake sandbox-token API_HOST=$API_HOST\nf2 api GET /api/sandboxes",
+  "commandes": "export API_HOST=localhost:8081      # ton orchestrateur d'essai, jamais la production\nexport FIRE2_HOTE=local             # ou le nom ssh de ta machine KVM d'essai\n# export FIRE2_SRC=/chemin/du/clone   # si FIRE2_HOTE n'est pas local : ton clone de fire2 là-bas, pour f2 e2e\nsource ../fire2-roadmap/outils/f2.sh\nmake sandbox-token API_HOST=$API_HOST\nf2 api GET /api/sandboxes",
   "note": "Si la dernière ligne imprimée est `http=200`, ton terminal est prêt. Avant la tâche 1.7, ta pile d’essai n’existe pas encore : les tâches 1.1 à 1.6 se font sans ce terminal."
  },
+ "pile": "Cette preuve parle à ta pile d’essai : mets-la d’abord à la version de ton clone par `~/fire2-essai.sh` (tâche 1.8 : migrations, images, worker, puis API). Une variable que la tâche demande à l’API se met devant `bash ~/fire2-api-essai.sh`, lancé après.",
  "notions": {},
  "roadmap": {
   "intro": [

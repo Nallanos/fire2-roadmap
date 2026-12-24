@@ -742,12 +742,12 @@
       "Message final : `B1 <id>: no process, jail, cgroup, volume, directory, netns nor veth left`.",
       "A8 : `TestJailerConfinement` (`jailer_e2e_test.go:288`) attend un seul lien `lo` ; adapte-le pour qu'il attende `lo`, `tap0` et `vpeer` dans le netns de la VM."
      ]
-    },    {
+    },
+    {
      "fais": "Avant la preuve, déploie 6.6 et 6.7 et libère le dossier des VM : les tests `jailer_e2e` lisent l'environnement du worker.",
      "points": [
       "Déploiement : lance `~/fire2-essai.sh` (1.8). Le shim installé en 1.8 ne connaît pas `Netns` : sans `--netns`, la VM tombe dans le netns anonyme et `tap0` ne s'ouvre pas.",
-      "Worker : arrête `fire2-worker` (`sudo systemctl stop fire2-worker`) et vérifie `pgrep -x firecracker`. Son audit de 30 s détruit les VM d'un dossier qu'il ne suit pas.",
-      "Environnement : `set -a; . /opt/fire2/worker.env; set +a`. Sans `FIRECRACKER_IMAGE_DIR` ni `FIRE2_SHIM_PATH`, `e2eConfig` échoue sur `Validate`.",
+      "Worker : `f2 e2e '<nom du test>'` lance le test avec l'environnement de `/opt/fire2/worker.env`, `fire2-worker` arrêté puis relancé. À la main, ces gestes sont pour toi : l'audit de 30 s du worker détruit les VM qu'il ne suit pas, et sans cet environnement `e2eConfig` échoue sur `Validate`.",
       "Preuve : elle fait l'arrêt, le chargement et le redémarrage du worker ; 6.9 et 6.10 font de même."
      ]
     }
@@ -781,8 +781,11 @@
    ],
    "apres": "Une VM démarre dans son netns avec sa carte ouverte, et sa suppression défait son réseau comme son disque.",
    "preuve": {
-    "commandes": "gt() { sudo -E env \"PATH=$PATH\" \"HOME=$HOME\" \"GOCACHE=$(go env GOCACHE)\" \"GOMODCACHE=$(go env GOMODCACHE)\" go test \"$@\"; }\nset -a; . /opt/fire2/worker.env; set +a; sudo systemctl stop fire2-worker\necho \"== une VM demarre dans son netns avec sa carte\"\ngt -tags jailer_e2e -count=1 -v -run '^(TestJailerNet|TestJailerNetGuard)$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)|_test\\.go'\nsudo systemctl start fire2-worker",
-    "avant": "Machine KVM où `~/fire2-essai.sh` a déployé le shim de 6.6 et le worker de 6.7 (`/opt/fire2/worker.env` existe), `sudo` en cache, un pool thin et un noyau invité avec `CONFIG_VIRTIO_NET` (étape 4). La VM n'a pas encore d'adresse : elle ouvre sa carte, rien de plus.",
+    "commandes": "echo \"== une VM demarre dans son netns avec sa carte\"\nf2 e2e '^(TestJailerNet|TestJailerNetGuard)$' | grep -E '^(---|ok|FAIL|panic|SKIP|f2)|_test\\.go'",
+    "avant": [
+     "Machine KVM où `~/fire2-essai.sh` a déployé le shim de 6.6 et le worker de 6.7, avec un pool thin et un noyau invité qui a `CONFIG_VIRTIO_NET` (étape 4). La VM n'a pas encore d'adresse : elle ouvre sa carte, rien de plus.",
+     "Le test se lance sur la machine du worker, dans ton clone de là-bas : pousse puis tire avant chaque essai, et règle `FIRE2_SRC` (son chemin là-bas), sauf si `FIRE2_HOTE=local`. `f2 e2e` arrête le worker le temps du test, puis le relance. Il charge aussi `/opt/fire2/worker.env`."
+    ],
     "attendu": "Les deux tests passent. Firecracker tourne dans le netns `fire2-<slot>`, `tap0` est UP avec une porteuse (Firecracker l'a ouvert), `exec` répond, une VM sans netns refuse de démarrer sans toucher à l'hôte, et `assertB1` ne trouve plus ni netns ni veth.",
     "controles": [
      {
@@ -1002,8 +1005,8 @@
    ],
    "apres": "Le réseau d'une VM ne survit ni à sa suppression, ni à l'échec de sa création, ni à son crash.",
    "preuve": {
-    "commandes": "gt() { sudo -E env \"PATH=$PATH\" \"HOME=$HOME\" \"GOCACHE=$(go env GOCACHE)\" \"GOMODCACHE=$(go env GOMODCACHE)\" go test \"$@\"; }\nset -a; . /opt/fire2/worker.env; set +a; sudo systemctl stop fire2-worker\necho \"== crash et nettoyage\"\ngt -tags jailer_e2e -count=1 -v -run '^(TestJailerNetN1PartialSetup|TestJailerNetN2ReplayCreate|TestJailerNetN3CgroupKill)$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)|_test\\.go'\nsudo systemctl start fire2-worker",
-    "avant": "Machine KVM déployée par `~/fire2-essai.sh` (comme la tâche 6.7) et `sudo` en cache. La preuve arrête `fire2-worker`, puis le relance.",
+    "commandes": "echo \"== crash et nettoyage\"\nf2 e2e '^(TestJailerNetN1PartialSetup|TestJailerNetN2ReplayCreate|TestJailerNetN3CgroupKill)$' | grep -E '^(---|ok|FAIL|panic|SKIP|f2)|_test\\.go'",
+    "avant": "Même machine et même clone à jour qu'en 6.7. `f2 e2e` arrête le worker le temps du test, puis le relance.",
     "attendu": "Les trois scénarios passent : l'orphelin sans VM est retiré, le rejeu laisse un seul netns, un seul tap et une seule VM, et la VM tuée ne laisse ni veth ni ancre.",
     "controles": [
      {
@@ -1117,8 +1120,8 @@
    ],
    "apres": "Les VM vivantes gardent leur réseau quand le worker redémarre, et un hôte mal réglé se voit au démarrage.",
    "preuve": {
-    "commandes": "gt() { sudo -E env \"PATH=$PATH\" \"HOME=$HOME\" \"GOCACHE=$(go env GOCACHE)\" \"GOMODCACHE=$(go env GOMODCACHE)\" go test \"$@\"; }\nset -a; . /opt/fire2/worker.env; set +a; sudo systemctl stop fire2-worker\necho \"== redemarrage du worker\"\ngt -tags jailer_e2e -count=1 -v -run '^TestJailerNetN4WorkerRestart$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)|_test\\.go'\necho \"== refus de demarrer\"\ngo test -count=1 -v -run '^TestValidateNet$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)|_test\\.go'\nsudo systemctl start fire2-worker",
-    "avant": "Machine KVM avec l'environnement d'un worker (comme la tâche 6.7) et `sudo` en cache. La preuve arrête `fire2-worker`, puis le relance. Le test N4 lance lui-même un processus worker qu'il tue : rien à démarrer à la main.",
+    "commandes": "echo \"== redemarrage du worker\"\nf2 e2e '^TestJailerNetN4WorkerRestart$' | grep -E '^(---|ok|FAIL|panic|SKIP|f2)|_test\\.go'\necho \"== refus de demarrer\"\ngo test -count=1 -v -run '^TestValidateNet$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP|f2)|_test\\.go'",
+    "avant": "Même machine et même clone à jour qu'en 6.7. `f2 e2e` arrête le worker, puis le relance. Le test N4 lance lui-même un processus worker qu'il tue : rien à démarrer à la main.",
     "attendu": "Après la mort du worker, les trois VM gardent leur netns, la table de l'hôte et leur `exec`. Le worker refuse de démarrer sur une plage qui chevauche une route, le tailnet, un nombre d'UID trop grand ou une commande absente, et accepte une configuration saine.",
     "controles": [
      {

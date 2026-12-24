@@ -97,7 +97,14 @@
             "Exception : `FIRE2_EGRESS_FILTER=1` dans l'environnement de l'orchestrateur, éteinte par défaut, pour les essais de 19.2 à 19.4 seulement. Pour l'essai, relance l'API d'essai de 1.7 avec cette variable ; 19.5 retire cette garde."
           ]
         },
-        "Migration `<prochain numéro>_sandbox_allow_domains.sql` : `allow_domains TEXT[] NOT NULL DEFAULT '{}'`. Suis le chemin de `network` (7.2) : `sandbox.Sandbox` avec l'étiquette JSON `allow_domains`, puis les requêtes de `repository_postgres.go`. La ligne garde la liste normalisée, préréglages étendus : relire une sandbox montre les noms réels.",
+        {
+          "fais": "Écris la migration `<prochain numéro>_sandbox_allow_domains.sql` : `allow_domains TEXT[] NOT NULL DEFAULT '{}'` sur `sandboxes`, et sur `snapshots` si tu as fait 15.13.",
+          "points": [
+            "Suis le chemin de `network` (7.2) : `sandbox.Sandbox` avec l'étiquette JSON `allow_domains`, puis les requêtes de `repository_postgres.go`.",
+            "La ligne garde la liste normalisée, préréglages étendus : relire une sandbox montre les noms réels.",
+            "Snapshots `memory` : copie la liste là où 15.13 copie `network`, et de là dans la ligne du clone (15.14). Sinon le clone d'une sandbox filtrée s'affiche sans filtre."
+          ]
+        },
         "Écris `TestCreateSandbox_AllowDomains` dans `create_sandbox_integration_test.go` (tag `integration`), sur le modèle de `TestCreateSandbox_LargerThanASlot_400` : une liste valide est relue étendue et triée ; `network` à `off` avec une liste donne `400` ; `*` donne `400` ; dans les deux cas refusés, aucune ligne et aucun job ne sont créés. Ajoute un cas sans `FIRE2_EGRESS_FILTER` : une liste valide reçoit `501`, sans ligne ni job.",
         {
           "fais": "Écris `docs/egress.md`, section « Politique de sortie par domaine » : un tableau à deux colonnes qui compare la voie A et la voie B.",
@@ -285,7 +292,7 @@
           "points": [
             "`TestEgressRulesetRendering` : la chaîne `forward` du netns contient, dans cet ordre : `vm-reponses` (`ct state established,related accept`, sans `iifname` ni `oifname`), `vm-ipv6`, `vm-smtp`, un accept UDP et TCP du port 53 vers l'adresse hôte du veth du slot, puis `vm-interne`.",
             "Suite de `forward` : l'écrêtage du MSS (7.7, seulement si faite : sinon ni règle ni test), le plafond `ct state new ct count over K` (7.8), un accept du TCP vers un ensemble `allowed4` (`type ipv4_addr`, `flags timeout`), puis `vm-defaut`.",
-            "Un `accept` termine la chaîne : MSS et plafond placés après l'ensemble ne passeraient jamais. Le test vérifie leur place (`TestNetNftRulesCapSYN` de 7.8 vérifie celle du plafond).",
+            "Un `accept` termine la chaîne : placés après l'ensemble, MSS et plafond ne passeraient jamais. Le test vérifie leur place.",
             "Même test : à côté de la chaîne `postrouting` de l'étape 7, une chaîne `dns_redirect` de type `nat` (crochet `prerouting`, priorité `dstnat`) redirige `172.30.0.1:53` vers cette adresse.",
             "`TestHostRulesAllowResolverPort` : `HostRules()` contient un ensemble `resolvers` et une règle qui l'accepte, placée avant `vm-hote`.",
             "`TestEgressRulesetSyntax` (root) : les deux textes passent `nft -c -f -`, y compris avec les règles de 7.8. La chaîne `syn_cap` de 7.8 (priorité `raw`) et `dns_redirect` portent deux noms distincts, car nft refuse deux chaînes de même nom et de crochets différents.",
@@ -295,9 +302,10 @@
         {
           "fais": "Dans `Rules(plan, mode)` (signature de 7.4), garde les règles de l'étape 7 pour une sandbox `internet` sans liste, et change-les pour une sandbox avec liste.",
           "points": [
+            "Troisième mode : ajoute `ModeFiltered` à `vmnet.Mode` (7.4), choisi à la création quand la liste n'est pas vide. L'API ne le voit pas : `network` y reste `internet`. L'adresse du résolveur est l'adresse hôte du veth, déjà dans `plan`.",
             "Avec une liste, l'ensemble remplace l'accept « tout vers l'extérieur » (`vm-internet`).",
             "L'accept `ct state established,related` vient en tête de `forward`, avant `vm-interne`, sans interface : même règle que `vm-reponses` de 7.4. Elle couvre les deux sens, et garde ouverte une connexion en cours à l'expiration du bail.",
-            "Raison : le noyau défait le masquerade et le DNAT avant `forward`. Une réponse vers la VM a donc pour destination `172.30.0.2`, dans `172.16.0.0/12` de `deny4` (6.4) : sans cette règle, `vm-interne` la jetterait (réponse DNS de `172.30.0.1` comme réponses TCP).",
+            "Raison : le noyau défait le masquerade et le DNAT avant `forward`. Une réponse vers la VM vise donc `172.30.0.2`, dans `172.16.0.0/12` de `deny4` (6.4) : sans cette règle, `vm-interne` la jetterait.",
             "Ordre : accept du port 53, puis `vm-interne`, puis accept de l'ensemble. Une adresse privée qui entrerait dans l'ensemble reste refusée.",
             "Nom déjà présent dans l'ensemble : décide de supprimer puis ajouter, ou d'ajouter avec un timeout rafraîchi, et fais-le vérifier par `TestAddAllowedArgs`.",
             "Le seul accept du port 53 vise le résolveur du slot : l'exception `/32` de 7.6 vers les résolveurs réels n'y figure pas, sinon la VM les interrogerait sans passer par la liste.",
@@ -308,10 +316,10 @@
         {
           "fais": "Dans `HostRules(outIface)` (signature de 7.3), ajoute l'ensemble `resolvers` et la règle qui l'accepte, avant `vm-hote`.",
           "points": [
-            "Pas de slot ici : la table est commune. Le worker y ajoutera un élément par slot (19.5).",
+            "La table est commune : le worker y ajoutera un élément par slot (19.5).",
             "Ensemble `resolvers` (`type ifname . ipv4_addr . inet_service`) et règle `iifname . ip daddr . th dport @resolvers accept`, pour UDP et TCP.",
             "Non vérifié ici : la syntaxe d'une règle sur ensemble concaténé (manuel nft).",
-            "Non vérifié ici : une chaîne étrangère (ufw, Docker) peut encore jeter en `input`. Le contrôle `input` du doctor est écrit en 7.5 ; 19.5 ajoute seulement la sonde faite à la création, après le `bind`."
+            "Une chaîne étrangère (ufw, Docker) peut encore jeter en `input` : le doctor le contrôle (7.5), 19.5 ajoute une sonde à la création."
           ]
         },
         "Écris l'ajouteur d'adresses, `AddAllowed(netns, adresses, bail)`, avec les mêmes moyens que l'étape 6 pour parler à nft dans un netns (voir `docs/adr/0001-schema-reseau.md`). Les adresses viennent d'un amont non fiable : `netip.ParseAddr`, jamais un shell.",
@@ -320,7 +328,7 @@
           "points": [
             "Suis le chemin de `network` (7.2) : `create_sandbox_worker.go` côté orchestrateur, `worker/grpc_client.go`, `CreateSandboxInput`, `sandboxmgr.CreateInput`.",
             "`TestCreateSandboxPassesAllowDomains`, dans `worker/grpc_client_test.go` : la liste arrive à `CreateInput`.",
-            "Même test : une liste que `egress.Normalize` rejette, ou une liste sur une sandbox qui n'est pas `internet`, donne `InvalidArgument`."
+            "Même test : une liste que `egress.Normalize` rejette, ou sans `internet`, donne `InvalidArgument`."
           ]
         }
       ],
@@ -463,15 +471,23 @@
       "prediction": "Un client lit une réponse DNS dont le TTL est de 5 secondes et ouvre une connexion une minute plus tard sur la même adresse. Quel bail donne ta fonction, et la connexion passe-t-elle ?",
       "apres": "Une sandbox `allow_domains` (le drapeau de 19.2 est retiré) n'atteint que ses noms : l'adresse entre dans l'ensemble du netns avant la réponse, le bail expire seul, et le reste est refusé. Un redémarrage du worker la laisse fermée, sans DNS : 19.7 règle ce cas.",
       "preuve": {
-        "commandes": "echo \"== tests\"\ngo test -count=1 -v -run 'TestResolverFillsSetBeforeAnswering$|TestStartOrder$' ./internal/packages/sandboxmgr/ ./internal/packages/egress/... 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)'\nE=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":600,\"network\":\"internet\",\"allow_domains\":[\"@npm\"]}')\nNS=$(f2h 'ip netns list | head -n 1 | cut -d\" \" -f1')\nessai() { f2 run \"$E\" \"curl -s -m 8 -o /dev/null -w '%{http_code}' $1; echo \\\" rc=\\$?\\\"\" | head -n 1; }\necho \"== resolv.conf de la VM\"\necho \"resolv=$(f2 run \"$E\" 'cat /etc/resolv.conf' | grep -v '^exit=' | tr '\\n' ' ')\"\necho \"== un nom de la liste\"\necho \"npm=$(essai https://registry.npmjs.org/is-number)\"\necho \"== un nom hors liste\"\necho \"example=$(essai https://example.org)\"\necho \"== l'ensemble nft du netns\"\nn=$(f2h \"ip netns exec $NS nft list ruleset\" | grep -c 'expires')\nr=non; [ \"$n\" -ge 1 ] && r=oui\necho \"bail_en_cours=$r\"\nf2 clean",
-        "avant": "Une seule sandbox tourne sur le worker d'essai (le netns se trouve avec `ip netns list`), et le worker et l'orchestrateur sont reconstruits avec le code de cette tâche. Le réseau de 19.5 suppose les étapes 6 et 7 faites.",
-        "attendu": "Les deux tests passent. Le `resolv.conf` ne contient que `172.30.0.1`, le registre npm répond `200`, `example.org` ne se résout pas (code `6` de curl) et l'ensemble du netns porte au moins un élément avec un bail.",
+        "commandes": "echo \"== tests\"\ngo test -count=1 -v -run 'TestResolverFillsSetBeforeAnswering$|TestStartOrder$' ./internal/packages/sandboxmgr/ ./internal/packages/egress/... 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)'\nE=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":600,\"network\":\"internet\",\"allow_domains\":[\"@npm\"]}')\nNS=$(f2h 'ip netns list | head -n 1 | cut -d\" \" -f1')\nessai() { f2 run \"$E\" \"curl -s -m 8 -o /dev/null -w '%{http_code}' $1; echo \\\" rc=\\$?\\\"\" | head -n 1; }\necho \"== resolv.conf de la VM\"\necho \"resolv=$(f2 run \"$E\" 'cat /etc/resolv.conf' | grep -v '^exit=' | tr '\\n' ' ')\"\necho \"== un nom de la liste\"\necho \"npm=$(essai https://registry.npmjs.org/is-number)\"\necho \"== un nom hors liste\"\necho \"example=$(essai https://example.org)\"\necho \"== l'ensemble nft du netns\"\nn=$(f2h \"ip netns exec $NS nft list ruleset\" | grep -c 'expires')\nr=non; [ \"$n\" -ge 1 ] && r=oui\necho \"bail_en_cours=$r\"\nf2 clean\necho \"== un slot filtré réemployé après un crash\"\nf2 e2e '^TestJailerNetN7FilteredSlotReuse$' | grep -E '^(---|ok|FAIL|panic|SKIP|f2)'",
+        "avant": [
+          "Une seule sandbox tourne sur le worker d'essai (le netns se trouve avec `ip netns list`), et le worker et l'orchestrateur sont reconstruits avec le code de cette tâche. Le réseau de 19.5 suppose les étapes 6 et 7 faites.",
+          "Le dernier test se lance sur la machine du worker, dans ton clone de là-bas : pousse puis tire avant chaque essai, et règle `FIRE2_SRC` (9.9), sauf si `FIRE2_HOTE=local`. `f2 e2e` arrête le worker le temps du test, puis le relance."
+        ],
+        "attendu": "Les trois tests passent. Le `resolv.conf` ne contient que `172.30.0.1`, le registre npm répond `200`, `example.org` ne se résout pas (code `6` de curl) et l'ensemble du netns porte au moins un élément avec un bail.",
         "controles": [
           {
             "libelle": "L'ordre de démarrage et le remplissage avant réponse passent leurs tests",
             "compte": "^--- PASS: Test(ResolverFillsSetBeforeAnswering|StartOrder)\\b",
             "min": 2,
             "aide": "Un des deux tests manque ou échoue : `go test -v -run TestStartOrder ./internal/packages/sandboxmgr/`."
+          },
+          {
+            "libelle": "Un slot filtré se réemploie après un `cgroup.kill`",
+            "motif": "^--- PASS: TestJailerNetN7FilteredSlotReuse\\b",
+            "aide": "Le `bind` du résolveur échoue ou l'élément de `resolvers` est resté : la suppression (pas 5) ne passe pas par `removeNet` quand la VM est tuée."
           },
           {
             "libelle": "Le `resolv.conf` de la VM ne contient que `172.30.0.1`",
@@ -514,8 +530,8 @@
         "Dans quel ordre démarres-tu : règles du netns, élément de l'hôte, résolveur, puis VM ? Qu'obtiens-tu en inversant les deux premiers ?",
         "Si le `bind` du résolveur échoue, que doit devenir la création de la sandbox : une VM ouverte, ou une erreur ?"
       ],
-      "exemple_sortie": "== tests\n--- PASS: TestResolverFillsSetBeforeAnswering (0.01s)\n--- PASS: TestStartOrder (0.00s)\n== resolv.conf de la VM\nresolv=nameserver 172.30.0.1 \n== un nom de la liste\nnpm=200 rc=0\n== un nom hors liste\nexample=000 rc=6\n== l'ensemble nft du netns\nbail_en_cours=oui\nsuppression http=202",
-      "exemple_rate": "== tests\n--- PASS: TestResolverFillsSetBeforeAnswering (0.01s)\n--- PASS: TestStartOrder (0.00s)\n== resolv.conf de la VM\nresolv=nameserver 172.30.0.1 \n== un nom de la liste\nnpm=200 rc=0\n== un nom hors liste\nexample=200 rc=0\n== l'ensemble nft du netns\nbail_en_cours=non\nsuppression http=202"
+      "exemple_sortie": "== tests\n--- PASS: TestResolverFillsSetBeforeAnswering (0.01s)\n--- PASS: TestStartOrder (0.00s)\n== resolv.conf de la VM\nresolv=nameserver 172.30.0.1 \n== un nom de la liste\nnpm=200 rc=0\n== un nom hors liste\nexample=000 rc=6\n== l'ensemble nft du netns\nbail_en_cours=oui\nsuppression http=202\n== un slot filtré réemployé après un crash\n--- PASS: TestJailerNetN7FilteredSlotReuse (5.38s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t5.410s",
+      "exemple_rate": "== tests\n--- PASS: TestResolverFillsSetBeforeAnswering (0.01s)\n--- PASS: TestStartOrder (0.00s)\n== resolv.conf de la VM\nresolv=nameserver 172.30.0.1 \n== un nom de la liste\nnpm=200 rc=0\n== un nom hors liste\nexample=200 rc=0\n== l'ensemble nft du netns\nbail_en_cours=non\nsuppression http=202\n== un slot filtré réemployé après un crash\n--- PASS: TestJailerNetN7FilteredSlotReuse (5.38s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t5.410s"
     },
     {
       "id": "19.6",

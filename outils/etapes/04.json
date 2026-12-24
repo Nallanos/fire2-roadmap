@@ -263,9 +263,9 @@
         "Change `firecracker_version` et `firecracker_checksum_x86_64` dans `defaults/main.yml`, puis remplace les deux sommes de binaire par celles de la nouvelle version. Lance `TestFirecrackerVersionMentionsAgree` : il est rouge et montre la ligne 27 de `docs/ARCHITECTURE.md`. Corrige le numéro marqué, vérifie le vert. Ne touche pas aux lignes 67 et 90 : la 4.4 les refait avec ses mesures.",
         "Remplace `1.16.1` par la nouvelle version dans la fausse réponse de `internal/packages/runtime/client_test.go` ligne 63 et dans les faux binaires de tes tests de la 4.2. `go test ./...` reste vert.",
         {
-          "fais": "Redéploie par le script de 1.8 : exporte `FIRE2_CONTROL_SEED`, lance `make ansible-build`, puis `~/fire2-essai.sh`. Appelle cela « le déploiement d'essai » : les tâches 4.5 et 4.6 le rejouent.",
+          "fais": "Redéploie par `~/fire2-essai.sh` (1.8). C'est « le déploiement d'essai » : les tâches 4.5 et 4.6 le rejouent.",
           "points": [
-            "`FIRE2_CONTROL_SEED` : la graine de ton orchestrateur d'essai. L'`assert` de la tâche 3.8 en calcule `worker_token`.",
+            "`FIRE2_CONTROL_SEED` : le script la lit dans le `.env` (3.7), et l'`assert` de la tâche 3.8 en calcule `worker_token`.",
             "`~/fire2-essai.sh` est hors suivi git : il lance `ansible/essai.yml`, rôle `fire2_worker` seul, sur l'inventaire d'essai, avec les `-e` de 1.8 dont `orchestrator_ts_ip=127.0.0.1`. `ORCHESTRATOR_TS_IP` n'est donc pas nécessaire, et l'`assert` de 1.4 passe.",
             "Ne lance jamais `make ansible-deploy` ici : il suit `ansible/playbook.yml` et `group_vars/workers.yml`, dont `orchestrator_grpc_addr` vise la production.",
             "VM lancées avant le déploiement : elles gardent l'ancien binaire (KillMode=process, `fire2-worker.service.j2`). Crée une sandbox neuve avant de mesurer, et lis `firecracker --snapshot-version` sur l'hôte."
@@ -660,7 +660,7 @@
           ]
         },
         {
-          "fais": "Installe ce noyau sur l'hôte d'essai : pose le 6.18 en `dist/vmlinux`, rejoue le déploiement d'essai de la tâche 4.3 (`FIRE2_CONTROL_SEED` exporté, puis `~/fire2-essai.sh`), puis copie sa `.config` en `/opt/fire2/firecracker/images/vmlinux.config`.",
+          "fais": "Installe ce noyau sur l'hôte d'essai : pose le 6.18 en `dist/vmlinux`, rejoue le déploiement d'essai de la tâche 4.3 (`~/fire2-essai.sh`), puis copie sa `.config` en `/opt/fire2/firecracker/images/vmlinux.config`.",
           "points": [
             "Ancien noyau : avant de poser le 6.18 en `dist/vmlinux`, copie le `vmlinux` de `/opt/fire2/firecracker/images/` en `dist/vmlinux.avant` (la tâche 4.8 en a besoin). Il y reste tant que tu n'as pas lancé le script.",
             "Sandboxes existantes : elles gardent l'ancien noyau, crée-en une neuve.",
@@ -808,7 +808,7 @@
         },
         "Ajoute la cible `make rootfs-tools ROOTFS_BASE=<base>` qui rend `dist/base-tools.ext4` (`dist/` n'est pas suivi par git : garde ce fichier, 6.8 s'en sert ; s'il disparaît, refais-le par la même cible). Le reste de la chaîne ne change pas : `make rootfs ROOTFS_BASE=dist/base-tools.ext4` ajoute l'agent et retire les clés SSH d'hôte.",
         {
-          "fais": "Garde l'image en place, reconstruis `dist/rootfs.ext4` par les deux cibles du pas 5, puis rejoue le déploiement d'essai de la tâche 4.3 (`FIRE2_CONTROL_SEED` exporté, puis `~/fire2-essai.sh`), qui la pose et l'importe dans le pool.",
+          "fais": "Garde l'image en place, reconstruis `dist/rootfs.ext4` par les deux cibles du pas 5, puis rejoue le déploiement d'essai de la tâche 4.3 (`~/fire2-essai.sh`), qui la pose et l'importe dans le pool.",
           "points": [
             "Image en place : copie d'abord le `rootfs.ext4` de l'hôte (`/opt/fire2/firecracker/images/`) en `dist/rootfs.ext4.avant`, par `cp --sparse=always` : la tâche 4.8 en a besoin.",
             "Contrôle : `f2h /usr/local/sbin/fire2-thinpool-import-base` répond `unchanged` après le script.",

@@ -432,11 +432,12 @@
    ],
    "apres": "Une sandbox `internet` sort sur Internet par la table nft unique de l'hôte ; une sandbox `off` n'en sort pas.",
    "preuve": {
-    "commandes": "O=$(f2 new)\nI=$(f2 new '{\"runtime\":\"node\",\"ttl\":600,\"network\":\"internet\"}')\nessai() { f2 run \"$1\" 'curl -sk -m 6 -o /dev/null https://1.1.1.1 && echo ouvert || echo ferme' | head -1; }\necho \"== sortie HTTPS par adresse\"\necho \"internet=$(essai $I)\"\necho \"off=$(essai $O)\"\necho \"== hôte\"\necho \"masquerade_regles=$(f2h 'nft -j list table ip fire2_nat' | jq '[.nftables[].rule?.expr[]? | select(has(\"masquerade\"))] | length')\"\nf2 clean\ngt() { sudo -E env \"PATH=$PATH\" \"HOME=$HOME\" \"GOCACHE=$(go env GOCACHE)\" \"GOMODCACHE=$(go env GOMODCACHE)\" go test \"$@\"; }\necho \"== réemploi d'un slot\"\ngt -tags jailer_e2e -count=1 -v -run '^TestJailerNetN5SlotReuse$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)'",
+    "commandes": "O=$(f2 new)\nI=$(f2 new '{\"runtime\":\"node\",\"ttl\":600,\"network\":\"internet\"}')\nessai() { f2 run \"$1\" 'curl -sk -m 6 -o /dev/null https://1.1.1.1 && echo ouvert || echo ferme' | head -1; }\necho \"== sortie HTTPS par adresse\"\necho \"internet=$(essai $I)\"\necho \"off=$(essai $O)\"\necho \"== hôte\"\necho \"masquerade_regles=$(f2h 'nft -j list table ip fire2_nat' | jq '[.nftables[].rule?.expr[]? | select(has(\"masquerade\"))] | length')\"\nf2 clean\necho \"== réemploi d'un slot\"\nf2 e2e '^TestJailerNetN5SlotReuse$' | grep -E '^(---|ok|FAIL|panic|SKIP|f2)'",
     "avant": [
      "Un orchestrateur et un worker d'essai tournent avec le code des tâches 7.3 et 7.4, API_HOST et FIRE2_HOTE sont posés et `source ../fire2-roadmap/outils/f2.sh` est fait. L'image de la sandbox a `curl` (étape 4). La preuve utilise une adresse, pas un nom : le DNS arrive en 7.6.",
      "Si Docker tourne sur cette machine (la pile de 1.7), applique d'abord le `FIX:` de 7.5 : `\"ip-forward-no-drop\": true` dans `daemon.json` (Engine 28 ou plus, non vérifié), puis `iptables -P FORWARD ACCEPT`. Avec un Docker plus ancien, saute `daemon.json` (il refuserait de démarrer) : refais `iptables -P FORWARD ACCEPT` après chaque redémarrage de Docker.",
-     "Vérifie : `iptables -S FORWARD | head -1` répond `-P FORWARD ACCEPT`. Sinon `internet=ferme` et rien dans tes règles n'est en cause."
+     "Vérifie : `iptables -S FORWARD | head -1` répond `-P FORWARD ACCEPT`. Sinon `internet=ferme` et rien dans tes règles n'est en cause.",
+     "Le test se lance sur la machine du worker, dans ton clone de là-bas : pousse puis tire avant chaque essai, et règle `FIRE2_SRC` (6.7), sauf si `FIRE2_HOTE=local`. `f2 e2e` arrête le worker le temps du test, puis le relance."
     ],
     "attendu": "La sandbox `internet` ouvre une connexion HTTPS vers une adresse publique et reçoit une réponse, la sandbox `off` n'y arrive pas, et l'hôte a une seule règle masquerade pour les deux VM.",
     "controles": [
@@ -626,12 +627,12 @@
      ]
     },
     {
-   "fais": "Dans le netns, ouvre le port 53 vers chaque résolveur privé (`10.x`, `192.168.x`), que la liste de destinations interdites refuse.",
-   "points": [
-    "Règle : une exception `/32` par résolveur, port 53 seulement, en UDP et en TCP, placée dans `forward` avant `vm-interne` (sinon elle ne s'exécute jamais).",
-    "Signature : `Rules` reçoit les résolveurs par un paramètre `resolvers []netip.Addr` ajouté après `mode` (vide pour `off`), relayé par `Guard`, `Setup` et `netSetup`. Les tests de 6.4 et 7.4 passent `nil`."
-   ]
-  }
+     "fais": "Dans le netns, ouvre le port 53 vers chaque résolveur privé (`10.x`, `192.168.x`), que la liste de destinations interdites refuse.",
+     "points": [
+      "Règle : une exception `/32` par résolveur, port 53 seulement, en UDP et en TCP, placée dans `forward` avant `vm-interne` (sinon elle ne s'exécute jamais).",
+      "Signature : `Rules` reçoit les résolveurs par un paramètre `resolvers []netip.Addr` ajouté après `mode` (vide pour `off`), relayé par `Guard`, `Setup` et `netSetup`. Les tests de 6.4 et 7.4 passent `nil`."
+     ]
+    }
    ],
    "ou": [
     {

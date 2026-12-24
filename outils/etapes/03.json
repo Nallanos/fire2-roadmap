@@ -665,7 +665,7 @@
           "points": [
             "`FIRE2_CONTROL_SEED_PREVIOUS` : facultative.",
             "`FIRE2_CONTROL_AUTH=off` : désactive seulement l'exigence ; un processus qui a un jeton l'envoie quand même.",
-            "Graine : fabrique-la une fois par `openssl rand -hex 32` (64 caractères hexadécimaux), mets `FIRE2_CONTROL_SEED=<graine>` dans le `.env` (le script de l'API d'essai le source) et exporte-la dans le terminal où tu lanceras `~/fire2-essai.sh` (3.8, 3.12).",
+            "Graine : fabrique-la une fois par `openssl rand -hex 32` (64 caractères hexadécimaux), puis mets `FIRE2_CONTROL_SEED=<graine>` dans le `.env` : `~/fire2-essai.sh` et le script de l'API d'essai le lisent tous les deux.",
             "Sans graine et sans `off` : `cmd/api` sort en erreur en nommant les deux variables, juste après `ConfigFromEnv` et le `CheckBind` de 3.1.",
             "Preuve de 3.1 : relancée plus tard, elle voit encore son message, parce que sa troisième commande pose `FIRE2_CONTROL_AUTH=off` pour atteindre la base."
           ]
@@ -1146,12 +1146,10 @@
         },
         "Rassemble dans le tableau du `README.md` toutes les variables de l'étape : `FIRE2_ALLOW_PUBLIC_GRPC_BIND`, `FIRE2_CONTROL_SEED`, `FIRE2_CONTROL_SEED_PREVIOUS`, `FIRE2_CONTROL_AUTH`, `WORKER_TOKEN`, `SIGNUP_INVITE_CODES`, `SIGNUP_OPEN`, `FIRE2_DEV_PASSWORD`, `FIRE2_API_KEY`. Si tu as fait 3.4, ajoute `SANDBOX_MAX_PER_USER` et `SANDBOX_MAX_TTL`.",
         {
-          "fais": "Redéploie la pile d'essai de 1.8 par `~/fire2-essai.sh` (build, puis playbook `ansible/essai.yml`), workers d'abord, avec `FIRE2_CONTROL_SEED` exportée et `FIRE2_CONTROL_AUTH` absent.",
+          "fais": "Redéploie la pile d'essai par `~/fire2-essai.sh` (1.8) : le worker d'abord, puis l'API, avec `FIRE2_CONTROL_SEED` dans le `.env` et sans `FIRE2_CONTROL_AUTH`.",
           "points": [
-            "`~/fire2-essai.sh` : script hors suivi, écrit en 1.8.",
             "Ordre : celui de `docs/ARCHITECTURE.md`, valable ici parce que la pile d'essai ne garde aucune sandbox pendant le redéploiement. Sur une flotte qui tourne, passe par l'état intermédiaire de 3.11.",
-            "Graine : exporte-la dans le terminal de la démo. Le rôle en tire `WORKER_TOKEN`, et sans elle le jeton de l'intrus ne se calcule pas.",
-            "API : relance-la ensuite par `bash ~/fire2-api-essai.sh` (1.7), qui reprend `FIRE2_CONTROL_SEED` de ce terminal.",
+            "Graine : exporte-la aussi dans le terminal de la démo, qui en tire le jeton de l'intrus : `export FIRE2_CONTROL_SEED=$(sed -n 's/^FIRE2_CONTROL_SEED=//p' .env)`.",
             "Exporte `ORCH_GRPC` : `127.0.0.1:7001` pour cette pile."
           ]
         },

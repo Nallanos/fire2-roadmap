@@ -28,6 +28,7 @@ export function chargerDonnees(seule) {
   /* « etape:6 » dans deps veut dire : la démo de l'étape 6. */
   const demo = new Map(etapes.map(e => [String(e.id), e.taches.at(-1)?.id]));
   for (const e of etapes) for (const t of e.taches) t.deps = (t.deps || []).map(d => (d.startsWith('etape:') ? demo.get(d.slice(6)) || d : d));
+  marquerPile(etapes);
   etapes.forEach(typographier);
   /* Chaque étape définit les notions qu'elle introduit ; commun.json l'emporte en cas de doublon. */
   const notions = Object.assign({}, ...etapes.map(e => e.notions || {}), commun.notions);
@@ -35,6 +36,17 @@ export function chargerDonnees(seule) {
   const remplir = s => s.replace(/\{\{(\w+):(\d+)(?::(\d+))?\}\}/g, (_, quoi, n, x) => chiffre(D, quoi, Number(n), Number(x)));
   D.roadmap = { intro: D.roadmap.intro.map(remplir), sections: D.roadmap.sections.map(x => ({ ...x, texte: x.texte.map(remplir) })) };
   return D;
+}
+
+/* Une preuve qui passe par `f2` vise la pile d'essai de la tâche 1.8 : la fiche rappelle alors de la mettre à jour.
+   `"pile": false` dans la preuve : elle vise une autre machine. */
+const PILE = '1.8';
+function marquerPile(etapes) {
+  let apres = false;
+  for (const t of etapes.flatMap(e => e.taches)) {
+    if (apres && t.preuve && t.preuve.pile !== false && /(^|[\s(`|;])f2 (new|run|api|put|get|e2e)\b/m.test(t.preuve.commandes || '')) t.preuve.pile = true;
+    if (t.id === PILE) apres = true;
+  }
 }
 
 /* Apostrophe typographique dans la prose, jamais dans le code, les commandes ni les motifs. */
@@ -259,6 +271,7 @@ function tacheMarkdown(D, t, w) {
   if (t.notions?.length) w(`Notions : ${t.notions.map(n => D.notions[n].titre).join(', ')}.`, '');
   w('### La preuve', '', '```bash', t.preuve.commandes.trim(), '```', '', t.preuve.attendu, '');
   if (t.preuve.avant) w(...(Array.isArray(t.preuve.avant) ? t.preuve.avant.map(x => `- ${x}`) : [t.preuve.avant]), '');
+  if (t.preuve.pile) w(D.pile, '');
   w(...t.preuve.controles.map(c => `- [ ] ${c.libelle}`), '');
   w('<details><summary>Trois indices</summary>', '', ...t.indices.map((x, i) => `${i + 1}. ${x}`), '', '</details>', '');
   w('<details><summary>Pour vérifier que c’est compris</summary>', '', t.question.q, '', ...t.question.points.map(x => `- ${x}`), '', '</details>', '');
@@ -277,7 +290,7 @@ function bloc(s) {
 function html(D) {
   const police = (nom, fichier, extra) => `@font-face{font-family:'${nom}';src:url(data:font/woff2;base64,${readFileSync(join(ICI, 'polices', fichier)).toString('base64')}) format('woff2');font-display:block;${extra}}`;
   const guide = D.roadmap.sections.filter(x => D.guide.includes(x.titre)).map(x => ({ titre: x.titre, blocs: x.texte.map(sansLiens).map(bloc) }));
-  const jeu = { arcs: D.arcs, accueil: D.accueil, fin: D.fin, remise: D.remise, guide, trousse: lire('f2.sh'), notions: D.notions, etapes: D.etapes.map(e => ({ ...e, taches: e.taches.map(({ exemple_sortie, exemple_rate, ...t }) => t) })) };
+  const jeu = { arcs: D.arcs, accueil: D.accueil, fin: D.fin, remise: D.remise, pile: D.pile, guide, trousse: lire('f2.sh'), notions: D.notions, etapes: D.etapes.map(e => ({ ...e, taches: e.taches.map(({ exemple_sortie, exemple_rate, ...t }) => t) })) };
   const sansFin = s => s.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
   const morceaux = {
     '/*POLICES*/': police('Archivo', 'archivo-latin-standard-normal.woff2', 'font-weight:100 900;font-stretch:62% 125%') + police('Red Hat Mono', 'red-hat-mono-latin-wght-normal.woff2', 'font-weight:300 700'),

@@ -540,6 +540,7 @@ function preuve(t, fait) {
     <p>${riche(t.preuve.attendu)}</p>
     ${blocCode(commande(t), 'preuve')}
     ${Array.isArray(t.preuve.avant) ? `<ul class="note avant">${t.preuve.avant.map(x => `<li>${riche(x)}</li>`).join('')}</ul>` : t.preuve.avant ? `<p class="note">${riche(t.preuve.avant)}</p>` : ''}
+    ${t.preuve.pile ? `<p class="note pile">${riche(D.pile)}</p>` : ''}
     ${/(^|[\s(`])f2h?\s/m.test(t.preuve.commandes) ? remise('<code>f2</code> est introuvable ? Préparer le terminal') : ''}
     <label for="collage">Colle toute la sortie ici</label>
     <textarea id="collage" data-id="${t.id}" rows="4" spellcheck="false" autocomplete="off">${echap(ui.collage)}</textarea>

@@ -15,7 +15,7 @@
    "but": "Les statuts `pausing`, `paused` et `resuming` existent dans `sandbox.Status`, la base refuse tout autre statut, `snapshots` a les colonnes qui lui manquaient, `sandboxes.status_changed_at` existe, et `docs/pause-orchestrateur.md` fixe les règles que les tâches suivantes appliquent.",
    "pourquoi": "`sandboxes.status` est un `TEXT NOT NULL` sans contrainte (migration 001) : un statut oublié dans une des listes écrites en dur ne cause aucune erreur, la ligne est simplement ignorée par un reaper. Un CHECK rend chaque oubli visible, et la page de règles évite de redécider les mêmes points dans chaque tâche.",
    "pas": [
-    "Relis la migration de `snapshots` de l'étape 12 (12.6) et les statuts de `internal/packages/sandbox/model.go`. Non vérifié ici : les noms de colonnes de 12.6. Ce texte dit `state`, `worker_id`, `user_id` et `sandbox_id` ; adapte-les aux tiens.",
+    "Relis la migration de `snapshots` de l'étape 12 (12.6) et les statuts de `internal/packages/sandbox/model.go`. Les colonnes `state`, `worker_id`, `user_id` et `sandbox_id` viennent de là : si tu les as nommées autrement, adapte.",
     {
      "fais": "Écris `docs/pause-orchestrateur.md` : une ligne par question, avec ta réponse.",
      "points": [
@@ -1097,8 +1097,9 @@
     {
      "fais": "Prépare le banc d'essai avant la preuve sur un vrai worker.",
      "points": [
-      "Migrations : `make sandbox-migrate` applique celle de 15.1 (colonnes `kind` et `status_changed_at`) ; sans elle `POST /pause` rend 500. Les tâches 15.13, 15.15 et 15.16 ajoutent les leurs : relance alors la même commande.",
-      "Déploiement : `bash ~/fire2-api-essai.sh` (1.7) relance l'API d'essai, `~/fire2-essai.sh` (1.8) redéploie le worker d'essai. Ne lance jamais `make orchestrator-deploy` : il vise la production."
+      "`~/fire2-essai.sh` (1.8) applique la migration de 15.1 (colonnes `kind` et `status_changed_at`), redéploie le worker et relance l'API. Sans la migration, `POST /pause` rend 500.",
+      "Les tâches 15.13, 15.15 et 15.16 ajoutent leurs migrations : relance alors la même commande.",
+      "Ne lance jamais `make orchestrator-deploy` : il vise la production."
      ]
     }
    ],
@@ -1420,7 +1421,14 @@
    "pourquoi": "Aucun appel d'API ne garde une mémoire : l'étape 14 le fait sur l'hôte seulement, et le checkpoint de 12.7 ne garde que le disque. Et rien n'arrête deux captures simultanées sur le même volume.",
    "pas": [
     "Écris d'abord `TestMemoryCheckpointRoutes` dans `http_snapshot_test.go` (tag `integration`, même montage que `TestPauseResumeRoutes`). Il journalise `route <cas> -> <code>` : `memory_running` 200, `memory_paused` 200, `memory_busy` 503 (une capture déjà `creating` pour la sandbox) et `pause_during_capture` 503. Les 200 sont ceux de ton checkpoint disque de 12.7 : adapte-les s'il rend 201. Le test échoue avant la tâche : la route ignore `memory` et les captures se chevauchent.",
-    "Migration : index unique partiel sur `snapshots(sandbox_id) WHERE state = 'creating'`, une seule capture en cours par sandbox, tous `kind` confondus. Le conflit d'unicité devient 503 avec `Retry-After` dans la route de checkpoint et dans `startPause` (15.10) : « occupé », jamais 409. Ajoute `kind` et `size_bytes` à la réponse de `GET /api/snapshots/{id}`.",
+    {
+     "fais": "Écris la migration : un index unique partiel sur `snapshots(sandbox_id) WHERE state = 'creating'`, et la colonne `network` (`TEXT NOT NULL DEFAULT 'off'`).",
+     "points": [
+      "Index : une seule capture en cours par sandbox, tous `kind` confondus. Le conflit d'unicité devient 503 avec `Retry-After` dans la route de checkpoint et dans `startPause` (15.10) : « occupé », jamais 409.",
+      "`network` : copié de la sandbox à la capture, comme `image` en 12.6. Un clone en a besoin (15.14) quand l'origine n'existe plus.",
+      "Réponse : ajoute `kind` et `size_bytes` à `GET /api/snapshots/{id}`."
+     ]
+    },
     {
      "fais": "Dans la route de checkpoint (12.7), accepte `{\"memory\":true}`. Sans ce champ, le checkpoint reste disque seul.",
      "points": [
@@ -1434,7 +1442,7 @@
       "Sans ce plafond, des snapshots oubliés remplissent le disque du worker avant l'échéance de 15.15."
      ]
     },
-    "Applique les migrations et redéploie comme au dernier pas de 15.10 (`make sandbox-migrate`, `bash ~/fire2-api-essai.sh`, `~/fire2-essai.sh`, jamais `make orchestrator-deploy`), puis joue la preuve. `DELETE /api/snapshots/{id}` (12.9) retire un snapshot `memory` par `RemoveCheckpoint`, qui connaît ses fichiers depuis 15.12."
+    "Applique les migrations et redéploie comme au dernier pas de 15.10 (`~/fire2-essai.sh`, jamais `make orchestrator-deploy`), puis joue la preuve. `DELETE /api/snapshots/{id}` (12.9) retire un snapshot `memory` par `RemoveCheckpoint`, qui connaît ses fichiers depuis 15.12."
    ],
    "ou": [
     {
@@ -1522,12 +1530,12 @@
      "points": [
       "Lis le snapshot avant d'insérer la ligne : 404 s'il est inconnu ou étranger, 409 s'il n'est pas `ready`.",
       "Appelle ensuite `PlaceResume` (15.3) sur les candidats (`buildCandidates`). Un détenteur inactif, plein ou incompatible rend 503 avec `error_code` (et `Retry-After`, sauf pour `snapshot_incompatible`), sans ligne à nettoyer.",
-      "`network` : le worker applique la marque du snapshot (14.4). L'orchestrateur écrit dans la ligne du clone le `network` et l'`allow_domains` de la sandbox d'origine (`snapshots.sandbox_id`, comme 20.10), sans 400 : le `GET` d'un clone de sandbox `off` rend `off`.",
+      "`network` : le worker applique la marque du snapshot (14.4). L'orchestrateur écrit dans la ligne du clone le `network` de la ligne `snapshots` (15.13), sans 400 : le `GET` d'un clone de sandbox `off` rend `off`, même si l'origine a été supprimée.",
       "Garde `source_snapshot_id` et le `worker_id` de 12.8 : `stepAssign` appelle `AssignWorker` sur ce seul worker, donc la place est comptée sous verrou."
      ]
     },
     "Côté worker, le champ de `CreateSandboxRequest` qui porte l'identifiant du snapshot depuis 12.8 sert aussi ici ; ajoute-lui le `kind`. `Create` rouvre le disque pour un `checkpoint` (12.8) et passe par la restauration d'un clone de 14.3 pour un `memory` (uid neuf, netns de l'étape 6, remise à l'heure de 13.12). Le snapshot reste après le clone et peut servir plusieurs fois.",
-    "Applique les migrations et redéploie comme au dernier pas de 15.10 (`make sandbox-migrate`, `bash ~/fire2-api-essai.sh`, `~/fire2-essai.sh`, jamais `make orchestrator-deploy`), puis joue la preuve : garde l'état d'une sandbox qui a un compteur en marche, lance le clone et compare."
+    "Applique les migrations et redéploie comme au dernier pas de 15.10 (`~/fire2-essai.sh`, jamais `make orchestrator-deploy`), puis joue la preuve : garde l'état d'une sandbox qui a un compteur en marche, lance le clone et compare."
    ],
    "ou": [
     {
@@ -1757,7 +1765,7 @@
     },
     "Vérifie la reprise d'une pause d'échéance : `POST /resume` avec `{\"ttl\":300}` repart de maintenant (`BeginResume`, 15.4) et le reaper ne la reprend pas.",
     "Si tu as déjà fait 15.17, ajoute `on_expire` à `create_sandbox` du serveur MCP, à `pause` quand l'agent n'en dit rien, seulement si `docs/pause-orchestrateur.md` fixe un plafond de pauses (15.1) : c'est ce défaut qui sauve le travail d'une session fermée à l'heure, mais il laisse une pause occupant sa place 7 jours par session. Sans plafond, garde `stop`.",
-    "Avant la preuve, applique les migrations et redéploie comme au dernier pas de 15.10 (`make sandbox-migrate`, `bash ~/fire2-api-essai.sh`, `~/fire2-essai.sh`, jamais `make orchestrator-deploy`)."
+    "Avant la preuve, applique les migrations et redéploie comme au dernier pas de 15.10 (`~/fire2-essai.sh`, jamais `make orchestrator-deploy`)."
    ],
    "ou": [
     {
@@ -1868,7 +1876,7 @@
       "Relis `f2 inv apres` : `residu=0`."
      ]
     },
-    "Avant la démo, applique les migrations et redéploie comme au dernier pas de 15.10 (`make sandbox-migrate`, `bash ~/fire2-api-essai.sh`, `~/fire2-essai.sh`, jamais `make orchestrator-deploy`)."
+    "Avant la démo, applique les migrations et redéploie comme au dernier pas de 15.10 (`~/fire2-essai.sh`, jamais `make orchestrator-deploy`)."
    ],
    "ou": [
     {

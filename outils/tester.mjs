@@ -322,10 +322,12 @@ for (const largeur of [390, 320]) await essai(`toutes les fiches, à ${largeur} 
       return {
         lignes: fiche.querySelectorAll('.pas li').length,
         texte: fiche.textContent,
+        pile: Boolean(fiche.querySelector('.pile')),
         trop: Math.max(document.documentElement.scrollWidth - innerWidth, large.scrollWidth - large.clientWidth),
       };
     });
     egal(vu.lignes, t.pas.flatMap(textes).length, `${t.id}, lignes de pas affichées`);
+    egal(vu.pile, t.preuve.pile === true, `${t.id}, rappel de mettre la pile d’essai à jour`);
     vrai(!/undefined|\[object|\*\*|NaN/.test(vu.texte.replace(/NaN|undefined/g, m => (JSON.stringify(t).includes(m) ? '' : m)).replace(/\*\*/g, m => (JSON.stringify(t).includes(m) ? '' : m))), `${t.id}, texte mal rendu`);
     vrai(vu.trop <= 0, `${t.id} : ${vu.trop} px de trop`);
   }

@@ -833,11 +833,11 @@
       "prediction": "Pour un invité de 1 Gio, de combien le pic de `memory.current` dépasse-t-il la mémoire de l'invité : moins de 34 Mio (la mesure à 256 Mio), à peu près autant, ou beaucoup plus ? Écris ton pari avant de mesurer.",
       "apres": "Tu sais si le noyau invité sait démarrer à 2 vCPU et 2 Gio, et de combien le cgroup dépasse la mémoire de l'invité à trois tailles.",
       "preuve": {
-        "commandes": "echo \"== arrêt du worker d'essai\"\nf2h 'systemctl stop fire2-worker'\necho \"== mesure\"\nf2h \"cd ${FIRE2_SRC:?exporte FIRE2_SRC, le chemin du clone sur la machine KVM} && set -a && . /opt/fire2/worker.env && set +a && export PATH=\\$PATH:/usr/local/go/bin && FIRE2_E2E_SIZES='1x256 2x1024 2x2048' go test -count=1 -tags jailer_e2e -run TestJailerBootAndMeasureSizes -v ./internal/packages/sandboxmgr 2>&1 | grep -E 'invite vcpu=|marge vcpu=|^(--- |ok|FAIL)|^go: |panic:|build failed'\"\necho \"== relance du worker\"\nf2h 'systemctl start fire2-worker'",
+        "commandes": "echo \"== mesure\"\nf2 e2e TestJailerBootAndMeasureSizes FIRE2_E2E_SIZES='1x256 2x1024 2x2048' | grep -E 'invite vcpu=|marge vcpu=|^(--- |ok|FAIL)|^go: |panic:|build failed|^f2'",
         "avant": [
           "Le worker d'essai n'héberge aucune sandbox à garder : l'orchestrateur le déclare perdu après deux minutes de silence par défaut.",
-          "Fais `export FIRE2_SRC=/chemin/du/clone` avant de coller : le chemin de ton clone de fire2 sur la machine KVM (`$PWD` si `FIRE2_HOTE=local`).",
-          "Go est installé sur cette machine (`/usr/local/go/bin` supposé ; non vérifié ici) et `/opt/fire2/worker.env` (lignes `CLE=valeur`) est le fichier d'environnement du worker : vérifie que `bash -c '. /opt/fire2/worker.env'` passe."
+          "Le test se lance sur la machine du worker, dans ton clone de là-bas : pousse puis tire avant chaque essai, et fais `export FIRE2_SRC=/chemin/du/clone`, sauf si `FIRE2_HOTE=local`. `f2 e2e` charge `/opt/fire2/worker.env`, arrête le worker le temps du test, puis le relance.",
+          "Go est installé là-bas dans `/usr/local/go/bin` (non vérifié ici)."
         ],
         "attendu": "Pour chaque taille une ligne `invite` (le noyau voit les cœurs et presque toute la mémoire) et une ligne `marge` sans `oom_kill`, puis la réussite du test.",
         "controles": [
@@ -885,8 +885,8 @@
         "`memory.current`, `memory.max` et `memory.events` sont des fichiers du cgroup v2 de la VM ; `oom_kill` y compte les processus tués par la limite.",
         "Si le pic dépasse la limite à 2 Gio mais pas à 1 Gio, la marge est-elle une constante, ou une fonction de la taille de l'invité ?"
       ],
-      "exemple_sortie": "== arrêt du worker d'essai\n== mesure\n    jailer_e2e_test.go:931: invite vcpu=1 mem=256 voit_cpu=1 voit_mem_mib=221\n    jailer_e2e_test.go:947: marge vcpu=1 mem=256 pic_mib=290 depasse_mib=34 limite_mib=320 oom_kill=0\n    jailer_e2e_test.go:931: invite vcpu=2 mem=1024 voit_cpu=2 voit_mem_mib=978\n    jailer_e2e_test.go:947: marge vcpu=2 mem=1024 pic_mib=1071 depasse_mib=47 limite_mib=1088 oom_kill=0\n    jailer_e2e_test.go:931: invite vcpu=2 mem=2048 voit_cpu=2 voit_mem_mib=1999\n    jailer_e2e_test.go:947: marge vcpu=2 mem=2048 pic_mib=2099 depasse_mib=51 limite_mib=2112 oom_kill=0\n--- PASS: TestJailerBootAndMeasureSizes (118.40s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t118.9s\n== relance du worker",
-      "exemple_rate": "== arrêt du worker d'essai\n== mesure\n    jailer_e2e_test.go:931: invite vcpu=1 mem=256 voit_cpu=1 voit_mem_mib=221\n    jailer_e2e_test.go:947: marge vcpu=1 mem=256 pic_mib=290 depasse_mib=34 limite_mib=320 oom_kill=0\n    jailer_e2e_test.go:931: invite vcpu=2 mem=1024 voit_cpu=1 voit_mem_mib=978\n    jailer_e2e_test.go:947: marge vcpu=2 mem=1024 pic_mib=1088 depasse_mib=64 limite_mib=1088 oom_kill=3\n--- FAIL: TestJailerBootAndMeasureSizes (61.20s)\nFAIL\n== relance du worker"
+      "exemple_sortie": "== mesure\n    jailer_e2e_test.go:931: invite vcpu=1 mem=256 voit_cpu=1 voit_mem_mib=221\n    jailer_e2e_test.go:947: marge vcpu=1 mem=256 pic_mib=290 depasse_mib=34 limite_mib=320 oom_kill=0\n    jailer_e2e_test.go:931: invite vcpu=2 mem=1024 voit_cpu=2 voit_mem_mib=978\n    jailer_e2e_test.go:947: marge vcpu=2 mem=1024 pic_mib=1071 depasse_mib=47 limite_mib=1088 oom_kill=0\n    jailer_e2e_test.go:931: invite vcpu=2 mem=2048 voit_cpu=2 voit_mem_mib=1999\n    jailer_e2e_test.go:947: marge vcpu=2 mem=2048 pic_mib=2099 depasse_mib=51 limite_mib=2112 oom_kill=0\n--- PASS: TestJailerBootAndMeasureSizes (118.40s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t118.9s",
+      "exemple_rate": "== mesure\n    jailer_e2e_test.go:931: invite vcpu=1 mem=256 voit_cpu=1 voit_mem_mib=221\n    jailer_e2e_test.go:947: marge vcpu=1 mem=256 pic_mib=290 depasse_mib=34 limite_mib=320 oom_kill=0\n    jailer_e2e_test.go:931: invite vcpu=2 mem=1024 voit_cpu=1 voit_mem_mib=978\n    jailer_e2e_test.go:947: marge vcpu=2 mem=1024 pic_mib=1088 depasse_mib=64 limite_mib=1088 oom_kill=3\n--- FAIL: TestJailerBootAndMeasureSizes (61.20s)\nFAIL"
     },
     {
       "id": "9.10",

@@ -1122,14 +1122,14 @@
      ]
     },
     {
-   "fais": "Ajoute un champ `map<string,string> secrets` à `ExecInSandboxRequest` (`worker.proto`), puis `make proto`.",
-   "points": [
-    "Numéro : un neuf (le 5 au commit épinglé ; l'étape 8 en a peut-être pris).",
-    "Refus : dans `runtime`, une demande qui porte `secrets` échoue si l'agent n'annonce pas `exec.secrets` (`FailedPrecondition`, même texte qu'en 10.3).",
-    "Message : fais passer ce `FailedPrecondition` par le texte du worker, comme `filesHTTPError` (10.4). `execHTTPError` répondrait « sandbox not running ».",
-    "Suite du champ : corps HTTP, `ExecInSandboxRequest`, `sandboxmgr.Command`, `runtime.ExecRequest`, `ExecStart` (10.11)."
-   ]
-  },
+     "fais": "Ajoute un champ `map<string,string> secrets` à `ExecInSandboxRequest` (`worker.proto`), puis `make proto`.",
+     "points": [
+      "Numéro : un neuf (le 5 au commit épinglé ; l'étape 8 en a peut-être pris).",
+      "Refus : dans `runtime`, une demande qui porte `secrets` échoue si l'agent n'annonce pas `exec.secrets` (`FailedPrecondition`, même texte qu'en 10.3).",
+      "Message : fais passer ce `FailedPrecondition` par le texte du worker, comme `filesHTTPError` (10.4). `execHTTPError` répondrait « sandbox not running ».",
+      "Suite du champ : corps HTTP, `ExecInSandboxRequest`, `sandboxmgr.Command`, `runtime.ExecRequest`, `ExecStart` (10.11)."
+     ]
+    },
     {
      "fais": "Écris le coffre : au démarrage, l'orchestrateur lit ses variables `FIRE2_SECRET_<NOM>` dans une table en mémoire.",
      "points": [
@@ -1596,13 +1596,13 @@
      ]
     },
     {
-   "fais": "Termine par `delete_sandbox` dans un `t.Cleanup`, même si une étape a échoué, pour que `f2 inv apres` compte juste.",
-   "points": [
-    "Attente : `delete_sandbox` est asynchrone et `f2 clean` ne connaît pas cette sandbox. Le `t.Cleanup` interroge `get_sandbox` chaque seconde, 60 s au plus, jusqu'à `stopped`, `failed` ou 404.",
-    "Branche : elle reste sur le fork d'essai ; supprime-la à la main de temps en temps, le jeton ne sert qu'à en créer.",
-    "Pull request : hors de cette recette ; tu l'ouvres toi-même avec l'adresse rendue."
-   ]
-  }
+     "fais": "Termine par `delete_sandbox` dans un `t.Cleanup`, même si une étape a échoué, pour que `f2 inv apres` compte juste.",
+     "points": [
+      "Attente : `delete_sandbox` est asynchrone et `f2 clean` ne connaît pas cette sandbox. Le `t.Cleanup` interroge `get_sandbox` chaque seconde, 60 s au plus, jusqu'à `stopped`, `failed` ou 404.",
+      "Branche : elle reste sur le fork d'essai ; supprime-la à la main de temps en temps, le jeton ne sert qu'à en créer.",
+      "Pull request : hors de cette recette ; tu l'ouvres toi-même avec l'adresse rendue."
+     ]
+    }
    ],
    "ou": [
     {

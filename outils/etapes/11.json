@@ -588,7 +588,8 @@
           "points": [
             "`deploy/host/` : `fire2-thinpool-up`, `fire2-thinpool-import-base` et `fire2-thinpool.service` (ce ne sont pas des modèles). Ajoute `deploy/embed.go` (un paquet `deploy`, `//go:embed host`), car `go:embed` ne sort pas de son paquet. Ansible les lit là (`src:`).",
             "Restent à Ansible : les trois modèles `.j2` (`thinpool.conf`, `fire2-worker.service`, `worker.env`), car `{{ thinpool_name }}` n'est pas une syntaxe de `text/template`.",
-            "`fire2 install` a ses propres modèles Go. `TestWorkerEnvKeysMatchAnsible` compare leurs noms de variables à ceux de `worker.env.j2`, et la valeur de `WORKER_PORT` à `worker_port` de `defaults/main.yml`. Le reste du rendu n'est pas comparé."
+            "`fire2 install` a ses propres modèles Go. `TestWorkerEnvKeysMatchAnsible` compare leurs noms de variables à ceux de `worker.env.j2`, et la valeur de `WORKER_PORT` à `worker_port` de `defaults/main.yml`. Le reste du rendu n'est pas comparé.",
+            "Exceptions : une courte liste de clés facultatives dans le test, celles qu'Ansible n'écrit que si elles sont définies et que l'installateur ne connaît pas. Une ligne de raison par clé."
           ]
         },
         {
@@ -722,7 +723,14 @@
             "`TestInstallNoStartLeavesServiceStopped` : avec `--no-start`, l'enregistreur ne voit ni `enable` ni `start` de `fire2-worker`."
           ]
         },
-        "Crée `deploy/pins.env` (embarqué comme `deploy/host/`) avec les valeurs de l'étape 4. Écris `test/install/fausses-entrees.sh DIR` : il crée dans `DIR` de petits fichiers `firecracker`, `jailer`, `vmlinux` et `dev.ext4`, et un `pins.env` avec leurs sommes. `--offline DIR` (tests) remplace le téléchargement et la construction par ces fichiers, vérifiés par les mêmes sommes.",
+        {
+          "fais": "Crée `deploy/pins.env` (embarqué comme `deploy/host/`) avec les valeurs de l'étape 4, et de fausses entrées pour les tests.",
+          "points": [
+            "Variables : `FIRECRACKER_VERSION`, `FIRECRACKER_TARBALL_SHA256`, `FIRECRACKER_SHA256`, `JAILER_SHA256` ; 11.9 y ajoute `DBMATE_VERSION` et `DBMATE_SHA256`. Le script de montée (17.5) réécrit les quatre premières.",
+            "`test/install/fausses-entrees.sh DIR` crée dans `DIR` de petits fichiers `firecracker`, `jailer`, `vmlinux` et `dev.ext4`, et un `pins.env` avec leurs sommes.",
+            "`--offline DIR` (tests) remplace le téléchargement et la construction par ces fichiers, vérifiés par les mêmes sommes."
+          ]
+        },
         "Pose Firecracker et jailer : tarball de la release officielle vérifié par sa somme, puis somme de chacun des deux binaires comparée à `pins.env` (celles que le worker revérifie au démarrage, tâche 4.2), puis copie dans `/opt/fire2/firecracker/`. `worker.env` reçoit `FIRE2_FIRECRACKER_VERSION`, `FIRE2_FIRECRACKER_SHA256` et `FIRE2_JAILER_SHA256`. Les deux sommes se vérifient avant de poser l'un ou l'autre. En cas d'écart : `FIX:`, code non nul, rien posé.",
         "Pose le pool : `/etc/fire2/thinpool.conf`, les scripts dans `/usr/local/sbin`, l'unité `fire2-thinpool.service`, puis `systemctl enable --now fire2-thinpool`. N'arrête jamais cette unité : elle refuse l'arrêt manuel (`RefuseManualStop=yes`) pour qu'un redémarrage du pool ne tue pas les VM.",
         {
@@ -974,7 +982,7 @@
           ]
         },
         {
-          "fais": "Installe `dbmate` à somme épinglée (`deploy/pins.env`), copie `deploy/compose.yaml`, `Dockerfile.api` et `bin/api` dans `/opt/fire2/deploy`, puis lance la pile dans l'ordre.",
+          "fais": "Installe `dbmate` à somme épinglée (`DBMATE_VERSION` et `DBMATE_SHA256` de `deploy/pins.env`), copie `deploy/compose.yaml`, `Dockerfile.api` et `bin/api` dans `/opt/fire2/deploy`, puis lance la pile dans l'ordre.",
           "points": [
             "Ordre : `docker compose up -d --wait postgres`, `dbmate --migrations-dir … --no-dump-schema up`, `docker compose up -d --wait api`, et seulement ensuite la partie worker.",
             "`--no-dump-schema` : sans cette option, `dbmate` appelle `pg_dump`, absent d'une machine vierge.",
@@ -1199,7 +1207,8 @@
           "nom": "Installation sur machine vierge, de `sh install.sh` à la fin (par l'auteur)",
           "unite": "ms",
           "motif": "^ms=(\\d+)$"
-        }
+        },
+        "pile": false
       },
       "question": {
         "q": "Pourquoi `fire2 install` attend-il que le worker soit actif avant de dire « terminé », et pourquoi compare-t-il le champ `status` plutôt que de chercher le mot `active` ?",
@@ -1446,7 +1455,8 @@
           "nom": "Installation sur machine vierge, de `sh install.sh` à la fin",
           "unite": "ms",
           "motif": "^ms=(\\d+)$"
-        }
+        },
+        "pile": false
       },
       "question": {
         "q": "Qu'est-ce que la machine vierge prouve que la racine factice ne prouvait pas, et que montre l'octet changé que la somme du fichier ne montrait pas ?",
@@ -1545,7 +1555,8 @@
             "libelle": "aucune ressource de sandbox ne reste",
             "motif": "^residu=0$"
           }
-        ]
+        ],
+        "pile": false
       },
       "question": {
         "q": "Pourquoi un tag de release ne se déplace-t-il jamais, et pourquoi la somme de `install.sh` va-t-elle dans le README plutôt que dans la release ?",

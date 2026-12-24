@@ -598,7 +598,7 @@
           "points": [
             "Le sha256 garde son préfixe `sha256:` : le fichier de somme ne donne que le hash, ajoute le préfixe.",
             "`--dry-run` imprime `firecracker_version: ancienne -> nouvelle`, `sha256: ancien -> nouveau`, `binaires: recalcules au passage reel`, puis `fichiers:` et la liste des fichiers qui citent l'ancienne version. Il n'écrit rien.",
-            "`deploy/pins.env` porte la version et les trois sommes (tarball, `firecracker`, `jailer`) : `TestInstallPinsMatchAnsible` échoue si un seul des deux fichiers change. Les autres fichiers sont le faux `vmm_version` de `internal/packages/runtime/client_test.go` et le numéro marqué `<!-- fc-version -->` de `docs/ARCHITECTURE.md` (tâche 4.1)."
+            "`deploy/pins.env` porte la version et les trois sommes (les quatre variables de 11.7) : `TestInstallPinsMatchAnsible` échoue si un seul des deux fichiers change. Les autres fichiers sont le faux `vmm_version` de `internal/packages/runtime/client_test.go` et le numéro marqué `<!-- fc-version -->` de `docs/ARCHITECTURE.md` (tâche 4.1)."
           ]
         },
         {
@@ -928,7 +928,7 @@
             "Aucun code ne convient : ajoute-le à la table et à `docs/API.md`. Exemples : `forbidden` (403), `payload_too_large` (413), `request_unsatisfiable` (422), `sandbox_unavailable` (503, réessayable), `timeout` (504). `idempotency_key_reused` (17.10) y entre de même.",
             "Ajoute `Retry-After` aux `ExposedHeaders` de `cors.Options` (`app.go:35`) : sans cela un navigateur ne le lit pas.",
             "Dans `web/src/api/client.ts:56`, quand le corps est du JSON avec un champ `message`, passe ce `message` à `ApiError` au lieu du texte brut ; sinon garde le texte.",
-            "Dans `outils/f2.sh`, verbe `run` : une erreur d'exec est maintenant un JSON valide. Teste `jq -e '.error_code'` avant le décodage ; s'il est présent, imprime `f2 run: <error_code>: <message>` et `return 1`."
+            "Rien à changer dans la trousse : `f2 run` lit déjà les deux formats et imprime `f2 run: <error_code>: <message>`."
           ]
         },
         "Dans `cmd/mcp`, écris d'abord `TestMCPErrorParsesJSON` (serveur `httptest`, deux cas : un corps JSON, un corps en texte). Puis fais lire le corps JSON par `apiError` (`client.go:31`) et par `toolError` (`tools.go:44`) : avec `error_code`, le message de l'outil donne `<code>: <message>` puis `retry: yes, after <n> s` ou `retry: no` ; sans, l'ancien texte, pour un serveur plus ancien.",
@@ -1026,7 +1026,12 @@
       "pourquoi": "Un client qui lit `error_code` sur `POST /api/sandboxes` et reçoit du texte sur une route ajoutée plus tard doit garder deux chemins de lecture. Les routes d'API, de processus, de fichiers, de workers et de checkpoints des étapes 3 à 16 n'existent pas au commit lu : leur nombre d'appels à `http.Error(` se compte avec `grep -c` sur ton dépôt.",
       "pas": [
         "Compte les `http.Error(` des fichiers de `fichiersExclus` (`grep -c 'http.Error('` fichier par fichier) : c'est la taille de la tâche. Si elle dépasse 60 minutes, fais un fichier, lance les tests, et arrête-toi là.",
-        "Remplace-les par `writeError` (17.8), avec un code de la table : ajoute un code seulement si aucun ne convient, et écris-le dans la section `Errors` de `docs/API.md`.",
+        {
+          "fais": "Remplace-les par `writeError` (17.8), avec un code de la table : ajoute un code seulement si aucun ne convient, et écris-le dans la section `Errors` de `docs/API.md`.",
+          "points": [
+            "Le 409 de 16.4 est déjà du JSON (`{\"error\":\"has_sandboxes\",\"count\":N}`) et échappe au `grep` : passe-le aussi par `writeError`, avec `has_sandboxes` ou `has_snapshots` comme `error_code` et le nombre dans `message`."
+          ]
+        },
         "Donne le même corps aux réponses 404 et 405 de chi (`r.NotFound` et `r.MethodNotAllowed`, `internal/app/app.go:56`) : `not_found` et `method_not_allowed`.",
         "Vide `fichiersExclus` de `TestNoPlainHTTPError` : le test journalise `exclus=0`. Lance la preuve."
       ],

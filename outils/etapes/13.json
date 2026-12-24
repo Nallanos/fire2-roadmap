@@ -456,9 +456,9 @@
     {
      "fais": "Refuse une pause avant de toucher à la VM quand le disque du dossier des sandboxes manque de place.",
      "points": [
-      "Place requise : le fichier de mémoire, la copie de repli du lien dur (si le lien est impossible) et les snapshots mémoire déjà gardés, plus une réserve.",
+      "Place requise : le fichier de mémoire et la copie de repli du lien dur (si le lien est impossible), plus une réserve. Les snapshots déjà gardés n'y entrent pas : `statfs` rend l'espace libre, ils en sont déjà retirés.",
       "Réserve : elle vient d'une variable d'environnement, pas d'un nombre écrit dans le code.",
-      "Test : `TestPauseRefusedWhenTheDiskIsTooSmall` avec un `statfs` injecté, dont un cas où la place suffit au fichier de mémoire seul mais pas avec les snapshots déjà gardés.",
+      "Test : `TestPauseRefusedWhenTheDiskIsTooSmall` avec un `statfs` injecté, dont un cas où la place suffit au fichier de mémoire seul, mais pas à la copie de repli ou à la réserve.",
       "Commentaire : dis dans le test pourquoi cette vérification passe avant tout autre geste."
      ]
     },
