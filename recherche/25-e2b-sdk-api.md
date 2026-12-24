@@ -296,7 +296,7 @@ Ce que le SDK 2.68.0 fait de chaque fin de flux (essai sur le faux serveur de la
 
 Chaque palier a un test de réussite objectif : **la suite de tests du SDK**. Le dépôt E2B livre 126 fichiers de test pour js-sdk, dont `tests/sandbox/commands/` (10 fichiers) et `tests/sandbox/files/` (14 fichiers), qui créent de vrais sandboxes ([tests/][s-tests]). Elle suppose des templates construits par l'API (`buildTemplate`, [setup.ts:32-70][s-setup]). vibemon la lance pourtant **sans modification** (Python et js, en mode TLS et DNS joker), après avoir implémenté l'API de templates v3 pour que le SDK construise `base` et `httpbin` ; son mode HTTP simple échoue sur `getHost` et les URL signées « par construction » ([e2e/README.md][v-e2e]) **[mesure tierce]**. Pour fire2, une suite réduite aux dossiers `commands/` et `files/` avec un gabarit prêt est plus réaliste **[déduction, non essayé]**.
 
-**Essais exécutés ici [mesure].** Le SDK js et le SDK Python 2.68.0 (installés depuis `npm` et `pip`) ont tourné contre un faux serveur d'une soixantaine de lignes. Pour `create`, `run`, `write` et `kill`, il ne reçoit que `POST /v2/sandboxes`, `DELETE /sandboxes/{id}`, `POST /process.Process/Start` et `POST /files` (il sert aussi `…/connect`, `/health` et `StreamInput` pour d'autres essais) (scripts hors dépôt, dans `_fire2-sources/_travail/sdk-test/`). Résultats :
+**Essais exécutés ici [mesure].** Le SDK js et le SDK Python 2.68.0 (installés depuis `npm` et `pip`) ont tourné contre un faux serveur d'une soixantaine de lignes. Pour `create`, `run`, `write` et `kill`, il ne reçoit que `POST /v2/sandboxes`, `DELETE /sandboxes/{id}`, `POST /process.Process/Start` et `POST /files` (il sert aussi `…/connect`, `/health` et `StreamInput` pour d'autres essais) (scripts dans [outils/bancs/sdk-test](../outils/bancs/sdk-test/fake.mjs), avec leur [README](../outils/bancs/README.md)). Résultats :
 - `create`, `commands.run`, `files.write` et `kill` passent avec seulement `E2B_API_URL` et `E2B_SANDBOX_URL`, dans les deux SDK ; aucun appel à `/init` ni à `/health` dans le cas heureux. L'en-tête `X-API-KEY` est exigé non vide, sans contrôle de préfixe.
 - Corps de création js : `{"templateID":"base"}` seul ; Python ajoute `"metadata":{}` et `"envVars":{}`. Requête `Start` : `E2b-Sandbox-Id`, `E2b-Sandbox-Port: 49983`, `Connect-Timeout-Ms: 60000`, `Keepalive-Ping-Interval: 50`, `X-Access-Token` seulement si la création a rendu `envdAccessToken` ; `/files` rend un tableau d'`EntryInfo`.
 - `Sandbox.connect(id)` (js et Python) fait `POST /v2/sandboxes/{id}/connect`, puis envoie bien `E2b-Sandbox-Id` et le jeton (le défaut vu par edvabe sur Python 2.20 n'existe plus).
@@ -438,7 +438,7 @@ Aucun code de snapshot ici.
 
 ## Sources
 
-Chemins relatifs aux dépôts épinglés dans `_fire2-sources/`. SDK = `e2b-dev/E2B@3740c66`, infra = `e2b-dev/infra@1753014`.
+Chemins relatifs aux dépôts épinglés. SDK = [e2b-dev/E2B@3740c66](https://github.com/e2b-dev/E2B/tree/3740c6686fa2710fba329972d697659077358537), infra = [e2b-dev/infra@1753014](https://github.com/e2b-dev/infra/tree/17530141eaf09b873dd3fe0707398891fb44c063).
 
 [s-cc]: https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/packages/js-sdk/src/connectionConfig.ts#L8-L16 "connectionConfig.ts (domaines, déprécations, getSandboxUrl, getHost)"
 [s-index]: https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/packages/js-sdk/src/sandbox/index.ts#L162-L165 "sandbox/index.ts (en-têtes E2b-Sandbox-*, create, debug, MCP, URL de fichiers)"

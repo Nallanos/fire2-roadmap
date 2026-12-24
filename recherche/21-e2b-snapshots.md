@@ -495,6 +495,6 @@ Une démonstration par jalon est plus utile qu'une grande étape [déduction] : 
 - Firecracker, commit `4c4355622379786165d92128ee3c452cc8362fd1` : `docs/snapshotting/`, `src/firecracker/swagger/firecracker.yaml`, `CHANGELOG.md`.
 - E2B SDK, commit `3740c6686fa2710fba329972d697659077358537` : `packages/js-sdk/src/sandbox/index.ts`.
 - fire2, commit `3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7` : `docs/ARCHITECTURE.md`.
-- Firecracker v1.16.1, commit `2038188f145fb81b8d098147a10e9d9f392fd22f` (version de fire2) : `src/vmm/src/persist.rs`, `src/vmm/src/snapshot/`, `src/vmm/src/vstate/memory.rs`, `docs/`, clone `firecracker-v1.16.1` dans `_fire2-sources`.
+- Firecracker v1.16.1, commit `2038188f145fb81b8d098147a10e9d9f392fd22f` (version de fire2) : `src/vmm/src/persist.rs`, `src/vmm/src/snapshot/`, `src/vmm/src/vstate/memory.rs`, `docs/`, [tag v1.16.1](https://github.com/firecracker-microvm/firecracker/tree/2038188f145fb81b8d098147a10e9d9f392fd22f).
 - Fork `e2b-dev/firecracker` (archivé), branche `firecracker-v1.14-direct-mem` : commits cités par SHA dans la section 13.
 - docs.e2b.dev/sandbox/persistence ; REAP (ASPLOS 2021) ; FaaSnap (EuroSys 2022) ; SABRE (OSDI 2024, résultat de recherche seulement).

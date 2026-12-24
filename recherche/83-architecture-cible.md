@@ -192,7 +192,7 @@ Chaque fiche : contexte, options, choix, conséquences, réversibilité, preuve.
 
 ### D6. Authentification worker et orchestrateur, sens de la connexion
 
-**Contexte.** Aucun jeton, aucun TLS. Le gRPC du worker crée et exécute des VM en root. Si Tailscale n'est pas trouvé, les deux gRPC écoutent sur toutes les interfaces. `RegisterWorker` n'exige aucun secret et remplace l'adresse d'un worker existant [62 §1, 11 §11 D4, 61 §2.2]. Un faux worker recevrait les commandes et les variables d'environnement des utilisateurs [11 §8, 61 §2.2].
+**Contexte.** Aucun jeton, aucun TLS. Le gRPC du worker crée et exécute des VM en root. Si Tailscale n'est pas trouvé, les deux gRPC écoutent sur toutes les interfaces. `RegisterWorker` n'exige aucun secret et remplace l'adresse d'un worker existant [62 §1, 11 §11 D4, 61 §2.2]. Son enregistrement n'est donc pas authentifié [11 §8, 61 §2.2].
 
 **Options.**
 1. Secret partagé unique : simple, mais n'empêche pas de prendre l'identité d'un worker existant.

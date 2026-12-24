@@ -210,9 +210,9 @@
       "prediction": "Avant de lancer `install-agent.sh` : la copie `dev.ext4` occupera-t-elle autant que `dev.base.ext4`, ou davantage ?",
       "apres": "L'image dev est refaisable depuis le dépôt, vérifiée par un sha256, sans clé SSH d'hôte.",
       "preuve": {
-        "commandes": "make image NAME=dev 2>&1 | tail -n 2\necho \"== somme\"\n( cd dist/images && sha256sum -c dev.ext4.sha256 )\necho \"== système de fichiers\"\ne2fsck -fn dist/images/dev.ext4 >/dev/null 2>&1 && echo \"fsck_propre=oui\"\necho \"== ce qui ne doit pas être là, ce qui doit y être\"\na=$(debugfs -R \"stat /etc/ssh/ssh_host_ed25519_key\" dist/images/dev.ext4 2>/dev/null | grep -c 'Type:')\nh=$(debugfs -R \"cat /etc/hosts\" dist/images/dev.ext4 2>/dev/null | grep -Ec '^127\\.0\\.0\\.1[[:space:]]+localhost')\n[ \"$a\" = 0 ] && [ \"$h\" -ge 1 ] && echo \"image_saine=oui\"\necho \"occupe_mib=$(du -m dist/images/dev.ext4 | cut -f1)\"",
+        "commandes": "make image NAME=dev 2>&1 | tail -n 2\necho \"== somme\"\n( cd dist/images && sha256sum -c dev.ext4.sha256 )\necho \"== système de fichiers\"\ne2fsck -fn dist/images/dev.ext4 >/dev/null 2>&1 && echo \"fsck_propre=oui\"\necho \"== ce qui ne doit pas être là, ce qui doit y être\"\na=$(debugfs -R \"stat /etc/ssh/ssh_host_ed25519_key\" dist/images/dev.ext4 2>/dev/null | grep -c 'Type:')\nh=$(debugfs -R \"cat /etc/hosts\" dist/images/dev.ext4 2>/dev/null | grep -Ec '^127\\.0\\.0\\.1[[:space:]]+localhost')\n[ \"$a\" = 0 ] && [ \"$h\" -ge 1 ] && echo \"image_saine=oui\"\ndebugfs -R \"cat /usr/local/bin/fire2-agent\" dist/images/dev.ext4 2>/dev/null | cmp -s - dist/agent && echo \"agent_present=oui\"\nrootfs/check-image.sh dist/images/dev.ext4 rootfs/images/dev/tools.txt | tail -n 1\necho \"occupe_mib=$(du -m dist/images/dev.ext4 | cut -f1)\"",
         "avant": "`rootfs/build-image.sh dev` a produit `dist/images/dev.base.ext4` (tâche 9.2) et `make agent` marche.",
-        "attendu": "Le sha256 est confirmé, le système de fichiers est propre, la clé d'hôte SSH est absente et `/etc/hosts` nomme `localhost`. Le fichier occupe bien moins que ses 8 Gio annoncés.",
+        "attendu": "Le sha256 est confirmé, le système de fichiers est propre, la clé d'hôte SSH est absente, `/etc/hosts` nomme `localhost`, l'agent de `dist/agent` est dans l'image et aucun outil de la liste ne manque. Le fichier occupe bien moins que ses 8 Gio annoncés.",
         "controles": [
           {
             "libelle": "Le sha256 écrit correspond au fichier",
@@ -228,6 +228,16 @@
             "libelle": "Pas de clé d'hôte SSH, `/etc/hosts` connaît localhost",
             "motif": "^image_saine=oui$",
             "aide": "`/etc/hosts` est vide après l'export (la recette ne le réécrit pas), ou une clé d'hôte SSH est restée : `install-agent.sh` n'a pas été lancé sur ce fichier."
+          },
+          {
+            "libelle": "L'agent de fire2 est dans l'image",
+            "motif": "^agent_present=oui$",
+            "aide": "`/usr/local/bin/fire2-agent` diffère de `dist/agent` ou manque : l'image est une simple copie de la base, `install-agent.sh` n'a pas tourné sur ce fichier."
+          },
+          {
+            "libelle": "Aucun outil ne manque",
+            "motif": "^manquants=0$",
+            "aide": "`check-image.sh` lit `dev.ext4` et trouve un outil absent : la recette de 9.2 a un trou, ou l'image n'est pas celle de la base."
           },
           {
             "libelle": "Le fichier est creux (il occupe moins de 6 Gio)",
@@ -251,8 +261,8 @@
         "`sha256sum` écrit le chemin qu'on lui donne : lance-le depuis `dist/images` pour que `-c` marche sur place.",
         "`cp --sparse=always` garde le fichier creux : compare `du -m` de la base et de l'image."
       ],
-      "exemple_sortie": "rootfs/build-image.sh: dist/images/dev.ext4 (8192 MiB)\ndist/images/dev.ext4.sha256 écrit\n== somme\ndev.ext4: OK\n== système de fichiers\nfsck_propre=oui\n== ce qui ne doit pas être là, ce qui doit y être\nimage_saine=oui\noccupe_mib=3187",
-      "exemple_rate": "rootfs/build-image.sh: dist/images/dev.ext4 (8192 MiB)\n== somme\ndev.ext4: FAILED\nsha256sum: WARNING: 1 computed checksum did NOT match\n== système de fichiers\nfsck_propre=oui\n== ce qui ne doit pas être là, ce qui doit y être\noccupe_mib=8192"
+      "exemple_sortie": "rootfs/build-image.sh: dist/images/dev.ext4 (8192 MiB)\ndist/images/dev.ext4.sha256 écrit\n== somme\ndev.ext4: OK\n== système de fichiers\nfsck_propre=oui\n== ce qui ne doit pas être là, ce qui doit y être\nimage_saine=oui\nagent_present=oui\nmanquants=0\noccupe_mib=3187",
+      "exemple_rate": "rootfs/build-image.sh: dist/images/dev.ext4 (8192 MiB)\n== somme\ndev.ext4: FAILED\nsha256sum: WARNING: 1 computed checksum did NOT match\n== système de fichiers\nfsck_propre=oui\n== ce qui ne doit pas être là, ce qui doit y être\nmanquants=0\noccupe_mib=8192"
     },
     {
       "id": "9.4",
@@ -547,9 +557,9 @@
       "but": "`POST /api/sandboxes` met `dev` quand `image` est vide, refuse un nom inconnu en `400` avant tout travail, et la base ne garde plus de nom Docker.",
       "pourquoi": "L'API remplit le champ avec `node:20-alpine` ou `python:3.10-alpine` (`http.go:622`), des noms Docker qu'aucun worker ne comprend, et accepte n'importe quel texte. Un nom inconnu partirait dans la file et le client recevrait un 502 sans cause.",
       "pas": [
-        "Écris le test rouge `TestResolveImage` dans `orchestrator` : vide donne `dev`, `minimal` passe, `node:20-alpine` est refusé.",
+        "Écris le test rouge `TestResolveImage` dans `orchestrator`, pour une fonction `resolveImage(name string) (string, error)` que `createSandbox` appellera : vide donne `dev`, `minimal` passe, `node:20-alpine` est refusé.",
         "Ajoute `KnownImages` (`dev`, `minimal`) dans `internal/packages/sandbox/model.go`. `createSandbox` (`http.go:147`) met `dev` quand le champ est vide et répond `400 unknown image \"x\" (known: dev, minimal)` sinon. Supprime `defaultImageForRuntime` (`http.go:622`) : `runtime` ne choisit plus l'image.",
-        "Corrige les deux tests d'intégration qui envoient `node:20-alpine` : `internal/app/app_integration_test.go:352` (le helper `createSandbox`, appelé par plusieurs tests) et `create_sandbox_integration_test.go:138` : mets `dev`.",
+        "Corrige les deux tests d'intégration qui envoient `node:20-alpine` : `internal/app/app_integration_test.go:352` (le helper `createSandbox`, appelé par plusieurs tests) et `create_sandbox_integration_test.go:138` : mets `dev`. Mets aussi `dev` à la place des trois noms Docker des `curl` de `make/sandbox.mk:91-99` (cible `sandbox-seed`), sinon ils recevraient des 400.",
         "Écris la migration `<prochain numéro>_image_names.sql` (le plus grand numéro de `internal/db/migrations/` plus un ; vérifie ensuite que `ls internal/db/migrations | cut -d_ -f1 | sort | uniq -d` ne rend rien, deux fichiers au même numéro cassent le `dbmate up`) : `UPDATE sandboxes SET image = 'dev' WHERE image NOT IN ('dev', 'minimal')`. Un job de création rejoué relit `image` dans la ligne (`create_sandbox_worker.go:277`) et échouerait sur un ancien nom Docker.",
         "Mets à jour les descriptions de l'outil MCP (`cmd/mcp/tools.go:17` et `:21` disent que `runtime` ne change pas d'image), déploie l'API d'essai et joue la preuve. Le worker ignore encore le champ : la tâche 9.8 le branche."
       ],
@@ -651,7 +661,7 @@
       "but": "Le worker démarre la VM sur l'image demandée : `minimal` donne l'image minimale, `dev` ou sans champ l'image dev, et une image absente du pool est refusée en `InvalidArgument`.",
       "pourquoi": "Le champ `image` traverse l'API, la base et le gRPC, puis s'arrête : `worker/sandbox.go:27` ne le passe pas à `sandboxmgr`, et toutes les sandboxes démarrent sur la même base.",
       "pas": [
-        "Écris les tests rouges : `TestCreatePassesTheImageToTheVM` dans `sandboxmgr` (le `harness` de `manager_test.go:105` garde les `CreateInput` reçus par `newVM`), `TestCreateSandboxForwardsTheImage` dans `worker` (fais retenir le dernier `CreateInput` à `countingManager`, `grpc_client_test.go:38`) et `TestCreateSandboxUnknownImageIsInvalidArgument` (le gestionnaire rend `ErrUnknownImage`, le client gRPC voit `codes.InvalidArgument`).",
+        "Écris les tests rouges : `TestCreatePassesTheImageToTheVM` dans `sandboxmgr` (fais retenir à `newHarness` le `CreateInput` reçu par `newVM`, `manager_test.go:105` : un champ `inputs map[string]CreateInput` du `harness`, rempli sous `h.mu`), `TestCreateSandboxForwardsTheImage` dans `worker` (fais retenir le dernier `CreateInput` à `countingManager`, `grpc_client_test.go:38`) et `TestCreateSandboxUnknownImageIsInvalidArgument` (le gestionnaire rend `ErrUnknownImage`, le client gRPC voit `codes.InvalidArgument`).",
         "Ajoute `Image` à `sandboxmgr.CreateInput` (`state.go:57`), copié depuis `CreateSandboxInput.Image` en `worker/sandbox.go:27`. `vm.go:309` passe `in.Image` à `CreateVolume`, et `DefaultImage` quand il est vide : les tests e2e et les appelants sans image gardent leur comportement.",
         "Fais de `ErrUnknownImage` un `codes.InvalidArgument` dans `sandboxError` (`grpc_client.go:92`).",
         "Déploie le worker d'essai (9.6 a déjà importé `minimal` et `dev`) et joue la preuve : les trois sandboxes se créent l'un après l'autre."
@@ -740,7 +750,7 @@
       "pas": [
         "Dans `jailer_e2e_test.go`, ajoute `TestJailerBootAndMeasureSizes` : il lit `FIRE2_E2E_SIZES` (liste `VCPUxMIO`, par exemple `1x256 2x1024 2x2048`) et crée chaque VM avec `Manager.Create`, qui ne passe pas par `CheckSandboxSize` (appelé seulement par l'API en `http.go:117` et par le gRPC du worker en `grpc_client.go:49`) : la borne reste en place.",
         "Pour chaque taille, attends l'agent (`e2eExec`), lance `nproc` et lis `MemTotal` dans la VM, et logue `invite vcpu=2 mem=1024 voit_cpu=2 voit_mem_mib=NNN`.",
-        "Charge l'invité sur le modèle de `TestJailerMeasureLimits` (`jailer_e2e_test.go:762`) mais proportionnellement : un seul tmpfs (`/dev/shm`) rempli à 45 % de la mémoire invitée (les deux tmpfs de `cmd/agent/init.go:68` valent chacun 50 % de la RAM, remplis tous deux ils tueraient l'invité), 200 Mio écrits sur le disque avec `fsync`, `memory.current` échantillonné toutes les 10 ms.",
+        "Charge l'invité sur le modèle de `TestJailerMeasureLimits` (`jailer_e2e_test.go:762`) mais proportionnellement : un seul tmpfs (`/dev/shm`) rempli à 45 % de la mémoire invitée (les trois tmpfs de `cmd/agent/init.go:67-69` — `/dev/shm`, `/run`, `/tmp` — valent chacun 50 % de la RAM, remplis ensemble ils tueraient l'invité), 200 Mio écrits sur le disque avec `fsync`, `memory.current` échantillonné toutes les 10 ms.",
         "Logue `marge vcpu=2 mem=1024 pic_mib=N depasse_mib=N limite_mib=N oom_kill=N` (`depasse_mib` est le pic moins la mémoire de l'invité, `oom_kill` se lit dans `memory.events`), puis vérifie que l'agent répond encore.",
         "Arrête le worker d'essai pendant la mesure (ses VM survivent, `KillMode=process`) : son audit de 30 s détruirait les VM du test, qui partagent son dossier de sandboxes. Relance-le ensuite.",
         "Reporte les chiffres dans le tableau « Measured limits » de `docs/ARCHITECTURE.md` et écris sous le tableau la règle de marge retenue : 64 Mio fixes si chaque `depasse_mib` reste au moins 16 Mio sous la marge, sinon une marge qui croît avec l'invité."
@@ -772,8 +782,8 @@
           "note": "`e2eCreate` : 256 Mio en dur, les vCPU lus dans `FIRE2_E2E_VCPU`"
         },
         {
-          "nom": "cmd/agent/init.go:68",
-          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/agent/init.go#L68",
+          "nom": "cmd/agent/init.go:67",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/agent/init.go#L67",
           "note": "`/dev/shm` est un tmpfs sans `size=` : la moitié de la RAM"
         }
       ],
@@ -847,7 +857,7 @@
         "Écris les tests rouges dans le nouveau `internal/packages/capacity/capacity_test.go` : `TestFootprint` (vCPU, mémoire invitée plus la marge de 9.9) et `TestFits` (table : empreintes déjà là plus la demande contre le budget moins `memReserveMiB`, avec un worker de 1 Gio qui refuse un invité de 1 Gio et un worker de 8 Gio qui accepte 2 Gio plus 1 Gio).",
         "Écris le paquet : `Size{Vcpu, MemMiB}`, `Footprint`, `Fits(cpuBudget, memBudgetMiB int, hosted []Size, want Size) bool`, avec la réserve de 384 Mio déplacée depuis `monitoring.go:57`. Une seule copie de la formule, que le worker et l'orchestrateur appellent.",
         "Remplace la borne : `CheckSandboxSize` (`monitoring.go:69`) refuse seulement au-dessus de `MaxSandboxVcpu` et `MaxSandboxMemMiB`, égaux à la plus grande taille mesurée en 9.9. Mets à jour `TestCheckSandboxSize` (`capacity_test.go:49`) et `TestGRPCRefusesASandboxLargerThanASlot` (renommé `TestGRPCRefusesASandboxOutOfBounds`, `grpc_client_test.go:128`).",
-        "Dans `create_sandbox_integration_test.go:157`, renomme `TestCreateSandbox_LargerThanASlot_400` en `TestCreateSandbox_OutOfBounds_400` et garde des demandes au-dessus des nouvelles bornes : `MaxSandboxMemMiB + 1`, `MaxSandboxVcpu + 1`, et 64 vCPU avec 65536 Mio. Les cas d'avant (`4096`, `SandboxVcpu + 1`) ne sont plus des 400.",
+        "Dans `create_sandbox_integration_test.go:157`, renomme `TestCreateSandbox_LargerThanASlot_400` en `TestCreateSandbox_OutOfBounds_400` et garde des demandes au-dessus des nouvelles bornes : `MaxSandboxMemMiB + 1`, `MaxSandboxVcpu + 1`, et 64 vCPU avec 65536 Mio. Parmi les cas d'avant, `SandboxVcpu + 1` (2 vCPU) passe sous la borne et cesse d'être un 400 : retire-le ; `4096` Mio et 8 vCPU / 8192 Mio restent des 400 tant qu'ils dépassent la borne mesurée en 9.9 (2 vCPU, 2048 Mio).",
         "Corrige les textes qui disent « maximum 1 vCPU / 256 » : `README.md:91`, `cmd/mcp/tools.go:19` et `:20`, et `docs/ARCHITECTURE.md` s'il y parle de la borne d'un slot."
       ],
       "ou": [
