@@ -291,7 +291,7 @@
     "Une question : si tu relances le test, quel est le premier fichier que le processus du clone n'arrive pas à ouvrir, et à quel uid appartient-il ?"
    ],
    "exemple_sortie": "uid_origine=700000000\nuid_clone=700000001\nuids_differents=oui\nproprietaires_alignes=oui\nexec_clone=ok\nhorloge_clone_ecart_s=1 age_snapshot_s=21\n--- PASS: TestCloneUid (9.84s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t9.930s",
-   "exemple_rate": "uid_origine=700000000\nuid_clone=700000001\nuids_differents=oui\nopen /rootfs: permission denied\nproprietaires_alignes=non\nhorloge_clone_ecart_s=21 age_snapshot_s=21\n--- FAIL: TestCloneUid (3.02s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t3.1s"
+   "exemple_rate": "uid_origine=700000000\nuid_clone=700000001\nuids_differents=oui\nopen /rootfs: permission denied\nproprietaires_alignes=non\nhorloge_clone_ecart_s=-21 age_snapshot_s=21\n--- FAIL: TestCloneUid (3.02s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t3.1s"
   },
   {
    "id": "14.4",
@@ -307,7 +307,7 @@
     "Donne ensuite à chaque clone son netns par le chemin de l'étape 6, et vérifie que `readlink /proc/<pid>/ns/net` diffère pour deux processus de ces VM.",
     "Sur l'hôte, lis `/proc/net/nf_conntrack` (ou `conntrack -L` si le procfs manque) et compte les adresses sources d'origine distinctes des deux connexions vers `FIRE2_E2E_SORTIE`. Si le chemin du clone de 14.3 ne passe pas par la même mise en place réseau qu'une création `internet` (6.7, 7.4), tu lis 0 ou 1 : garde ce résultat rouge d'abord.",
     "Fais passer chaque clone par la même mise en place réseau qu'une création normale en mode `internet`, puis relance : 2. Écris dans `docs/clones.md` ce que le chemin du clone n'appelait pas.",
-    "Ajoute le contre-cas : depuis chaque clone, une connexion vers `169.254.169.254` est refusée (règles de l'étape 6)."
+    "Ajoute le contre-cas : depuis chaque clone, une connexion vers `169.254.169.254` est refusée (règles de l'étape 6). Chacune des lignes `meme_ip_deux_netns=oui` et `marqueurs_isoles=oui` est imprimée une seule fois, après avoir vérifié les deux clones."
    ],
    "ou": [
     {
@@ -358,10 +358,14 @@
       "aide": "Le test a échoué ou a été sauté : relis le message d'erreur du clone qui n'a pas démarré."
      },
      {
-      "libelle": "Même IP, MAC et tap dans deux netns distincts, et un fichier écrit dans un clone invisible dans l'autre",
-      "compte": "^(meme_ip_deux_netns|marqueurs_isoles)=oui[ \\t]*$",
-      "min": 2,
-      "aide": "Les deux clones n'ont pas la même adresse, ils partagent un netns, ou le fichier d'un clone est visible dans l'autre : deux volumes partagent leurs blocs en écriture."
+      "libelle": "Les deux clones ont la même IP, MAC et tap, dans deux netns distincts",
+      "motif": "^meme_ip_deux_netns=oui[ \\t]*$",
+      "aide": "Les deux clones n'ont pas la même adresse, ou ils partagent un netns."
+     },
+     {
+      "libelle": "Un fichier écrit dans un clone est invisible dans l'autre",
+      "motif": "^marqueurs_isoles=oui[ \\t]*$",
+      "aide": "Le fichier d'un clone est visible dans l'autre : deux volumes partagent leurs blocs en écriture."
      },
      {
       "libelle": "L'hôte voit deux adresses sources différentes",
@@ -981,7 +985,7 @@
    "prediction": "Le clone jusqu'au premier `exec` sera-t-il plus rapide que le démarrage à froid sur ta machine, et de combien : moitié moins, pareil, plus lent ?",
    "apres": "fire2 dit en chiffres ce qu'un clone coûte par rapport à un démarrage à froid, séries brutes comprises.",
    "preuve": {
-    "commandes": "f2 inv avant\necho \"== banc, 10 essais\"\nf2h \"set -a; . /opt/fire2/worker.env; set +a; export PATH=\\$PATH:/usr/local/go/bin; cd '$PWD' && go run ./cmd/fire2-bench -clone -n 10\" 2>&1 | grep -E '^(create|clone)_ms ' | tail -4\necho \"== fichier de mesures\"\nf2h \"cd '$PWD' && ls -t docs/mesures/*-clone.json | head -1 | xargs jq -r '\\\"n_serie_cold=\\\\(.create_ms.brut | length)\\\", \\\"n_serie_clone=\\\\(.clone_ms.brut | length)\\\"'\"\nf2 inv apres",
+    "commandes": "f2 inv avant\necho \"== banc, 10 essais\"\nf2h \"set -a; . /opt/fire2/worker.env; set +a; export PATH=\\$PATH:/usr/local/go/bin; cd '$PWD' && go run ./cmd/fire2-bench -clone -n 10\" 2>&1 | grep -E '^(create|clone)_ms |^fire2-bench:|^panic:|^goroutine [0-9]+ \\[|flag provided but not defined' | tail -6\necho \"== fichier de mesures\"\nf2h \"cd '$PWD' && ls -t docs/mesures/*-clone.json | head -1 | xargs jq -r '\\\"n_serie_cold=\\\\(.create_ms.brut | length)\\\", \\\"n_serie_clone=\\\\(.clone_ms.brut | length)\\\"'\"\nf2 inv apres",
     "avant": "Le banc tourne sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`, worker arrêté comme pour `jailer_e2e`. La commande suppose que ton clone de fire2 a le même chemin sur cette machine (ou que `FIRE2_HOTE=local`), que `go` est dans `/usr/local/go/bin` et que `jq` est installé. Le banc écrit dans `docs/mesures/` du clone de fire2 de cette machine.",
     "attendu": "Les deux lignes du banc (`create_ms` et `clone_ms`, n de 10 ou plus), le nombre de mesures brutes des deux séries du fichier JSON, puis `residu=0`.",
     "controles": [
@@ -1004,7 +1008,7 @@
      },
      {
       "libelle": "Le banc ne plante pas",
-      "absent": "panic:|goroutine \\d+ \\[|^fire2-bench:",
+      "absent": "fire2-bench:|panic:|goroutine \\d+ \\[|flag provided but not defined",
       "aide": "Le banc a échoué : lis le message au-dessus."
      }
     ],

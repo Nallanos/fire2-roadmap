@@ -106,7 +106,7 @@
       "pas": [
         "Écris `rootfs/images/dev/Dockerfile` : `FROM ubuntu:24.04` épinglé par digest (relève-le avec `docker buildx imagetools inspect ubuntu:24.04`), puis `apt-get install --no-install-recommends` des paquets de `tools.txt`, plus `systemd` (`install-agent.sh` écrit sous `/etc/systemd/system`, non essayé sans) et `iproute2`, et `rm -rf /var/lib/apt/lists/*` à la fin.",
         "Installe Node par le tarball officiel : `ARG NODE_VERSION` et `ARG NODE_SHA256` (lus sur nodejs.org, version LTS en cours), `sha256sum -c`, extraction sous `/usr/local`, que le `PATH` fixe de l'agent contient.",
-        "Réécris dans la recette ce que `docker export` ne garde pas : `/etc/hosts` avec `127.0.0.1 localhost`, et rien pour `/etc/resolv.conf` : l'agent l'écrit à chaque démarrage et remplace un lien mort (tâche 7.6). Ajoute `echo dev > /etc/fire2-image` : 9.8 s'en sert pour voir, depuis la VM, sur quelle image elle a démarré.",
+        "Écris `/etc/hosts` après l'extraction, pas dans le Dockerfile : Docker monte son propre `/etc/hosts` pendant un `RUN` et `docker export` le rend vide [non vérifié ici]. Dans `rootfs/build-image.sh` (pas suivant), juste après `docker export \"$cid\" | sudo tar -x -C \"$dir\"`, ajoute `echo \"127.0.0.1 localhost\" | sudo tee \"$dir/etc/hosts\" >/dev/null`. Ne mets rien dans `/etc/resolv.conf` : l'agent l'écrit à chaque démarrage et remplace un lien mort (tâche 7.6). Garde `echo dev > /etc/fire2-image` dans le Dockerfile (un fichier ordinaire, il est gardé) : 9.8 s'en sert pour voir, depuis la VM, sur quelle image elle a démarré.",
         "Écris `rootfs/build-image.sh NOM [TAILLE_MIB]` (8192 par défaut) : `docker build`, `docker create`, puis `docker export \"$cid\" | sudo tar -x -C \"$dir\"`, `truncate -s` du fichier `dist/images/NOM.base.ext4` et `sudo mke2fs -t ext4 -d \"$dir\" -L rootfs \"$fichier\"` (les fichiers restent à root), `sudo chown` du fichier final. `fakeroot` à la place de `sudo` seulement si tu n'as pas sudo (non essayé ici). L'agent n'est pas encore dedans : c'est 9.3."
       ],
       "ou": [
@@ -143,7 +143,7 @@
           {
             "libelle": "`/etc/hosts` connaît localhost",
             "motif": "^hosts_ok=oui$",
-            "aide": "`/etc/hosts` est vide après l'export : la recette ne le réécrit pas."
+            "aide": "`/etc/hosts` est vide après l'export : écris-le dans build-image.sh après `tar -x`, pas dans un `RUN` du Dockerfile."
           },
           {
             "libelle": "Le fichier est creux (il occupe moins de 6 Gio)",
@@ -158,7 +158,7 @@
         "q": "`docker export` rend un arbre de fichiers : que lui manque-t-il pour démarrer dans Firecracker, et où la recette le réécrit-elle ?",
         "points": [
           "Pas de noyau ni d'init : le noyau vient de Firecracker, `systemd` est installé par la recette pour `install-agent.sh`.",
-          "`/etc/hosts` et `/etc/resolv.conf` sont des fichiers que Docker monte à l'exécution : l'export les laisse vides, la recette les réécrit.",
+          "`/etc/hosts` et `/etc/resolv.conf` sont des fichiers que Docker monte à l'exécution : l'export les laisse vides, `build-image.sh` réécrit `/etc/hosts` après l'extraction (un `RUN` du Dockerfile n'y survit pas).",
           "`mke2fs -d` copie le dossier sans le monter : les propriétaires viennent du `tar` extrait avec `sudo`."
         ]
       },

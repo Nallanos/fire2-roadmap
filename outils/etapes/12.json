@@ -891,12 +891,12 @@
      {
       "libelle": "le système de fichiers du checkpoint est propre",
       "motif": "^fsck=propre$",
-      "aide": "`fsck=erreurs` : le checkpoint a été pris sans geler ni vider les écritures. Reprends la tâche 12.5."
+      "aide": "Si la sortie dit `command not found`, le script n'est pas posé sur le worker d'essai : ajoute `fire2-thinpool-fsck` à la liste `loop` de `ansible/roles/fire2_worker/tasks/thinpool.yml` (il va dans `/usr/local/sbin`) puis relance `~/fire2-essai.sh`. Si la sortie dit `fsck=erreurs`, le checkpoint a été pris sans geler ni vider les écritures : reprends la tâche 12.5."
      },
      {
       "libelle": "après la suppression le checkpoint n'existe plus sur le worker",
       "motif": "^checkpoint=absent$",
-      "aide": "Le checkpoint est encore là : le worker a-t-il reçu `RemoveCheckpoint` ? La suppression est asynchrone (202), la boucle d'attente dure 30 s."
+      "aide": "Si la sortie dit `command not found`, le script n'est pas posé (voir le contrôle précédent). Sinon le checkpoint est encore là : le worker a-t-il reçu `RemoveCheckpoint` ? La suppression est asynchrone (202), la boucle d'attente dure 30 s."
      },
      {
       "libelle": "le pool a rendu les blocs du checkpoint",
