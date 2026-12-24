@@ -106,7 +106,7 @@
       "pas": [
         "Écris `rootfs/images/dev/Dockerfile` : `FROM ubuntu:24.04` épinglé par digest (relève-le avec `docker buildx imagetools inspect ubuntu:24.04`), puis `apt-get install --no-install-recommends` des paquets de `tools.txt`, plus `systemd` (`install-agent.sh` écrit sous `/etc/systemd/system`, non essayé sans) et `iproute2`, et `rm -rf /var/lib/apt/lists/*` à la fin.",
         "Installe Node par le tarball officiel : `ARG NODE_VERSION` et `ARG NODE_SHA256` (lus sur nodejs.org, version LTS en cours), `sha256sum -c`, extraction sous `/usr/local`, que le `PATH` fixe de l'agent contient.",
-        "Réécris dans la recette ce que `docker export` ne garde pas : `/etc/hosts` avec `127.0.0.1 localhost`, et `/etc/resolv.conf` seulement si l'étape 7 n'a pas confié son écriture à l'agent (relis ce qu'elle a décidé). Ajoute `echo dev > /etc/fire2-image` : 9.7 s'en sert pour voir, depuis la VM, sur quelle image elle a démarré.",
+        "Réécris dans la recette ce que `docker export` ne garde pas : `/etc/hosts` avec `127.0.0.1 localhost`, et rien pour `/etc/resolv.conf` : l'agent l'écrit à chaque démarrage et remplace un lien mort (tâche 7.5). Ajoute `echo dev > /etc/fire2-image` : 9.7 s'en sert pour voir, depuis la VM, sur quelle image elle a démarré.",
         "Écris `rootfs/build-image.sh NOM [TAILLE_MIB]` (8192 par défaut) : `docker build`, `docker create`, puis `docker export \"$cid\" | sudo tar -x -C \"$dir\"`, `truncate -s` du fichier `dist/images/NOM.base.ext4` et `sudo mke2fs -t ext4 -d \"$dir\" -L rootfs \"$fichier\"` (les fichiers restent à root), `sudo chown` du fichier final. `fakeroot` à la place de `sudo` seulement si tu n'as pas sudo (non essayé ici). L'agent n'est pas encore dedans : c'est 9.14."
       ],
       "ou": [
@@ -295,7 +295,7 @@
         "9.14"
       ],
       "notions": [
-        "thin",
+        "dmthin",
         "creux",
         "rootfs"
       ],
@@ -353,8 +353,8 @@
         "Un volume dm-thin alloue ses blocs à la première écriture ; `dmsetup status` d'un pool donne `blocs utilisés/total` pour les métadonnées puis pour les données.",
         "Si `df` dans la VM montre l'ancienne taille, quel fichier le worker a-t-il vraiment importé, et dans quel ordre as-tu copié, importé, créé la sandbox ?"
       ],
-      "exemple_sortie": "fire2-quest 9.3 ACDEF\n== outils dans la VM\noutil_ok=git\noutil_ok=curl\noutil_ok=node\noutil_ok=npm\noutil_ok=python3\noutil_ok=pip3\noutil_ok=cc\noutil_ok=make\noutil_ok=rg\noutil_ok=jq\noutil_ok=gh\nexit=0\n== disque vu par la VM\ndisque_mib=8061 libre_mib=4712\nexit=0\n== limite du disque\nalloue_dans_la_limite=oui\nhors_limite_refuse=oui\nexit=0\n== pool\n0 41943040 thin-pool 14 187/65536 41377/327680 - rw discard_passdown error_if_no_space\n== import répété\nunchanged\nsuppression http=204",
-      "exemple_rate": "fire2-quest 9.3 ACDEF\n== outils dans la VM\noutil_ok=curl\noutil_absent=git\noutil_absent=node\noutil_absent=npm\noutil_ok=python3\noutil_absent=pip3\noutil_absent=cc\noutil_absent=make\noutil_absent=rg\noutil_absent=jq\noutil_absent=gh\nexit=0\n== disque vu par la VM\ndisque_mib=247 libre_mib=121\nexit=0\n== limite du disque\nexit=0\n== pool\n0 41943040 thin-pool 14 120/65536 4377/327680 - rw discard_passdown error_if_no_space\n== import répété\nimported\nsuppression http=204"
+      "exemple_sortie": "fire2-quest 9.3 ACDEF\n== outils dans la VM\noutil_ok=git\noutil_ok=curl\noutil_ok=node\noutil_ok=npm\noutil_ok=python3\noutil_ok=pip3\noutil_ok=cc\noutil_ok=make\noutil_ok=rg\noutil_ok=jq\noutil_ok=gh\nexit=0\n== disque vu par la VM\ndisque_mib=8061 libre_mib=4712\nexit=0\n== limite du disque\nalloue_dans_la_limite=oui\nhors_limite_refuse=oui\nexit=0\n== pool\n0 41943040 thin-pool 14 187/65536 41377/327680 - rw discard_passdown error_if_no_space\n== import répété\nunchanged\nsuppression http=202",
+      "exemple_rate": "fire2-quest 9.3 ACDEF\n== outils dans la VM\noutil_ok=curl\noutil_absent=git\noutil_absent=node\noutil_absent=npm\noutil_ok=python3\noutil_absent=pip3\noutil_absent=cc\noutil_absent=make\noutil_absent=rg\noutil_absent=jq\noutil_absent=gh\nexit=0\n== disque vu par la VM\ndisque_mib=247 libre_mib=121\nexit=0\n== limite du disque\nexit=0\n== pool\n0 41943040 thin-pool 14 120/65536 4377/327680 - rw discard_passdown error_if_no_space\n== import répété\nimported\nsuppression http=202"
     },
     {
       "id": "9.4",
@@ -405,7 +405,7 @@
         "9.3"
       ],
       "notions": [
-        "thin",
+        "dmthin",
         "rootfs"
       ],
       "apres": "Le pool sait garder plusieurs images et `CreateVolume` snapshote celle qu'on lui nomme ; tout appelant, tests e2e compris, compile.",
@@ -491,7 +491,7 @@
         "9.4"
       ],
       "notions": [
-        "thin",
+        "dmthin",
         "rootfs"
       ],
       "apres": "Le pool du worker d'essai garde `minimal` et `dev`, chacune avec son ID de base.",
@@ -785,7 +785,7 @@
       "prediction": "Pour un invité de 1 Gio, de combien le pic de `memory.current` dépasse-t-il la mémoire de l'invité : moins de 34 Mio (la mesure à 256 Mio), à peu près autant, ou beaucoup plus ? Écris ton pari avant de mesurer.",
       "apres": "Tu sais si le noyau invité sait démarrer à 2 vCPU et 2 Gio, et de combien le cgroup dépasse la mémoire de l'invité à trois tailles.",
       "preuve": {
-        "commandes": "[ -n \"$FIRE2_SRC\" ] || { echo \"exporte FIRE2_SRC, le chemin du clone sur la machine KVM\"; exit 1; }\necho \"== arrêt du worker d'essai\"\nf2h 'systemctl stop fire2-worker'\necho \"== mesure\"\nf2h \"cd $FIRE2_SRC && set -a && . /opt/fire2/worker.env && set +a && export PATH=\\$PATH:/usr/local/go/bin && FIRE2_E2E_SIZES='1x256 2x1024 2x2048' go test -count=1 -tags jailer_e2e -run TestJailerBootAndMeasureSizes -v ./internal/packages/sandboxmgr 2>&1 | grep -E 'invite vcpu=|marge vcpu=|^(--- |ok|FAIL)|^go: |panic:|build failed'\"\necho \"== relance du worker\"\nf2h 'systemctl start fire2-worker'",
+        "commandes": "echo \"== arrêt du worker d'essai\"\nf2h 'systemctl stop fire2-worker'\necho \"== mesure\"\nf2h \"cd ${FIRE2_SRC:?exporte FIRE2_SRC, le chemin du clone sur la machine KVM} && set -a && . /opt/fire2/worker.env && set +a && export PATH=\\$PATH:/usr/local/go/bin && FIRE2_E2E_SIZES='1x256 2x1024 2x2048' go test -count=1 -tags jailer_e2e -run TestJailerBootAndMeasureSizes -v ./internal/packages/sandboxmgr 2>&1 | grep -E 'invite vcpu=|marge vcpu=|^(--- |ok|FAIL)|^go: |panic:|build failed'\"\necho \"== relance du worker\"\nf2h 'systemctl start fire2-worker'",
         "avant": "Le worker d'essai n'héberge aucune sandbox à garder : l'orchestrateur le déclare perdu après deux minutes de silence par défaut. Fais `export FIRE2_SRC=/chemin/du/clone` avant de coller : le chemin de ton clone de fire2 sur la machine KVM (`$PWD` si `FIRE2_HOTE=local`). Go est installé sur cette machine (`/usr/local/go/bin` supposé ; non vérifié ici) et `/opt/fire2/worker.env` (lignes `CLE=valeur`) est le fichier d'environnement du worker : vérifie que `bash -c '. /opt/fire2/worker.env'` passe.",
         "attendu": "Pour chaque taille une ligne `invite` (le noyau voit les cœurs et presque toute la mémoire) et une ligne `marge` sans `oom_kill`, puis la réussite du test.",
         "controles": [
@@ -876,7 +876,7 @@
         "9.8"
       ],
       "notions": [
-        "empreinte",
+        "empreinte_sandbox",
         "cgroup"
       ],
       "apres": "La formule d'empreinte vit en un seul endroit, et l'API accepte des tailles jusqu'à la borne mesurée.",
@@ -975,7 +975,7 @@
         "9.9"
       ],
       "notions": [
-        "empreinte",
+        "empreinte_sandbox",
         "cgroup"
       ],
       "apres": "Le worker compte ce que chaque sandbox coûte en cœurs et en mémoire, refuse celle qui dépasse son budget, même après un redémarrage, et le client reçoit ce refus tout de suite en `503`.",
@@ -1081,7 +1081,7 @@
       ],
       "option": true,
       "notions": [
-        "empreinte"
+        "empreinte_sandbox"
       ],
       "apres": "Une demande de taille grande n'atterrit que sur un worker qui la tient, et la base garde la somme des tailles, pas leur nombre.",
       "preuve": {
@@ -1172,7 +1172,7 @@
       ],
       "option": true,
       "notions": [
-        "empreinte"
+        "empreinte_sandbox"
       ],
       "apres": "Le client sait si sa demande est trop grande pour le parc (ne réessaie pas) ou si le parc est plein (réessaie), et le message dit quelle taille aurait passé.",
       "preuve": {
@@ -1261,13 +1261,13 @@
       ],
       "notions": [
         "cgroup",
-        "empreinte"
+        "empreinte_sandbox"
       ],
       "prediction": "Combien de secondes pour `npm install` d'Express (28 dépendances et 16 de dev) sur 2 vCPU : moins de 20, entre 20 et 60, ou plus ?",
       "demo": "Une sandbox de 2 vCPU et 1 Gio, sur l'image dev et avec Internet, clone Express v5.3.0, installe ses dépendances et passe `npm test` ; la VM voit 2 cœurs et 1 Gio, le cgroup ne tue rien, et l'hôte ne garde aucun reste.",
       "apres": "Une sandbox de 2 vCPU et 1 Gio fait le travail d'un agent de dev sur un vrai dépôt, sans que l'image, la taille ou la marge de mémoire s'en mêle.",
       "preuve": {
-        "commandes": "export F2_DELAI=230\nf2 inv avant >/dev/null\nid=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"network\":\"internet\",\"vcpu_count\":2,\"mem_size_mib\":1024,\"ttl\":900}')\necho \"== la VM\"\nf2 run \"$id\" 'm=$(( $(grep MemTotal /proc/meminfo | tr -dc 0-9) / 1024 )); [ \"$(nproc)\" = 2 ] && [ \"$m\" -ge 900 ] && [ \"$m\" -le 1024 ] && echo \"invite_2cpu_1gio=oui\"; node --version'\necho \"== clone\"\nf2 run \"$id\" 'cd /home/user && git clone --quiet --depth 1 --branch v5.3.0 https://github.com/expressjs/express express && [ \"$(git -C express rev-parse HEAD)\" = cf6722bf89a86905281d9160b6482e08166b5ef0 ] && echo \"clone_ok=oui\"'\necho \"== npm install\"\nf2 ms f2 run \"$id\" 'cd /home/user/express && npm install --no-audit --no-fund >/home/user/install.log 2>&1; c=$?; echo \"install_exit=$c\"; tail -n 1 /home/user/install.log'\necho \"== npm test\"\nf2 run \"$id\" 'cd /home/user/express && npm test >/home/user/test.log 2>&1; c=$?; echo \"tests_exit=$c\"; grep -E \"^ +[0-9]+ passing\" /home/user/test.log'\necho \"== côté hôte\"\nf2h \"grep oom_kill /sys/fs/cgroup/fire2/$id/memory.events\"\nf2 clean\nsleep 5\nf2 inv apres | tail -n 1",
+        "commandes": "export F2_DELAI=230\nf2 inv avant >/dev/null\nid=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"network\":\"internet\",\"vcpu_count\":2,\"mem_size_mib\":1024,\"ttl\":900}')\necho \"== la VM\"\nf2 run \"$id\" 'm=$(( $(grep MemTotal /proc/meminfo | tr -dc 0-9) / 1024 )); [ \"$(nproc)\" = 2 ] && [ \"$m\" -ge 900 ] && [ \"$m\" -le 1024 ] && echo \"invite_2cpu_1gio=oui\"; node --version'\necho \"== clone\"\nf2 run \"$id\" 'cd /home/user && git clone --quiet --depth 1 --branch v5.3.0 https://github.com/expressjs/express express && [ \"$(git -C express rev-parse HEAD)\" = cf6722bf89a86905281d9160b6482e08166b5ef0 ] && echo \"clone_ok=oui\"'\necho \"== npm install\"\nf2 ms f2 run \"$id\" 'cd /home/user/express && npm install --no-audit --no-fund >/home/user/install.log 2>&1; c=$?; echo \"install_exit=$c\"; tail -n 1 /home/user/install.log'\necho \"== npm test\"\nf2 run \"$id\" 'cd /home/user/express && npm test >/home/user/test.log 2>&1; c=$?; echo \"tests_exit=$c\"; grep -E \"^ +[0-9]+ passing\" /home/user/test.log'\necho \"== côté hôte\"\nf2h \"grep oom_kill /sys/fs/cgroup/fire2/$id/memory.events\"\nf2 clean\nf2 inv apres | tail -n 1",
         "avant": "Le worker d'essai a le réseau (étape 7), les images de 9.7, un budget d'au moins 2 vCPU et 1472 Mio, et le cgroup parent par défaut `fire2` (sinon adapte le chemin de `memory.events` : il vaut `<racine cgroup>/<cgroup parent>/<id>`, lu dans `shim/jail.go:49`, et l'id est celui de l'API).",
         "attendu": "La VM voit 2 cœurs et 1 Gio, le clone vaut le commit attendu, `npm install` et `npm test` sortent à 0 avec plusieurs centaines de tests passés, `oom_kill` reste à 0, et l'hôte ne garde aucun reste (`residu=0`).",
         "controles": [
@@ -1321,15 +1321,11 @@
         "`npm ci` exige un `package-lock.json` ; le `.npmrc` d'Express pose `package-lock=false`.",
         "Si la VM ne voit qu'un cœur ou 256 Mio, à quel endroit la taille demandée se perd-elle : API, ligne en base, gRPC, `CreateInput` ou configuration de la VM ?"
       ],
-      "exemple_sortie": "fire2-quest 9.13 ACDEF\n== la VM\ninvite_2cpu_1gio=oui\nv22.12.0\nexit=0\n== clone\nclone_ok=oui\nexit=0\n== npm install\ninstall_exit=0\nadded 87 packages in 19s\nexit=0\nms=24310\n== npm test\ntests_exit=0\n  1203 passing (9s)\nexit=0\n== côté hôte\noom_kill 0\nsuppression http=204\nresidu=0",
-      "exemple_rate": "fire2-quest 9.13 ACDEF\n== la VM\nv22.12.0\nexit=0\n== clone\nclone_ok=oui\nexit=0\n== npm install\ninstall_exit=137\nKilled\nexit=0\nms=61020\n== npm test\ntests_exit=1\nexit=0\n== côté hôte\noom_kill 4\nsuppression http=204\nresidu=0"
+      "exemple_sortie": "fire2-quest 9.13 ACDEF\n== la VM\ninvite_2cpu_1gio=oui\nv22.12.0\nexit=0\n== clone\nclone_ok=oui\nexit=0\n== npm install\ninstall_exit=0\nadded 87 packages in 19s\nexit=0\nms=24310\n== npm test\ntests_exit=0\n  1203 passing (9s)\nexit=0\n== côté hôte\noom_kill 0\nsuppression http=202\nresidu=0",
+      "exemple_rate": "fire2-quest 9.13 ACDEF\n== la VM\nv22.12.0\nexit=0\n== clone\nclone_ok=oui\nexit=0\n== npm install\ninstall_exit=137\nKilled\nexit=0\nms=61020\n== npm test\ntests_exit=1\nexit=0\n== côté hôte\noom_kill 4\nsuppression http=202\nresidu=0"
     }
   ],
   "notions": {
-    "rootfs": {
-      "titre": "Image disque racine (rootfs)",
-      "texte": "Le fichier ext4 qui devient le disque `/` de la VM. fire2 en importe un par image dans le pool dm-thin, et chaque sandbox démarre sur un snapshot de ce volume."
-    },
     "debugfs": {
       "titre": "debugfs",
       "texte": "Outil de e2fsprogs qui lit et écrit un fichier ext4 sans le monter et sans être root. `debugfs -R \"stat /usr/bin/git\" image.ext4` dit si le chemin existe et de quel type il est.",
@@ -1340,24 +1336,20 @@
       "texte": "Le format des images Docker. `docker export` en tire l'arbre de fichiers seul, sans noyau et sans init, avec un `/etc/hosts` et un `/etc/resolv.conf` vides."
     },
     "creux": {
-      "titre": "Fichier creux",
-      "texte": "Un fichier dont les zones de zéros n'occupent pas de place sur le disque. `ls -l` donne la taille annoncée, `du` la taille réellement occupée."
-    },
-    "thin": {
-      "titre": "Volume dm-thin",
-      "texte": "Disque virtuel du noyau dont les blocs ne sont alloués qu'à la première écriture. Un snapshot partage les blocs de sa base jusqu'à ce que la VM les modifie.",
-      "lien": "https://docs.kernel.org/admin-guide/device-mapper/thin-provisioning.html"
+      "titre": "Fichier creux (sparse)",
+      "texte": "Un fichier dont les plages jamais écrites n'occupent pas de place sur le disque. `ls -l` donne la taille apparente et `du` la place réellement prise. Un trou se lit comme des zéros.",
+      "lien": "https://man7.org/linux/man-pages/man2/lseek.2.html"
     },
     "cgroup": {
       "titre": "cgroup (groupe de contrôle)",
-      "texte": "Mécanisme du noyau qui limite un groupe de processus. fire2 pose `memory.max` à la mémoire de l'invité plus une marge : au-delà, le noyau tue des processus de la VM.",
+      "texte": "Mécanisme du noyau qui regroupe des processus pour les mesurer, les limiter et les tuer en bloc. fire2 pose `memory.max` à la mémoire de l'invité plus une marge : au-delà, le noyau tue des processus de la VM. Chaque VM a le sien : s'il est vide, plus rien de la VM ne tourne.",
       "lien": "https://docs.kernel.org/admin-guide/cgroup-v2.html"
     },
     "vcpu": {
       "titre": "vCPU",
       "texte": "Un cœur de processeur virtuel : un thread de l'hôte qui exécute le code de l'invité. Firecracker en démarre autant que `vcpu_count`."
     },
-    "empreinte": {
+    "empreinte_sandbox": {
       "titre": "Empreinte d'une sandbox",
       "texte": "Ce qu'une sandbox coûte à la machine : ses vCPU, et sa mémoire invitée plus la marge du cgroup. La capacité d'un worker se compte en empreintes, pas en nombre de sandboxes."
     }

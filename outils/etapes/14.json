@@ -103,14 +103,14 @@
    "minutes": 120,
    "piece": "m.clone",
    "seul": true,
-   "but": "Les fichiers d'un snapshot de l'étape 13 (mémoire, état, volume figé) survivent à la suppression de la sandbox d'origine. Pour chacun, le propriétaire et le mode sont décidés dans `docs/clones.md`, avec la raison, et un test les relit.",
+   "but": "Les fichiers d'un snapshot de l'étape 13 (mémoire, état, volume figé, marque de pause) survivent à la suppression de la sandbox d'origine. Pour chacun, le propriétaire et le mode sont décidés dans `docs/clones.md`, avec la raison, et un test les relit.",
    "pourquoi": "13.4 donne les fichiers de pause à l'uid de la VM, et la suppression de la sandbox les efface (13.7). `UIDPool.Acquire` rend le plus petit uid libre (`internal/packages/runtime/jail.go:192`) : un uid libéré va à la VM suivante. Un snapshot gardé pour des clones qui resterait au nom de l'origine serait donc à la portée d'une VM sans rapport (déduction, non essayée ici).",
    "pas": [
     "Relis `Resume` écrit en 13.8 et l'assistant de 13.4 qui place les fichiers de pause. Note où ils vivent, qui les possède, et ce qui les supprime.",
     "Écris `TestCloneDroits` d'abord, dans `internal/packages/sandboxmgr/clone_e2e_test.go` (nouveau fichier, première ligne `//go:build jailer_e2e`) : il met une VM en pause, en fait un snapshot gardé par une opération que tu écris (nom libre), supprime la sandbox d'origine, puis relit le snapshot. Il est rouge tant que la suppression emporte les fichiers (`removeJail` fait un `RemoveAll`).",
-    "Avant d'écrire le chargement d'un clone, réponds par écrit dans `docs/clones.md`, section `Fichier mémoire partagé`, aux huit questions de `recherche/31-firecracker-snapshots.md` §13.3 : droits sur un fichier lu par plusieurs uid, lien dur, copie ou reflink, système de fichiers de la base des jails (`firecracker_jailer_chroot_base` dans Ansible ; `findmnt -T <ce dossier> -o FSTYPE,OPTIONS`), pages en cache partagées, qui supprime l'origine, backend Uffd. Cette page est la trace de la tâche, et le choix est le tien.",
-    "Pour chaque fichier du snapshot (état, mémoire, volume figé de 12.4), écris dans `docs/clones.md`, section `Droits d'un snapshot` : qui le possède aujourd'hui, et qui devrait le posséder si l'origine est supprimée puis son uid réutilisé par une autre VM. L'opération qui garde le snapshot garde aussi le volume figé de 12.4 (`Manager.Checkpoint`, 12.5) : écris dans la section `Volume du snapshot` à quel moment il doit être figé par rapport à la mémoire, et ce que lirait un clone si le disque avait bougé depuis. Le test relit que ce volume figé existe encore après la suppression de l'origine.",
-    "Fais lire au test les propriétaires et les modes avec `stat`, puis fais-lui tenter une écriture dans la mémoire du snapshot depuis un processus lancé sous l'uid de l'origine. Il imprime ensuite, par `t.Logf`, les lignes de la preuve, chacune calculée."
+    "Avant d'écrire le chargement d'un clone, réponds par écrit dans `docs/clones.md`, section `Fichier mémoire partagé`, aux huit questions de `recherche/31-firecracker-snapshots.md`, section `13.3 Question pour l'auteur` seulement (de ce titre jusqu'au titre `## 14`) : n'ouvre pas le reste de ce fichier, qui contient des réponses que tu dois trouver toi-même. Les questions portent sur : droits sur un fichier lu par plusieurs uid, lien dur, copie ou reflink, système de fichiers de la base des jails (`firecracker_jailer_chroot_base` dans Ansible ; `findmnt -T <ce dossier> -o FSTYPE,OPTIONS`), pages en cache partagées, qui supprime l'origine, backend Uffd. Cette page est la trace de la tâche, et le choix est le tien. Écris-y aussi, section `Dossier des snapshots gardés`, le chemin exact où ils vivent. Recommandation : `<FIRECRACKER_SANDBOX_DIR>/snapshots/<id du snapshot>/`, car `ListSandboxDirs` (`runtime/reconcile.go:44`) ne retient que les dossiers dont le nom est un UUID : ni `Recover` ni `reconcileDisk` ne prennent `snapshots` pour une sandbox à supprimer. Choisis un autre dossier seulement si tu peux dire pourquoi, et écris-le alors en entier : 15.14 compte les fichiers du dossier des sandboxes, et te dit d'y ajouter le tien s'il est ailleurs.",
+    "Pour chaque fichier du snapshot (état, mémoire, volume figé de 12.4, et la marque de pause de 13.3 : sans elle, le clone n'a plus les faits de 14.4 à comparer à ceux de l'hôte), écris dans `docs/clones.md`, section `Droits d'un snapshot` : qui le possède aujourd'hui, et qui devrait le posséder si l'origine est supprimée puis son uid réutilisé par une autre VM. L'opération qui garde le snapshot garde aussi le volume figé de 12.4 (`Manager.Checkpoint`, 12.5) : écris dans la section `Volume du snapshot` à quel moment il doit être figé par rapport à la mémoire, et ce que lirait un clone si le disque avait bougé depuis. Le test relit que ce volume figé et la marque existent encore après la suppression de l'origine.",
+    "Fais lire au test les propriétaires et les modes avec `stat`, puis fais-lui tenter une écriture dans la mémoire du snapshot depuis un processus lancé sous l'uid de l'origine. Il imprime ensuite, par `t.Logf`, les lignes de la preuve, chacune calculée ; `snapshot_survit_a_origine=oui` n'est imprimée que si les fichiers existent encore, sous le dossier écrit dans `docs/clones.md`, après la suppression de l'origine."
    ],
    "ou": [
     {
@@ -198,7 +198,7 @@
     "Écris `TestCloneUid` d'abord, dans `clone_e2e_test.go` (créé en 14.3) : il garde un snapshot par l'opération de 14.3, attend 20 secondes (un snapshot trop frais ne prouve rien sur l'heure), demande un clone sous un nouvel identifiant de sandbox, affiche l'uid de l'origine et celui du clone, lance un `exec` dans le clone et compare son `date +%s` à l'heure de l'hôte. Il est rouge.",
     "Lance-le tel quel et relève chaque refus dans l'ordre où il apparaît, avec l'objet en cause, son propriétaire et son mode. Colle la liste dans `docs/clones.md`, section `Refus d'un clone`, avec pour chacun la raison du refus.",
     "Corrige un refus à la fois et relance. Le réseau du clone vient du chemin d'une création normale (étape 6) ; lis le propriétaire du tap dans le netns, avec `ip netns exec fire2-<slot> cat /sys/class/net/tap0/owner` (un `/sys` lu depuis l'hôte montre le netns de l'hôte).",
-    "Fais passer le clone par ce que `Resume` fait déjà, sans le copier : le client de 13.6 avec ses délais (un Firecracker qui ne répond pas se tue et se recrée, il ne se réessaie pas), la version de Firecracker que 13.3 écrit avec la pause (une version différente refuse le clone avant tout démarrage) et l'appel de remise à l'heure de 13.11. Pas de fichier de métriques dans le jail du clone : le défaut 6416 de Firecracker, encore ouvert, bloque le processus quand ce fichier atteint `RLIMIT_FSIZE`.",
+    "Fais passer le clone par ce que `Resume` fait déjà, sans le copier : le client de 13.6 avec ses délais (un Firecracker qui ne répond pas se tue et se recrée, il ne se réessaie pas), la comparaison de 13.8 entre les faits de la marque de 13.3 (dont la version de Firecracker) et ceux de l'hôte (un écart refuse le clone avant tout démarrage) et l'appel de remise à l'heure de 13.11. Pas de fichier de métriques dans le jail du clone : le défaut 6416 de Firecracker, encore ouvert, bloque le processus quand ce fichier atteint `RLIMIT_FSIZE`.",
     "Fais répondre un `exec` au clone, note dans `docs/clones.md`, dans l'ordre, ce qui lui manquait, et fais imprimer au test les lignes de la preuve : `uid_origine=` et `uid_clone=`, `uids_differents=oui`, `proprietaires_alignes=oui` (lus avec `stat` et dans le netns), `exec_clone=ok`, et l'écart d'heure en une seule ligne, dans cet ordre : `horloge_clone_ecart_s=N age_snapshot_s=M` (N en secondes, signé : heure du clone moins heure de l'hôte ; M : âge du snapshot)."
    ],
    "ou": [
@@ -300,12 +300,12 @@
    "piece": "m.clone",
    "seul": true,
    "but": "Deux clones du même snapshot tournent en même temps, avec la même adresse IP, la même MAC (l'adresse de la carte réseau virtuelle) et le même nom de tap, chacun dans son netns et sur son propre volume. Une connexion sortante de chacun arrive à l'hôte avec une adresse source différente, et un fichier écrit dans un clone n'apparaît pas dans l'autre.",
-   "pourquoi": "Un snapshot garde le nom du tap, la MAC (adresse matérielle de la carte) et, dans la mémoire du noyau invité, l'adresse IP. Le schéma de l'étape 6 (même IP, même MAC, même nom de tap partout, un netns par VM) a été choisi pour ce cas, et 7.3 pose dans chaque netns `internet` une traduction d'adresse vers `vpeer`. Rien n'a encore fait sortir deux VM nées du même état : si le chemin du clone (14.4) saute ces règles, l'hôte ne voit aucune source, ou la même pour les deux. Au commit épinglé le netns est créé par le shim (`internal/packages/shim/server.go:198`). 12.4 rouvre un checkpoint, mais personne n'a encore écrit dans deux copies vivantes en même temps.",
+   "pourquoi": "Un snapshot garde le nom du tap, la MAC (adresse matérielle de la carte) et, dans la mémoire du noyau invité, l'adresse IP. Le schéma de l'étape 6 (même IP, même MAC, même nom de tap partout, un netns par VM) a été choisi pour ce cas, et 7.9 pose dans chaque netns `internet` une traduction d'adresse vers `vpeer`. Rien n'a encore fait sortir deux VM nées du même état : si le chemin du clone (14.4) saute ces règles, l'hôte ne voit aucune source, ou la même pour les deux. Au commit épinglé le netns est créé par le shim (`internal/packages/shim/server.go:198`). 12.4 rouvre un checkpoint, mais personne n'a encore écrit dans deux copies vivantes en même temps.",
    "pas": [
     "Écris `TestCloneDeux` d'abord : deux clones du même snapshot, l'un derrière l'autre sans attendre. Il lit dans chacun l'adresse de `eth0`, sa MAC et le nom de l'interface, écrit un fichier marqueur au nom du clone (avec un `sync`) et cherche celui de l'autre, qui doit être absent. Il ouvre aussi depuis chacun une connexion TCP vers `FIRE2_E2E_SORTIE` (`1.1.1.1:80` par défaut) : une seule, que le serveur réponde ou non.",
     "Provoque d'abord un cas qui doit échouer : donne volontairement le même netns à deux clones (par exemple en réutilisant l'identifiant du premier). Note le premier message d'erreur et le composant qui le produit.",
     "Donne ensuite à chaque clone son netns par le chemin de l'étape 6, et vérifie que `readlink /proc/<pid>/ns/net` diffère pour deux processus de ces VM.",
-    "Sur l'hôte, lis `/proc/net/nf_conntrack` (ou `conntrack -L` si le procfs manque) et compte les adresses sources d'origine distinctes des deux connexions vers `FIRE2_E2E_SORTIE`. Si le chemin du clone de 14.4 ne passe pas par la même mise en place réseau qu'une création `internet` (6.7, 7.3), tu lis 0 ou 1 : garde ce résultat rouge d'abord.",
+    "Sur l'hôte, lis `/proc/net/nf_conntrack` (ou `conntrack -L` si le procfs manque) et compte les adresses sources d'origine distinctes des deux connexions vers `FIRE2_E2E_SORTIE`. Si le chemin du clone de 14.4 ne passe pas par la même mise en place réseau qu'une création `internet` (6.8, 7.9), tu lis 0 ou 1 : garde ce résultat rouge d'abord.",
     "Fais passer chaque clone par la même mise en place réseau qu'une création normale en mode `internet`, puis relance : 2. Écris dans `docs/clones.md` ce que le chemin du clone n'appelait pas.",
     "Ajoute le contre-cas : depuis chaque clone, une connexion vers `169.254.169.254` est refusée (règles de l'étape 6)."
    ],
@@ -323,7 +323,7 @@
     {
      "nom": "firecracker docs/snapshotting/network-for-clones.md:110",
      "url": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/snapshotting/network-for-clones.md#L110",
-     "note": "la recette de Firecracker traduit l'adresse dans le netns du clone"
+     "note": "la section réseau de la page de Firecracker sur les clones"
     },
     {
      "nom": "internal/packages/sandboxmgr/jailer_e2e_test.go:179",
@@ -343,7 +343,7 @@
     "netns",
     "nat",
     "conntrack",
-    "thin"
+    "dmthin"
    ],
    "prediction": "Les deux clones ont la même IP. Quelle adresse source l'hôte verra-t-il pour chacun : la même, ou une autre ? Et où se fait le changement : dans le netns du clone, ou sur l'hôte ?",
    "apres": "Deux VM de même IP, MAC et nom de tap sortent en même temps sans se gêner, et l'hôte sait les distinguer.",
@@ -426,7 +426,7 @@
     {
      "nom": "firecracker docs/kernel-policy.md:126",
      "url": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/kernel-policy.md#L126",
-     "note": "options du noyau invité pour ACPI : `CONFIG_ACPI` et `CONFIG_PCI`"
+     "note": "la politique de noyau invité de Firecracker"
     },
     {
      "nom": "ansible/roles/fire2_worker/defaults/main.yml:47",
@@ -436,7 +436,7 @@
     {
      "nom": "firecracker resources/guest_configs/microvm-kernel-ci-x86_64-6.18.config:2512",
      "url": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/resources/guest_configs/microvm-kernel-ci-x86_64-6.18.config#L2512",
-     "note": "`CONFIG_VMGENID=y` dans la config 6.18 de la CI de Firecracker"
+     "note": "la config de noyau invité 6.18 de la CI de Firecracker"
     }
    ],
    "deps": [
@@ -575,7 +575,7 @@
    "pourquoi": "`cmd/agent/init_linux.go:72` lit `/etc/hostname` une seule fois, au démarrage de l'init : un clone, qui ne redémarre pas, garde le nom de l'origine. `defaultHostname` vaut `sandbox` pour toutes les VM (`cmd/agent/init.go:31`). Deux clones qui se déclarent le même nom et le même `machine_id` se confondent dans un journal ou dans un cache indexé par machine. Aucun fichier du dépôt ne parle de `machine-id` (recherche dans `rootfs`, `cmd`, `ansible` et `docs`) ; l'image de base est une Ubuntu extérieure au dépôt, donc non vérifié ici.",
    "pas": [
     "Écris `TestCloneIdentite` d'abord : il lance `tools/clones/sonde.sh` dans l'origine (avant le snapshot) et dans deux clones, et compare les lignes une à une.",
-    "Un clone ne repasse pas par `setupMachine` (`cmd/agent/init_linux.go`) : sa mémoire est restaurée, donc le nom reste celui de l'origine. Il faut un appel nouveau dans l'agent, sur le modèle de l'heure en 13.11 : appel dans `proto/agent/v1/agent.proto` et `make proto`, repli si l'agent répond `Unimplemented` (image ancienne), reconstruction de l'image (étape 9), redéploiement du worker, et appel par le worker juste après la restauration d'un clone. Décide d'où vient le nom pour qu'un journal de l'hôte le retrouve (jamais tiré au hasard par l'agent).",
+    "Un clone ne repasse pas par `setupMachine` (`cmd/agent/init_linux.go`) : sa mémoire est restaurée, donc le nom reste celui de l'origine. Il faut un appel nouveau dans l'agent, sur le modèle de l'heure en 13.11 : appel dans `proto/agent/v1/agent.proto` et `make proto`, repli si l'agent répond `Unimplemented` (image ancienne), reconstruction de l'image `dev` (`make image NAME=dev`, 9.14) puis réimport dans le pool (9.5, comme en 13.11), redéploiement du worker, et appel par le worker juste après la restauration d'un clone. Décide d'où vient le nom pour qu'un journal de l'hôte le retrouve (jamais tiré au hasard par l'agent).",
     "Lance la sonde sur l'image : si `machine_id` vaut `absent`, décide si le clone doit le créer ou si l'image doit l'avoir (recette de l'étape 9), et écris ce choix dans `docs/clones.md`. Le clone a son nom et son `machine_id` à lui dès sa première commande.",
     "Note ce qui reste identique sans réglage de ta part (`boot_id`), puis choisis : le documenter, ou masquer le fichier. Écris la raison dans `docs/clones.md`.",
     "Vérifie que le nom et le `machine_id` sont toujours là dans un second `exec`, puis après l'arrêt du processus de l'agent (l'init le relance)."
@@ -945,7 +945,7 @@
     "Prédis d'abord le p50 du clone et le p50 du démarrage à froid, mesurés de la demande jusqu'au premier `exec` réussi, sur ta machine. Écris les deux nombres dans `docs/mesures/clones.md` avant de lancer.",
     "Dans `cmd/fire2-bench`, ajoute `-clone`. Ce mode n'utilise pas l'API (le clone n'y arrive qu'à l'étape 15) et ne lit pas `API_HOST` : il construit le gestionnaire de sandboxes comme `cmd/firecracker-smoke/main.go` et appelle les mêmes fonctions que les tests de cette étape. Écris dans `docs/mesures/clones.md` lesquelles.",
     "Pour chaque essai : un démarrage à froid, puis un clone d'un snapshot gardé, chacun mesuré de la demande jusqu'au premier `exec` de `true` qui réussit ; supprime tout. Imprime `create_ms p50=… p95=… n=…` (la série à froid, même nom qu'à l'étape 2) puis `clone_ms p50=… p95=… n=…`.",
-    "Écris `docs/mesures/AAAA-MM-JJ-<commit>-clone.json` au format de l'étape 2 : `create_ms` et `clone_ms` sont des objets `{p50, p95, n, brut}`, avec `date`, `commit`, `dirty`, `echecs`, `machine`, le CPU (`/proc/cpuinfo`), le noyau de l'hôte et la version de Firecracker.",
+    "Écris `docs/mesures/AAAA-MM-JJ-<commit>-clone.json` au format de l'étape 2 : `create_ms` et `clone_ms` sont des objets `{p50, p95, n, brut}`, avec `date`, `commit`, `dirty`, `echecs`, `machine`, `go`, le CPU (`/proc/cpuinfo`), le noyau de l'hôte et la version de Firecracker.",
     "Lance trois séries à la suite, puis une de plus le lendemain, et note-les dans `docs/mesures/clones.md`. Si l'écart entre deux séries dépasse l'écart entre clone et démarrage à froid, n'en conclus rien : `internal/packages/sandboxmgr/CLAUDE.md` rapporte, sur une machine partagée, un écart mesuré (jailer contre sans jailer) qui variait de +24 à +160 ms d'une série à l'autre.",
     "Complète `docs/mesures/clones.md` : le tableau (p50, p95, n, machine, date, commit), la comparaison avec ta prédiction et une phrase sur ce que le clone apporte au-delà de la vitesse. Commite."
    ],
@@ -1123,41 +1123,13 @@
    "texte": "Un petit périphérique dont la valeur change quand une VM est restaurée. Un noyau Linux 5.18 ou plus, avec ACPI (6.10 avec DeviceTree), la lit et réamorce son générateur d'aléa.",
    "lien": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/snapshotting/random-for-clones.md"
   },
-  "uid": {
-   "titre": "uid",
-   "texte": "Numéro d'utilisateur Linux. Chaque VM de fire2 tourne sous le sien, et c'est lui qui décide quels fichiers elle peut ouvrir."
-  },
-  "thin": {
-   "titre": "Volume dm-thin",
-   "texte": "Un disque virtuel qui ne copie un bloc qu'à la première écriture. Une copie neuve ne coûte presque rien en place et partage les blocs de sa source."
-  },
-  "netns": {
-   "titre": "Espace réseau (netns)",
-   "texte": "Une pile réseau séparée, avec ses interfaces, ses routes et ses règles. Deux netns peuvent avoir chacun une interface du même nom et la même adresse."
-  },
-  "tap": {
-   "titre": "Interface tap",
-   "texte": "Une interface réseau virtuelle de l'hôte : Firecracker y lit et y écrit les paquets de la VM. Le snapshot en garde le nom."
-  },
-  "conntrack": {
-   "titre": "Suivi de connexions (conntrack)",
-   "texte": "La table où le noyau note chaque connexion qui le traverse, et l'adresse que la traduction d'adresses a mise à la place de la source. `/proc/net/nf_conntrack` la montre."
-  },
-  "nat": {
-   "titre": "Traduction d'adresses (NAT)",
-   "texte": "Le noyau remplace l'adresse source d'un paquet sortant par une autre. C'est ce qui permet à deux VM de même IP de sortir par la même machine."
-  },
   "horloge": {
    "titre": "Horloge murale",
    "texte": "L'heure que donne `date`. Un snapshot la garde telle qu'elle était : le temps passé en pause n'y est pas compté."
   },
-  "canari": {
-   "titre": "Canari",
-   "texte": "Un faux secret, inventé pour un essai, qu'on cherche dans des fichiers : si le canari y est, un vrai secret au même endroit y serait aussi."
-  },
   "percentile": {
-   "titre": "p50 et p95",
-   "texte": "p50 est la valeur du milieu d'une série de mesures, p95 celle sous laquelle tombent 95 mesures sur 100. Avec 10 mesures, p95 est presque le maximum."
+   "titre": "Percentile (p50, p95, p99)",
+   "texte": "p50 est la médiane : la moitié des mesures est en dessous. p95 est la valeur sous laquelle tombent 95 % des mesures. Avec 10 mesures, p95 est presque le maximum, et avec moins de 100 mesures un p99 ne veut rien dire."
   }
  }
 }

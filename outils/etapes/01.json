@@ -133,7 +133,7 @@
       ],
       "apres": "Un inconnu peut cloner fire2, lancer un scénario complet en une commande et lire ce qui manque avant d'essayer d'installer un worker.",
       "preuve": {
-        "commandes": "echo \"== README\"\necho \"lignes_perimees=$(grep -ciE 'minimal alpine|Go 1\\.23' README.md)\"\nsec() { awk -v t=\"$1\" '$0 ~ \"^## \" t {f=1; next} /^## / {f=0} f' README.md; }\nn=0; for m in network snapshot streaming xsave; do sec Limits | grep -qi \"$m\" && n=$((n+1)); done; echo \"limites_dites=$n\"\nn=0; for m in '/dev/kvm' jailer 'cgroup v2' x86_64 xsave; do sec Prerequisites | grep -qiF -- \"$m\" && n=$((n+1)); done; sec Prerequisites | grep -qiw root && n=$((n+1)); echo \"prerequis_dits=$n\"\necho \"commande_en_tete=$(sec 'Running it' | grep -m1 -E '^[[:space:]]*(\\$ )?(go|make|docker|export|cp|git) ' | grep -c 'TestA1_WorkerCrashesAndComesBack')\"\necho \"== première commande du README\"\ngo test -count=1 -v -tags integration -run 'TestA1_WorkerCrashesAndComesBack$' ./test/divergence/ 2>&1 | grep -E '^(--- (PASS|FAIL|SKIP)|ok|FAIL)'",
+        "commandes": "echo \"== README\"\necho \"lignes_perimees=$(grep -ciE 'minimal alpine|Go 1\\.23' README.md)\"\nsec() { awk -v t=\"$1\" '$0 ~ \"^## \" t {f=1; next} /^## / {f=0} f' README.md; }\nn=0; for m in network snapshot streaming xsave; do sec Limits | grep -qi \"$m\" && n=$((n+1)); done; echo \"limites_dites=$n\"\nn=0; for m in '/dev/kvm' jailer 'cgroup v2' x86_64 xsave; do sec Prerequisites | grep -qiF -- \"$m\" && n=$((n+1)); done; sec Prerequisites | grep -qiw root && n=$((n+1)); echo \"prerequis_dits=$n\"\necho \"commande_en_tete=$(sec 'Running it' | grep -m1 -E '^[[:space:]]*(\\$ )?(go|make|docker|export|cp|git) ' | grep -c 'TestA1_WorkerCrashesAndComesBack')\"\necho \"== première commande go test du README, lancée telle quelle (avec -count=1 -v)\"\ncmd=$(sec 'Running it' | grep -m1 -E '^[[:space:]]*(\\$ )?go test ' | sed -E 's/^[[:space:]]*(\\$ )?//'); bash -c \"${cmd/go test/go test -count=1 -v}\" 2>&1 | grep -E '^(--- (PASS|FAIL|SKIP)|ok|FAIL)'",
         "avant": "Docker doit tourner.",
         "attendu": "Le README n'a plus les deux erreurs d'état, ses sections `Limits` et `Prerequisites` contiennent les mots attendus (dont `xsave`), et le scénario A1 passe.",
         "controles": [
@@ -185,12 +185,12 @@
       "titre": "Faire refuser `make` sans hôte explicite",
       "minutes": 90,
       "piece": "f.docs",
-      "but": "Un `make` sans `API_HOST` refuse au lieu de viser la production, `fire2-mcp` sans `FIRE2_API_URL` s'arrête en nommant la variable, et `outils/f2.sh` garde son refus de la production.",
+      "but": "Un `make` sans `API_HOST` refuse au lieu de viser la production, `fire2-mcp` sans `FIRE2_API_URL` s'arrête en nommant la variable, et `f2` garde son refus de la production (par `PROD_API_HOST` dans ton `.env`).",
       "pourquoi": "`make sandbox-list`, `sandbox-wipe` et `ansible-smoke` visent `PROD_API_HOST` tant qu'on ne passe pas `API_HOST` (`make/sandbox.mk:17-18`), `cmd/mcp` retombe sur une URL réelle (`cmd/mcp/main.go:26`) et `firecracker-smoke` sur une IP réelle (`Makefile:140`). Une valeur oubliée doit échouer au lieu de retomber sur la production.",
       "pas": [
-        "Dans `make/sandbox.mk:17-22`, supprime `PROD_API_HOST` et le `ifeq`, laisse `API_HOST` vide par défaut. Garde `$(SANDBOX_LOG_DIR)/token-local` pour `localhost:*` et `127.0.0.1:*` (`$(filter localhost:% 127.0.0.1:%,$(API_HOST))`), car `f2.sh` lit ce nom (ligne 30) ; les autres hôtes écrivent dans `token-remote`. Ajoute une cible `sandbox-check-host` (`test -n \"$(API_HOST)\"`, message qui nomme `API_HOST`) et fais-en une dépendance de `sandbox-token`, que toutes les cibles `curl` appellent déjà.",
+        "Dans `make/sandbox.mk:17-22`, supprime `PROD_API_HOST` et le `ifeq`, laisse `API_HOST` vide par défaut. Garde `$(SANDBOX_LOG_DIR)/token-local` pour `localhost:*` et `127.0.0.1:*` (`$(filter localhost:% 127.0.0.1:%,$(API_HOST))`), car `f2` lit ce nom ; les autres hôtes écrivent dans `token-remote`. Ajoute une cible `sandbox-check-host` (`test -n \"$(API_HOST)\"`, message qui nomme `API_HOST`) et fais-en une dépendance de `sandbox-token`, que toutes les cibles `curl` appellent déjà.",
         "Dans `sandbox-token` (`make/sandbox.mk:62-77`), garde `PROD_TOKEN` (il est dans ton `.env`) : pour un hôte `localhost:*` ou `127.0.0.1:*`, `cmd/devtoken` comme aujourd'hui ; pour tout autre hôte, écris `PROD_TOKEN` dans le fichier de jeton, ou échoue en le nommant. Mets à jour le commentaire de la ligne 62 (`.gitignore` ignore déjà `.sandbox/`). Même garde pour `FC_HOST` (`Makefile:140`) dans `firecracker-smoke`.",
-        "`outils/f2.sh` (dépôt de la feuille de route, ligne 24) lit `PROD_API_HOST` dans `make/sandbox.mk` pour refuser la production : une fois la variable supprimée, ce refus disparaît sans bruit. Mets `PROD_API_HOST=<adresse>` dans ton `.env` (non suivi) et change la ligne en `prod=${PROD_API_HOST:-$(sed -n 's/^PROD_API_HOST *= *//p' .env 2>/dev/null)}`.",
+        "`outils/f2.sh` (dépôt de la feuille de route) lit `PROD_API_HOST` dans ton terminal, puis dans `.env`, puis dans `make/sandbox.mk`, pour refuser la production : une fois la variable supprimée du Makefile, seules les deux premières sources restent. Mets `PROD_API_HOST=<adresse>` dans ton `.env` (non suivi) : `f2.sh` n'a rien à changer.",
         "Dans `cmd/mcp/main.go`, supprime `defaultAPIURL` (`:26`, utilisé `:37`) : sans `FIRE2_API_URL`, le serveur quitte avec un message qui nomme la variable, avant de chercher un jeton. Mets à jour le commentaire de tête et `README.md:123`.",
         "Lance la preuve : le faux `curl` empêche toute requête réelle, même si ton correctif manque."
       ],
@@ -231,7 +231,7 @@
           {
             "libelle": "`f2` refuse toujours l'hôte de production",
             "motif": "^f2_garde=[1-9]",
-            "aide": "La ligne 24 de `f2.sh` doit lire `PROD_API_HOST` dans l'environnement, puis dans `.env`."
+            "aide": "`f2` lit `PROD_API_HOST` dans l'environnement du terminal, puis dans `.env`, puis dans `make/sandbox.mk` : la preuve la pose dans l'environnement, donc `f2.sh` a changé ou n'est pas à `../fire2-roadmap/outils/`."
           },
           {
             "libelle": "`fire2-mcp` sans URL s'arrête en nommant `FIRE2_API_URL`",
@@ -249,7 +249,7 @@
         ]
       },
       "indices": [
-        "`make/sandbox.mk:12-24` et `:62-77`, `outils/f2.sh:24`",
+        "`make/sandbox.mk:12-24` et `:62-77`, la fonction `_f2_prod` de `outils/f2.sh`",
         "`make` lit les variables de la ligne de commande avant celles du fichier ; `?=` n'affecte que si la variable est absente",
         "Que devient le refus de `f2` si la variable qu'il lit disparaît du Makefile ?"
       ],
@@ -404,7 +404,7 @@
       "prediction": "Combien de paquets afficheront une ligne `ok` dans le journal du premier run vert ? Écris ton chiffre (entre 8 et 16) avant de regarder.",
       "apres": "Chaque PR de fire2 est compilée, vérifiée et testée par une machine qui n'est pas la tienne, passe au rouge quand un test casse, et `main` porte le workflow.",
       "preuve": {
-        "commandes": "echo \"== runs de la branche d'essai\"\nc=$(gh run list --workflow ci.yml --branch ci-essai --limit 10 --json conclusion --jq '.[].conclusion')\necho \"rouge=$(echo \"$c\" | grep -c '^failure$') vert=$(echo \"$c\" | grep -c '^success$')\"\ngh run list --workflow ci.yml --branch ci-essai --limit 10 --json conclusion --jq '[.[].conclusion] | reverse | index(\"failure\") as $f | rindex(\"success\") as $s | \"rouge_puis_vert=\" + (if $f != null and $s != null and $f < $s then \"oui\" else \"non\" end)'\nr=$(gh run list --workflow ci.yml --branch ci-essai --status failure --limit 10 --json databaseId --jq '.[].databaseId' | while read i; do gh run view \"$i\" --log 2>&1 | grep -q -- '--- FAIL: TestCIEssai' && echo $i; done | head -1)\necho \"rouge_cause_test_essai=$([ -n \"$r\" ] && echo oui || echo non)\"\necho \"== paquets testés dans le dernier run vert\"\nid=$(gh run list --workflow ci.yml --branch ci-essai --status success --limit 1 --json databaseId --jq '.[0].databaseId')\necho \"paquets_ok=$(gh run view \"$id\" --log 2>&1 | grep -E '[[:space:]]ok[[:space:]]+github/nallanos/fire2/' | sort -u | wc -l)\"\necho \"== vet avec tags\"\ngh run view \"$id\" --log 2>&1 | grep -oE 'go vet -tags [a-z_,]+' | grep -oE 'integration|jailer_e2e' | sort -u | sed 's/^/vet_tag=/'\necho \"== ci.yml sur main\"\necho \"ci_sur_main=$(gh api 'repos/{owner}/{repo}/contents/.github/workflows/ci.yml?ref=main' --jq .path 2>/dev/null | grep -c '^\\.github/workflows/ci\\.yml$')\"",
+        "commandes": "echo \"== runs de la branche d'essai\"\nc=$(gh run list --workflow ci.yml --branch ci-essai --limit 10 --json conclusion --jq '.[].conclusion')\necho \"rouge=$(echo \"$c\" | grep -c '^failure$') vert=$(echo \"$c\" | grep -c '^success$')\"\ngh run list --workflow ci.yml --branch ci-essai --limit 10 --json conclusion --jq '[.[].conclusion] | reverse | index(\"failure\") as $f | rindex(\"success\") as $s | \"rouge_puis_vert=\" + (if $f != null and $s != null and $f < $s then \"oui\" else \"non\" end)'\nr=$(gh run list --workflow ci.yml --branch ci-essai --status failure --limit 10 --json databaseId --jq '.[].databaseId' | while read i; do gh run view \"$i\" --log 2>&1 | grep -q -- '--- FAIL: TestCIEssai' && echo $i; done | head -1)\necho \"rouge_cause_test_essai=$([ -n \"$r\" ] && echo oui || echo non)\"\necho \"== paquets testés dans le dernier run vert\"\nid=$(gh run list --workflow ci.yml --branch ci-essai --status success --limit 1 --json databaseId --jq '.[0].databaseId')\necho \"paquets_ok=$(gh run view \"$id\" --log 2>&1 | grep -oE '[[:space:]]ok[[:space:]]+github/nallanos/fire2/[^[:space:]]+' | awk '{print $2}' | sort -u | wc -l)\"\necho \"== vet avec tags\"\ngh run view \"$id\" --log 2>&1 | grep -oE 'go vet -tags [a-z0-9_,]+' | grep -oE 'integration|jailer_e2e' | sort -u | sed 's/^/vet_tag=/'\necho \"== ci.yml sur main\"\necho \"ci_sur_main=$(gh api 'repos/{owner}/{repo}/contents/.github/workflows/ci.yml?ref=main' --jq .path 2>/dev/null | grep -c '^\\.github/workflows/ci\\.yml$')\"",
         "avant": "La branche `ci-essai` doit avoir eu un run rouge (test `TestCIEssai`) puis un run vert, et sa PR doit être fusionnée sur `main`.",
         "attendu": "La branche d'essai a un run rouge dû à `TestCIEssai` puis un run vert, le run vert a testé plusieurs paquets, et ses journaux montrent les deux `go vet` avec tag.",
         "controles": [
@@ -511,7 +511,7 @@
           {
             "libelle": "La sonde imprime un verdict calculé",
             "motif": "^PROBE verdict=(ok|ko)$",
-            "aide": "L'étape 3 n'a pas tourné : regarde si une étape précédente s'est arrêtée au lieu de finir par `|| true`."
+            "aide": "Le workflow ne s'est pas terminé ou n'imprime pas de ligne `PROBE verdict=` : regarde l'étape qui a échoué dans le journal."
           },
           {
             "libelle": "La sonde nomme l'hyperviseur du runner et dit si `xsave` est présent",
@@ -563,8 +563,8 @@
         "Choisis la machine : Linux x86_64 avec `/dev/kvm`, root et Docker, qui n'est pas ton worker en ligne, avec Go et `dbmate` installés (le binaire de github.com/amacneil/dbmate). Lance `grep -c -w xsave /proc/cpuinfo` : `0` veut dire sans `xsave`. Les étapes 1 à 4 et 6 à 12 ne restaurent aucun snapshot et n'ont besoin que du démarrage (sans `xsave`, derrière le script de lancement de test que tu as écrit hors du dépôt, `docs/ARCHITECTURE.md:90`) ; les étapes 5, 13, 14, 15 (reprise) et 20 restaurent un snapshot et demandent un processeur avec `xsave`.",
         "Pose `export DATABASE_URL='postgresql://temporal:temporal@localhost/temporal?sslmode=disable'` dans ce terminal : la valeur par défaut de `internal/app/config.go:75` n'a pas `sslmode`, et dbmate exige TLS par défaut alors que le Postgres de `docker-compose.yml` n'en a pas (doc de dbmate ; non essayé ici). `make sandbox-token` et `go run ./cmd/api` lisent la même variable. Puis `POSTGRESQL_VERSION=17 make sandbox-up` (prends la version majeure de ton Postgres en ligne si tu la connais) et `DBMATE_NO_DUMP_SCHEMA=true make sandbox-migrate` (sans cette variable dbmate écrit `db/schema.sql` dans ton clone et lui faut `pg_dump`).",
         "Lance l'API : `PORT=8081 ORCHESTRATOR_GRPC_BIND_HOST=127.0.0.1 go run ./cmd/api > /tmp/api.log 2>&1 &`, puis `curl -s localhost:8081/health`. Sans `ORCHESTRATOR_GRPC_BIND_HOST`, l'API cherche l'adresse Tailscale (`internal/app/config.go:87-95`).",
-        "Prends un jeton : `export API_HOST=localhost:8081 FIRE2_HOTE=local`, `make sandbox-token API_HOST=localhost:8081` (il lit le `DATABASE_URL` du pas 2), `source ../fire2-roadmap/outils/f2.sh`, puis `f2 api GET /api/sandboxes`. Si `FIRE2_HOTE` doit nommer une autre machine, c'est son nom ssh.",
-        "Écris `docs/mesures/hote.md` : la sortie de la partie « ta machine » de la preuve (la fonction `faits` lancée par `f2h`), une ligne `clé=valeur` par fait, puis une ligne `Machine des snapshots : <nom de la machine>` (ou `reportés`) avec ta décision et la raison en une phrase."
+        "Prends un jeton : `export API_HOST=localhost:8081 FIRE2_HOTE=local`, `make sandbox-token API_HOST=localhost:8081` (il lit le `DATABASE_URL` du pas 2), `source ../fire2-roadmap/outils/f2.sh`, puis `f2 api GET /api/sandboxes`. Si `FIRE2_HOTE` doit nommer une autre machine, c'est son nom ssh. Déclare ensuite la machine, une fois : `f2 essai` (il montre son nom et attend le mot `essai` ; sans ça `f2h` refuse, et la preuve l'appelle).",
+        "Écris `docs/mesures/hote.md` : la sortie de la partie « ta machine » de la preuve (la fonction `faits` lancée par `f2h`), une ligne `clé=valeur` par fait, puis une ligne `Machine des snapshots : <nom de la machine>` (ou `reportés`) avec ta décision et la raison en une phrase. Commite-la : elle sert aux étapes de snapshot."
       ],
       "ou": [
         {
@@ -604,7 +604,7 @@
       "apres": "Tu as un Postgres et une API d'essai à toi et la fiche de ta machine : tu sais où faire les étapes de snapshot.",
       "preuve": {
         "commandes": "echo \"== API d'essai\"\nf2 api GET /api/sandboxes | tail -n 1\necho \"== ta machine\"\nfaits() {\n  echo \"cpu=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ *//')\"\n  echo \"xsave=$(grep -qw xsave /proc/cpuinfo && echo oui || echo non)\"\n  echo \"noyau=$(uname -r)\"\n  echo \"page=$(getconf PAGESIZE)\"\n  echo \"cgroup2=$([ \"$(stat -fc %T /sys/fs/cgroup)\" = cgroup2fs ] && echo oui || echo non)\"\n  echo \"dm_thin=$( { modinfo dm_thin_pool >/dev/null 2>&1 || grep -qw dm_thin_pool /proc/modules || grep -q 'dm-thin-pool' /lib/modules/$(uname -r)/modules.builtin 2>/dev/null; } && echo oui || echo non )\"\n  echo \"memoire=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)\"\n  echo \"disque=$(df -BG --output=avail /var | tail -n 1 | tr -dc 0-9)\"\n}\nf2h \"$(declare -f faits); faits\"\necho \"== ta page de machine\"\necho \"hote_md faits=$(grep -cE '^(cpu|xsave|noyau|page|cgroup2|dm_thin|memoire|disque)=' docs/mesures/hote.md 2>/dev/null) decision=$(grep -ciE '^machine des snapshots *: *[^ ]' docs/mesures/hote.md 2>/dev/null)\"",
-        "avant": "Postgres et l'API tournent ; `export API_HOST=localhost:8081 FIRE2_HOTE=local`, `source ../fire2-roadmap/outils/f2.sh` dans ce terminal, et `docs/mesures/hote.md` écrit. Si le worker sera sur une autre machine, `FIRE2_HOTE` est son nom ssh.",
+        "avant": "Postgres et l'API tournent ; `export API_HOST=localhost:8081 FIRE2_HOTE=local`, `source ../fire2-roadmap/outils/f2.sh` dans ce terminal, la machine déclarée par `f2 essai` (une fois), et `docs/mesures/hote.md` écrit. Si le worker sera sur une autre machine, `FIRE2_HOTE` est son nom ssh.",
         "attendu": "L'API répond 200, la machine imprime ses huit faits (`xsave=non` est un constat, il est accepté), cgroup v2 et `dm_thin_pool` sont disponibles et `hote.md` contient les huit faits et la décision.",
         "controles": [
           {
@@ -656,10 +656,10 @@
       "pourquoi": "Les preuves des étapes suivantes créent des sandboxes sur un worker d'essai, et rien dans le dépôt ne dit comment l'installer sans toucher à la production : `ansible/group_vars/workers.yml:5` pointe vers l'orchestrateur en ligne (avant 1.4), et sans `-e` ton worker s'y enregistrerait.",
       "pas": [
         "Prérequis de cette partie : `python3-virtualenv` (`make ansible-install` lance `python3 -m virtualenv`, `Makefile:57`), `sudo` sans mot de passe et une machine Debian ou Ubuntu (le rôle installe ses paquets avec `apt`, `tasks/thinpool.yml:15`). Le rôle installe aussi Tailscale sur la machine s'il manque, par `curl | sh` (`tasks/tailscale.yml`), et ne la fait rejoindre ton réseau que si `TAILSCALE_AUTHKEY` est défini : décide avant de continuer si tu l'acceptes sur cette machine.",
-        "Prépare : `make ansible-install`, `make ansible-build` (le rôle copie `dist/worker` et `dist/fire2-shim`, `ansible/roles/fire2_worker/tasks/binary.yml`), puis pose `vmlinux` et `rootfs.ext4` (copiés de ton worker en ligne, ou refaits avec `make rootfs`) dans un dossier que tu sers avec `python3 -m http.server 8000 --bind 127.0.0.1`.",
-        "Installe le worker avec le rôle `fire2_worker` seul : un playbook de trois lignes que git ne suit pas, `ansible/essai.yml` (`hosts: workers`, `become: true`, `roles: [fire2_worker]`), et un inventaire de deux lignes, `[workers]` puis `localhost ansible_connection=local`. Passe `-e orchestrator_grpc_addr=127.0.0.1:7001 -e orchestrator_ts_ip=127.0.0.1 -e worker_advertised_host=127.0.0.1 -e firecracker_kernel_url=http://127.0.0.1:8000/vmlinux -e firecracker_rootfs_url=http://127.0.0.1:8000/rootfs.ext4` : `orchestrator_ts_ip` est exigée depuis 1.4 et sans effet avant, et sans les autres `-e` ton worker s'enregistrerait auprès de l'orchestrateur en ligne.",
-        "Sur une machine `xsave=non` (fiche de 1.8) : ajoute `-e firecracker_jailer_bin=<ton script de lancement>` (variable du rôle, `defaults/main.yml:77`, lue par `worker.env.j2:14`). Le script doit finir par `exec` sur le vrai jailer installé par le rôle (`docs/ARCHITECTURE.md:90`). Non vérifié ici : ton contournement peut aussi devoir passer `FIRECRACKER_BIN` par ton script de lancement.",
-        "Crée une sandbox : `f2 new`, puis `f2 run <id> 'echo ok'`. Si la création rend 502, lis `journalctl -u fire2-worker` et `/tmp/api.log` : le message d'origine du worker n'est que dans le journal de l'API (`recherche/12-fire2-exploitation.md` §2.1.2)."
+        "Prépare : `make ansible-install`, `make ansible-build` (le rôle copie `dist/worker` et `dist/fire2-shim`, `ansible/roles/fire2_worker/tasks/binary.yml`), puis pose `vmlinux` et `rootfs.ext4` (télécharge-les depuis les adresses `FIRECRACKER_KERNEL_URL` et `FIRECRACKER_ROOTFS_URL` de ton `.env`, le stockage des images et non une machine en ligne, avec un simple `curl -O` en lecture ; le rootfs se refait aussi avec `make rootfs ROOTFS_BASE=<rootfs de base>`, `Makefile:122-128`) dans un dossier que tu sers avec `python3 -m http.server 8000 --bind 127.0.0.1`.",
+        "Installe le worker avec le rôle `fire2_worker` seul : un playbook de trois lignes, `ansible/essai.yml` (`hosts: workers`, `become: true`, `roles: [fire2_worker]`), et un inventaire de deux lignes, `ansible/inventaire-essai.ini` (`[workers]` puis `localhost ansible_connection=local`). Ajoute les deux chemins à `.git/info/exclude` : git ne les suit pas. Passe `-e orchestrator_grpc_addr=127.0.0.1:7001 -e orchestrator_ts_ip=127.0.0.1 -e worker_advertised_host=127.0.0.1 -e firecracker_kernel_url=http://127.0.0.1:8000/vmlinux -e firecracker_rootfs_url=http://127.0.0.1:8000/rootfs.ext4` : `orchestrator_ts_ip` est exigée depuis 1.4 et sans effet avant, et sans les autres `-e` ton worker s'enregistrerait auprès de l'orchestrateur en ligne. Écris `make ansible-build` et cette commande `.venv/bin/ansible-playbook ansible/essai.yml -i ansible/inventaire-essai.ini -e …` (avec tous tes `-e`) dans `~/fire2-essai.sh`, hors du dépôt : les tâches 2.6, 3.14, 4.3, 6.9 et 6.12 redéploient en le lançant.",
+        "Sur une machine `xsave=non` (fiche de 1.8) : ajoute à `~/fire2-essai.sh` `-e firecracker_jailer_bin=<ton script de lancement>` (variable du rôle, `defaults/main.yml:77`, lue par `worker.env.j2:14`). Le script doit finir par `exec` sur le vrai jailer installé par le rôle (`docs/ARCHITECTURE.md:90`). Non vérifié ici : ton contournement peut aussi devoir passer `FIRECRACKER_BIN` par ton script de lancement.",
+        "Crée une sandbox : `f2 new`, puis `f2 run <id> 'echo ok'`. Si la création rend 502, lis `journalctl -u fire2-worker` et `/tmp/api.log` : le message d'origine du worker n'est que dans le journal de l'API (`recherche/12-fire2-exploitation.md` §2.1.2). Si la machine n'est pas encore déclarée (1.8), lance `f2 essai` : il affiche aussi l'état de `fire2-worker`."
       ],
       "ou": [
         {
@@ -711,7 +711,8 @@
             "motif": "^exit=0$",
             "aide": "Le worker a créé la sandbox mais la commande a échoué : lis la sortie au-dessus de `exit=`."
           }
-        ]
+        ],
+        "exemple_sortie": "== une sandbox répond\nreponse-42\nexit=0\nsuppression http=202"
       },
       "question": {
         "q": "Pourquoi passer `-e orchestrator_grpc_addr=…` plutôt que d'écrire ton adresse dans `group_vars/workers.yml` ?",
@@ -739,7 +740,7 @@
       "pas": [
         "Crée la branche `ci-integration` depuis `main` (qui porte `ci.yml` depuis 1.5) et ajoute à `ci.yml` un job `integration` (`name: integration`), avec le même runner et le même `setup-go` que `test`. Ne le fais pas dépendre de `test` : les deux tournent en parallèle.",
         "Deux étapes : `go test -tags integration -count=1 -v -timeout 10m ./test/divergence/`, puis `go test -tags integration -count=1 -timeout 10m ./internal/...` pour les autres tests qui utilisent Postgres (`internal/testutil/postgres.go`). Docker est présent sur les runners hébergés (non vérifié ici). Ouvre une PR, attends le run vert de `integration` et fusionne-la sur `main`.",
-        "Si un scénario est rouge au premier run, c'est un trou connu ou un vrai défaut : ne supprime pas le test. La doc dit qu'aucun trou n'est ouvert aujourd'hui (`docs/state-divergence.md:20`) : corrige la cause, ou saute le scénario avec `t.Skip` et un lien vers la doc le temps de la démo. Ne mets pas `continue-on-error` sur ce job : le run resterait vert et la démo ne pourrait pas passer au rouge. Si un scénario n'est instable que sous charge (les délais du banc sont courts : heartbeat 2 s, réapeurs 200 ms), ajoute `-parallel 4` à la commande et note la durée mesurée du job.",
+        "Si un scénario est rouge au premier run, c'est un trou connu ou un vrai défaut : ne supprime pas le test. La doc dit qu'aucun trou n'est ouvert aujourd'hui (`docs/state-divergence.md:20`) : corrige la cause. Le banc interdit `t.Skip` pour un trou : un scénario qui en révèle un reste rouge et échoue par `gap(...)` avec un renvoi vers `docs/state-divergence.md` (`test/divergence/CLAUDE.md`, section Conventions) ; ne fusionne qu'avec la suite verte, et un scénario sauté n'imprimerait pas `--- PASS`, donc la démo échouerait. Ne mets pas `continue-on-error` sur ce job : le run resterait vert et la démo ne pourrait pas passer au rouge. Si un scénario n'est instable que sous charge (les délais du banc sont courts : heartbeat 2 s, réapeurs 200 ms), ajoute `-parallel 4` à la commande et note la durée mesurée du job.",
         "Démo : après cette fusion, crée la branche `demo-rouge-puis-vert` depuis `main` et neutralise la requête des orphelins de `ReconcileInventory` (`internal/packages/sandbox/repository_reconcile.go:186-193` : fais rendre `nil, nil` à l'appel `queryIDs` qui la suit), la première ligne du tableau « Contre-épreuve » de `docs/state-divergence.md:118`. Ouvre une PR en brouillon : le job `integration` doit passer au rouge, avec le scénario `B2` en échec d'après la doc (non lancé ici).",
         "Annule la modification et pousse : le job repasse au vert et les 21 scénarios apparaissent en `--- PASS` dans le journal. Ferme la PR sans la fusionner."
       ],
@@ -773,7 +774,9 @@
       "prediction": "Quel scénario passe au rouge quand tu neutralises la requête des orphelins, et quel message affiche-t-il ? Écris ta réponse avant de pousser.",
       "demo": "Une PR cassée exprès passe au rouge sur un scénario de divergence, puis au vert quand tu annules la casse, et le journal du run vert liste les 21 scénarios en `--- PASS`.",
       "deps": [
-        "1.5"
+        "1.5",
+        "1.4",
+        "1.9"
       ],
       "apres": "Une PR qui casse la réconciliation d'inventaire est rouge sur un scénario nommé, et chaque PR rejoue les 21 scénarios sans que tu y penses.",
       "preuve": {
@@ -811,7 +814,7 @@
       "indices": [
         "`test/divergence/CLAUDE.md` (sections Method et Conventions), `docs/state-divergence.md:118-124`",
         "`t.Parallel()` : les scénarios tournent en même temps, chacun avec son propre Postgres dans un conteneur",
-        "Que fait le banc quand un scénario révèle un trou connu : `t.Skip`, ou un échec qui pointe vers `docs/state-divergence.md` ?"
+        "Que fait le banc quand un scénario révèle un trou connu : un `t.Skip`, ou un échec par `gap(...)` qui pointe vers `docs/state-divergence.md` ?"
       ],
       "exemple_sortie": "== ordre des runs de la branche\nrouge_puis_vert=oui\n== scénarios en échec dans le run rouge\nrouge=TestB2_UnknownVMIsRemoved\n== scénarios réussis dans le run vert\n--- PASS: TestA1_WorkerCrashesAndComesBack\n--- PASS: TestA2_MachineLost\n--- PASS: TestA3_WorkerReplacedByARefusedOldBinary\n--- PASS: TestA4_TTLExpiresDuringAPartition\n--- PASS: TestA5_ShortPartitionChangesNothing\n--- PASS: TestA6_OrchestratorOutageKillsNothing\n--- PASS: TestB1_VMsDieWhileTheWorkerIsDown\n--- PASS: TestB2_UnknownVMIsRemoved\n--- PASS: TestB3_StaleProcessCannotModifyAnything\n--- PASS: TestB4_WorkerRecoversFromALostFencingToken\n--- PASS: TestB5_HeartbeatsWithoutAnInventory\n--- PASS: TestC1_LostCreateResponseBootsOneVM\n--- PASS: TestC2_CreateJobExhaustsItsAttemptsAfterBooting\n--- PASS: TestC3_WorkerRefusesTheCreate\n--- PASS: TestC4_DeleteWhileTheWorkerIsUnreachable\n--- PASS: TestC5_SandboxFailedUnderItsCreateJobIsNotReportedCreated\n--- PASS: TestD1_LostDeathEventIsCaughtByTheInventory\n--- PASS: TestD2_DuplicatedAndMisorderedEvents\n--- PASS: TestD3_StalledCreationIsFailedByTheCreateTimeout\n--- PASS: TestE1_VanishedVMFreesItsSlotAfterReconciliation\n--- PASS: TestE2_CapacityBelowWhatIsHosted",
       "exemple_rate": "== ordre des runs de la branche\nrouge_puis_vert=non\n== scénarios en échec dans le run rouge\n== scénarios réussis dans le run vert\n--- PASS: TestA1_WorkerCrashesAndComesBack\n--- PASS: TestA2_MachineLost\n--- PASS: TestA3_WorkerReplacedByARefusedOldBinary\n--- PASS: TestA4_TTLExpiresDuringAPartition\n--- PASS: TestA5_ShortPartitionChangesNothing\n--- PASS: TestA6_OrchestratorOutageKillsNothing\n--- PASS: TestB1_VMsDieWhileTheWorkerIsDown\n--- PASS: TestB2_UnknownVMIsRemoved\n--- PASS: TestB3_StaleProcessCannotModifyAnything\n--- PASS: TestB4_WorkerRecoversFromALostFencingToken\n--- PASS: TestB5_HeartbeatsWithoutAnInventory\n--- PASS: TestC1_LostCreateResponseBootsOneVM\n--- PASS: TestC2_CreateJobExhaustsItsAttemptsAfterBooting\n--- PASS: TestC3_WorkerRefusesTheCreate\n--- PASS: TestC4_DeleteWhileTheWorkerIsUnreachable\n--- PASS: TestC5_SandboxFailedUnderItsCreateJobIsNotReportedCreated\n--- PASS: TestD1_LostDeathEventIsCaughtByTheInventory\n--- PASS: TestD2_DuplicatedAndMisorderedEvents\n--- PASS: TestD3_StalledCreationIsFailedByTheCreateTimeout\n--- PASS: TestE1_VanishedVMFreesItsSlotAfterReconciliation"
@@ -839,15 +842,17 @@
     },
     "jailer": {
       "titre": "Jailer",
-      "texte": "Programme de Firecracker qui enferme chaque VM (chroot, namespaces, cgroup, UID propre) avant de lancer Firecracker. Un worker de fire2 refuse de démarrer sans lui."
+      "texte": "Programme de Firecracker qui enferme chaque VM avant de lancer Firecracker : il rejoint un netns si on lui en donne un (`--netns <chemin>`), construit un chroot, change d'uid, crée de nouveaux espaces de noms et un cgroup. Il doit donc démarrer en root. Un worker de fire2 refuse de démarrer sans lui.",
+      "lien": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/jailer.md"
     },
     "cgroupv2": {
       "titre": "cgroup v2",
       "texte": "Mécanisme du noyau qui limite le processeur et la mémoire d'un groupe de processus. Le jailer en a besoin pour borner chaque VM."
     },
     "dmthin": {
-      "titre": "Pool dm-thin",
-      "texte": "Module du noyau (device-mapper) qui sert un volume disque par sandbox à partir d'un pool partagé, en partageant les blocs identiques."
+      "titre": "Volume mince (dm-thin)",
+      "texte": "Module du noyau (device-mapper) qui découpe un pool de blocs en volumes. Un volume n'occupe de la place que là où on a écrit, et il peut être un instantané d'un autre : les deux partagent leurs blocs jusqu'à la première écriture. fire2 sert un volume par sandbox.",
+      "lien": "https://docs.kernel.org/admin-guide/device-mapper/thin-provisioning.html"
     },
     "gitignore": {
       "titre": "Fichier ignoré mais déjà suivi",
@@ -864,12 +869,13 @@
     },
     "ci": {
       "titre": "CI (intégration continue)",
-      "texte": "Machine qui compile et teste le code à chaque PR, sans que tu aies à y penser. Ici c'est GitHub Actions, décrit par des fichiers de `.github/workflows/`.",
+      "texte": "Machine qui compile et teste le code à chaque PR (ou à chaque tag), sans que tu aies à y penser. Ici c'est GitHub Actions, décrit par des fichiers de `.github/workflows/`.",
       "lien": "https://docs.github.com/en/actions"
     },
     "kvm": {
       "titre": "KVM et /dev/kvm",
-      "texte": "KVM est la fonction du noyau Linux qui fait tourner des machines virtuelles à vitesse matérielle. Firecracker l'utilise par le fichier `/dev/kvm`."
+      "texte": "KVM est la fonction du noyau Linux qui fait tourner des machines virtuelles à vitesse matérielle, exposée par le fichier `/dev/kvm`. Firecracker en a besoin : sans elle, aucune microVM ne démarre.",
+      "lien": "https://docs.kernel.org/virt/kvm/api.html"
     },
     "imbriquee": {
       "titre": "Virtualisation imbriquée",
@@ -890,7 +896,7 @@
     },
     "xsave": {
       "titre": "XSAVE",
-      "texte": "Extension des processeurs x86 qui sauvegarde l'état des registres étendus. KVM ne l'annonce à Firecracker que si le processeur l'a : sans elle, Firecracker refuse de démarrer, et restaurer un snapshot échouerait (lecture du code, non essayé ici). On la voit par `grep -c -w xsave /proc/cpuinfo`."
+      "texte": "Extension des processeurs x86 qui sauvegarde l'état des registres étendus (vectoriels). Firecracker exige que KVM l'expose (`KVM_CAP_XSAVE` et `KVM_CAP_XCRS`) et refuse de démarrer sinon, sauf contournement de test (`docs/ARCHITECTURE.md:90`). Un snapshot ne se restaure pas non plus sur une machine qui ne l'a pas (lecture du code, non essayé ici). On la voit par `grep -c -w xsave /proc/cpuinfo`."
     }
   }
 }

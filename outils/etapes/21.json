@@ -13,7 +13,7 @@
       "minutes": 60,
       "piece": "c.sdk",
       "but": "Un dossier `test/e2bsdk/` épingle le SDK js 2.68.0, un faux serveur note la requête de `Sandbox.create()`, et le SDK refuse d'en envoyer une sans clé.",
-      "pourquoi": "Sans ce relevé, l'adaptateur se construit sur ce que la doc d'E2B raconte et non sur ce que le SDK envoie.",
+      "pourquoi": "Sans ce relevé, l'adaptateur se construit sur ce que la doc d'E2B raconte et non sur ce que le SDK envoie. La tâche suppose l'étape 18 (aperçus) : son tunnel donne accès à `envd` dès 21.3.",
       "pas": [
         "Décide d'abord si l'étape a lieu d'être : la prends-tu parce qu'une personne réelle veut le SDK E2B tel quel (une issue, un message, une demande d'un utilisateur) ? Écris dans le message du commit de cette tâche qui l'a demandé et en quels mots. Sans demande réelle, arrête-toi ici : la recherche (82, section 2) refuse de copier `envd` sans ce signal.",
         "Crée `test/e2bsdk/`, lance `npm init -y` dedans, mets `\"type\": \"module\"` dans son `package.json` puis `npm install --save-exact e2b@2.68.0`. La ligne `dependencies` doit dire `2.68.0` sans `^`. Ajoute `test/e2bsdk/node_modules/` à `.gitignore`. Le SDK demande Node 22.19 ou plus (champ `engines` de son `package.json`).",
@@ -197,7 +197,7 @@
       "pourquoi": "Les commandes et les fichiers du SDK peuvent passer par deux chemins : le vrai `envd` publié par E2B, ou un traducteur écrit dans l'adaptateur vers les processus (étape 8) et les fichiers (étape 10) de fire2. Je recommande `envd`, mais je ne l'ai jamais lancé dans une VM. Les tâches 21.7 à 21.14 supposent `envd` : la réponse se prend avec une mesure, avant d'écrire une route.",
       "pas": [
         "Écris `rootfs/envd.lock` : trois lignes `version=0.14.0`, `url=https://storage.googleapis.com/e2b-artifact-binaries/envd/v0.14.0/envd` et `sha256=<somme>` (amd64 seulement). Prends la somme dans le fichier `.sha256` publié à côté du binaire et compare-la à celle de `recherche/25-e2b-sdk-api.md` section 6.2 avant de commiter.",
-        "Crée une sandbox `internet` (étape 7), télécharge `envd` dedans avec `curl` à l'adresse du lock, vérifie la somme avec `sha256sum -c`, rends-le exécutable, puis lance-le comme processus de fond (étape 8) avec `-isnotfc -no-cgroups -verbose -port 49983` sous `root`. `-isnotfc` saute la boucle MMDS et l'exportateur de journaux (aide du drapeau, `main.go:80`), `-no-cgroups` évite des limites que l'image n'a pas préparées pour `envd`. Les champs du corps sont `id`, `user`, `command` et `tag` (ceux de la preuve de 8.8).",
+        "Crée une sandbox `internet` (étape 7), télécharge `envd` dedans avec `curl` à l'adresse du lock, vérifie la somme avec `sha256sum -c`, rends-le exécutable, puis lance-le comme processus de fond (étape 8) avec `-isnotfc -no-cgroups -verbose -port 49983` sous `root`. `-isnotfc` saute la boucle MMDS et l'exportateur de journaux (aide du drapeau, `main.go:80`), `-no-cgroups` évite des limites que l'image n'a pas préparées pour `envd`. Les champs du corps sont `id`, `user`, `command` et `tag` (`id` et `tag` comme dans la preuve de 8.8, `user` comme en 8.11).",
         "Joins-le par l'aperçu de l'étape 18 : `GET …/preview?port=49983` rend une adresse et un jeton ; envoie `GET /health` à `API_HOST` avec l'en-tête `Host` de cette adresse et `X-Fire2-Preview`. Attends `204` et note le délai depuis le lancement du processus. Refais la requête sans jeton : l'aperçu doit refuser.",
         "Envoie un fichier par `POST /files?path=/tmp/t.txt` (corps brut, `Content-Type: application/octet-stream`, pris en charge par `envd` d'après `upload.go`) par le même chemin, puis relis-le avec `f2 run`.",
         "Mesure vingt secondes au repos : la mémoire résidente (`VmRSS` dans `/proc/<pid>/status`) et le CPU (champs 14 et 15 de `/proc/<pid>/stat`, en ticks de 100 par seconde sous Linux x86). Avec `-isnotfc`, la boucle qui interroge MMDS (le service de métadonnées de Firecracker) ne tourne pas : vingt secondes montrent si autre chose tourne. Écris `docs/decisions/e2b-envd.md`, en anglais : un tableau `| Resident memory | … |`, `| Idle CPU | … |`, `| First /health | … |` avec tes mesures, puis ce que fire2 a déjà pour traduire (processus de fond, fichiers) et ce qui manque (PTY, `Stat`, `Move`, `WatchDir`, signal par pid).",
@@ -296,8 +296,8 @@
         "La notion : `-isnotfc` retire la boucle MMDS et l'écouteur vsock, `envd` n'écoute plus qu'en TCP. Le tunnel de l'étape 18 le rend joignable sans vsock, par `127.0.0.1` dans la VM.",
         "Une question qui débloque : si `envd` meurt, qui le relance, et que devient le jeton qu'il gardait en mémoire ?"
       ],
-      "exemple_sortie": "== binaire épinglé\nsha_ok=oui\nenvd_version=0.14.0\n== envd par l'aperçu\nhealth_http=204\nms_premier_health=212\nsans_jeton_http=401\nfichier_ecrit=salut\n== mesures au repos\nenvd_rss_kib=14872\nenvd_cpu_pct=0.0\n== décision écrite\ndecision=envd\nlignes_de_mesure=3\nsuppression http=204",
-      "exemple_rate": "== binaire épinglé\nsha_ok=non\nenvd_version=\n== envd par l'aperçu\nhealth_http=502\nms_premier_health=5012\nsans_jeton_http=200\nfichier_ecrit=cat: /tmp/t.txt: No such file or directory\n== mesures au repos\nenvd_rss_kib=\nenvd_cpu_pct=0.0\n== décision écrite\ndecision=\nlignes_de_mesure=0\nsuppression http=204"
+      "exemple_sortie": "== binaire épinglé\nsha_ok=oui\nenvd_version=0.14.0\n== envd par l'aperçu\nhealth_http=204\nms_premier_health=212\nsans_jeton_http=401\nfichier_ecrit=salut\n== mesures au repos\nenvd_rss_kib=14872\nenvd_cpu_pct=0.0\n== décision écrite\ndecision=envd\nlignes_de_mesure=3\nsuppression http=202",
+      "exemple_rate": "== binaire épinglé\nsha_ok=non\nenvd_version=\n== envd par l'aperçu\nhealth_http=502\nms_premier_health=5012\nsans_jeton_http=200\nfichier_ecrit=cat: /tmp/t.txt: No such file or directory\n== mesures au repos\nenvd_rss_kib=\nenvd_cpu_pct=0.0\n== décision écrite\ndecision=\nlignes_de_mesure=0\nsuppression http=202"
     },
     {
       "id": "21.4",
@@ -383,7 +383,7 @@
       "but": "Le SDK fait `Sandbox.create()` et `kill()` contre un nouveau binaire `cmd/fire2-e2b` : il reçoit la clé dans `X-API-KEY`, la transmet à l'API native, et rend un identifiant de 32 hexadécimaux et un jeton d'accès ; les champs de création que fire2 ne sait pas tenir sont refusés.",
       "pourquoi": "L'API native ne connaît ni `POST /v2/sandboxes` ni l'en-tête du SDK, et exige un champ `runtime` (`http.go:113`). Le corps du SDK porte aussi `volumeMounts`, `network`, `iam`, `mcp`, `autoPause` et `autoResume` : les ignorer en silence donnerait une sandbox sans volume, sans que le programme le sache.",
       "pas": [
-        "Écris d'abord les tests dans `internal/packages/e2bcompat/`, avec une fausse API native. `TestCreateBodyMapping` (en table) : `{\"templateID\":\"base\"}`, avec `timeout`, `envVars` vides ; `templateID` inconnu (`404`) ; `allow_internet_access` à `true` (devient `network: internet`) ; `cpuCount` et `memoryMB` deviennent `vcpu_count` et `mem_size_mib`, `400` au-dessus des bornes de l'API native (relis `monitoring.go:69`) ; `501` avec le nom du champ pour `metadata`, `volumeMounts`, `network`, `iam` et `mcp` non vides, `autoPause: true` et `autoResume.enabled: true`. `TestNativeStatusMapping` : `401`, `404`, `429` et `503` de l'API native gardent leur code. `TestKillAlreadyStopped` : l'API native répond `204` à une sandbox déjà arrêtée, E2B répond `404` (le SDK rend alors `false`) : rends `404`. `TestConfigRefusesShortSecret`. Lance-les : ils ne compilent pas encore.",
+        "Écris d'abord les tests dans `internal/packages/e2bcompat/`, avec une fausse API native. `TestCreateBodyMapping` (en table) : `{\"templateID\":\"base\"}`, avec `timeout`, `envVars` vides ; `templateID` inconnu (`404`) ; `allow_internet_access` à `true` (devient `network: internet`) ; `cpuCount` et `memoryMB` deviennent `vcpu_count` et `mem_size_mib`, `400` au-dessus des bornes de l'API native (`MaxSandboxVcpu` et `MaxSandboxMemMiB`, posées en 9.9 et lues par `CheckSandboxSize`, `monitoring.go:69`) ; `501` avec le nom du champ pour `metadata`, `volumeMounts`, `network`, `iam` et `mcp` non vides, `autoPause: true` et `autoResume.enabled: true`. `TestNativeStatusMapping` : `401`, `404`, `429` et `503` de l'API native gardent leur code. `TestKillAlreadyStopped` : l'API native répond `204` à une sandbox déjà arrêtée, E2B répond `404` (le SDK rend alors `false`) : rends `404`. `TestConfigRefusesShortSecret`. Lance-les : ils ne compilent pas encore.",
         "Écris `native.go` : un client de l'API native qui prend l'URL de base et recopie `X-API-Key` de la requête entrante vers la requête native. Ne journalise jamais la valeur de la clé.",
         "Écris `server.go`. `POST /v2/sandboxes` lit `templateID` (`base` et `dev` donnent `runtime: node` et `image: dev`), `timeout` (secondes, devient `ttl`), `envVars` et `allow_internet_access`, crée par `POST /api/sandboxes` et rend `201` avec `templateID`, `sandboxID`, `clientID: \"fire2\"`, `envdVersion` (`EnvdVersion`) et `envdAccessToken`. `DELETE /sandboxes/{id}` appelle `DELETE /api/sandboxes/{uuid}` : `202` natif devient `204`, `204` natif et `404` natif deviennent `404`. `GET /health` rend `200`. Sans `X-API-KEY` : `401`, sans appeler l'API native. Sans `allow_internet_access`, ne pose pas `network` : le défaut de fire2 est `off`, celui d'E2B est ouvert, la page de 21.11 le dira.",
         "Écris `cmd/fire2-e2b/main.go` : `FIRE2_E2B_LISTEN` (défaut `127.0.0.1:3100`), `FIRE2_E2B_API_URL` (obligatoire) et `FIRE2_E2B_SECRET` (au moins 32 octets, sinon l'adaptateur refuse de démarrer : `TestConfigRefusesShortSecret`). Pas de `ReadTimeout` ni de `WriteTimeout` sur le serveur (les flux de 21.7 durent autant que la commande) : pose seulement `ReadHeaderTimeout`.",
@@ -659,9 +659,9 @@
       "pourquoi": "Aujourd'hui l'image n'a pas `envd` : le relais de 21.7 répond « port is not open ». Un binaire téléchargé sans vérification de somme, dans une image que toutes les sandboxes partagent, ouvre une porte à tous. `/init` demandera le compte `user`, que l'étape 8 (tâche 8.11) crée à l'uid et au gid 1001 dans cette même recette.",
       "pas": [
         "Écris `rootfs/fetch-envd.sh <dossier>` : il lit `rootfs/envd.lock` (ou le fichier de `ENVD_LOCK`), télécharge si le fichier `<dossier>/envd` manque (nom fixe, sans version), vérifie `sha256sum`, imprime son chemin sur la sortie standard (les messages sur l'erreur) et sort en erreur sans écraser un fichier présent dont la somme diffère du lock ; le message dit de le supprimer à la main pour passer à une autre version.",
-        "Dans `rootfs/install-agent.sh` (`l.85` : le motif `write` puis `set_inode_field`), ajoute un argument optionnel qui copie `envd` dans `/usr/local/bin/envd`, mode `0755`, root. Ajoute une cible `envd` au `Makefile` dont `rootfs` dépend. L'étape 9 a pu réécrire ce script : cherche la recette actuelle de l'image.",
+        "Dans `rootfs/install-agent.sh` (`l.85` : le motif `write` puis `set_inode_field`), ajoute un quatrième argument optionnel (9.14 l'appelle avec la base, l'agent et la sortie) qui copie `envd` dans `/usr/local/bin/envd`, mode `0755`, root. Ajoute une cible `envd` au `Makefile`, dont dépend `image` (9.14), et passe son fichier à `install-agent.sh` dans `rootfs/build-image.sh`.",
         "Vérifie que l'image a déjà le compte `user` : `getent passwd user` doit rendre l'uid 1001 et le home `/home/user`, et `/home/user` doit appartenir à ce compte (8.11 les crée dans `rootfs/install-agent.sh`). Ne recrée rien ; si le compte manque, c'est que 8.11 n'est pas déployée.",
-        "Reconstruis l'image (`make rootfs`), déploie-la et le worker sur la machine d'essai comme à l'étape 9, puis lance la preuve."
+        "Reconstruis l'image (`make image NAME=dev`), copie `dist/images/dev.ext4` sur la machine d'essai et importe-la comme en 9.5 (`fire2-thinpool-import-base dev <fichier>`), puis lance la preuve : les sandboxes déjà créées gardent l'ancienne image."
       ],
       "ou": [
         {
@@ -672,7 +672,7 @@
         {
           "nom": "Makefile:126",
           "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/Makefile#L126",
-          "note": "la cible `rootfs` à laquelle ajouter `envd`"
+          "note": "la cible `rootfs` d'aujourd'hui ; 9.14 a ajouté `image` à côté, et c'est elle qui dépend de `envd`"
         }
       ],
       "deps": [
@@ -685,7 +685,7 @@
       "apres": "L'image contient `envd` à la somme épinglée et un compte `user`, et le script refuse un binaire dont la somme diffère.",
       "preuve": {
         "commandes": ". rootfs/envd.lock\necho \"== script\"\nD=$(mktemp -d); L=$(mktemp)\nE=$(bash rootfs/fetch-envd.sh \"$D\")\necho \"fetch_somme_ok=$([ \"$(sha256sum \"$E\" | cut -d' ' -f1)\" = \"$sha256\" ] && echo oui || echo non)\"\nprintf 'version=0.0.0\\nurl=%s\\nsha256=%064d\\n' \"$url\" 0 > \"$L\"\nif ENVD_LOCK=$L bash rootfs/fetch-envd.sh \"$D\" >/dev/null 2>&1; then echo \"somme_fausse_refusee=non\"; else echo \"somme_fausse_refusee=oui\"; fi\necho \"fichier_intact=$([ \"$(sha256sum \"$E\" | cut -d' ' -f1)\" = \"$sha256\" ] && echo oui || echo non)\"\necho \"== image\"\nS=$(f2 new '{\"runtime\":\"node\",\"ttl\":300}')\necho \"image_somme=$(f2 run $S 'sha256sum /usr/local/bin/envd' | head -1 | cut -d' ' -f1 | grep -qx \"$sha256\" && echo oui || echo non)\"\necho \"image_version=$(f2 run $S '/usr/local/bin/envd -version' | head -1)\"\necho \"image_mode=$(f2 run $S 'stat -c %a:%U /usr/local/bin/envd' | head -1)\"\necho \"image_compte=$(f2 run $S 'getent passwd user | cut -d: -f1,6' | head -1)\"\nf2 clean",
-        "avant": "Un orchestrateur et un worker d'essai tournent avec l'image reconstruite par `make rootfs`, `API_HOST` et `FIRE2_HOTE` sont posés et `source ../fire2-roadmap/outils/f2.sh` est fait. `rootfs/envd.lock` existe (21.3) et la machine a accès à Internet pour le premier téléchargement.",
+        "avant": "Un orchestrateur et un worker d'essai tournent avec l'image reconstruite par `make image NAME=dev` et importée, `API_HOST` et `FIRE2_HOTE` sont posés et `source ../fire2-roadmap/outils/f2.sh` est fait. `rootfs/envd.lock` existe (21.3) et la machine a accès à Internet pour le premier téléchargement.",
         "attendu": "Le script rend un binaire à la somme du lock, refuse un lock à la somme fausse sans toucher au fichier, et l'image a `envd` à la même somme, en mode 755 root, avec sa version et un compte `user` dont le home est `/home/user`.",
         "controles": [
           {
@@ -703,7 +703,7 @@
             "libelle": "L'image contient le binaire épinglé, en 755 root",
             "compte": "^(image_somme=oui|image_mode=755:root)$",
             "min": 2,
-            "aide": "L'image n'est pas reconstruite ou pas déployée : relance `make rootfs` et le déploiement de l'étape 9."
+            "aide": "L'image n'est pas reconstruite ou pas déployée : relance `make image NAME=dev` et l'import de 9.5."
           },
           {
             "libelle": "L'image lance envd et connaît le compte user",
@@ -899,7 +899,8 @@
         }
       ],
       "deps": [
-        "21.9"
+        "21.9",
+        "21.12"
       ],
       "option": true,
       "notions": [
@@ -909,7 +910,7 @@
       "apres": "Douze cas du vrai SDK passent d'un seul lancement contre fire2, sur une vraie sandbox.",
       "preuve": {
         "commandes": "A=${FIRE2_E2B_URL:-http://127.0.0.1:3100}\nf2 inv avant >/dev/null\nR=$(f2 api POST /api/keys '{\"name\":\"e2b-quest\"}' | grep -v '^http=')\nK=$(jq -r '.key // empty' <<<\"$R\"); KID=$(jq -r '.id // empty' <<<\"$R\")\necho \"== douze cas du SDK, sur une vraie sandbox\"\nE2B_API_URL=$A E2B_SANDBOX_URL=$A E2B_API_KEY=$K FIRE2_E2B_EXPECT_USER=user node test/e2bsdk/suite.mjs\nf2 api DELETE \"/api/keys/$KID\" >/dev/null\necho \"== nettoyage\"\nfor i in $(seq 15); do r=$(f2 inv apres | tail -n 1); [ \"$r\" = residu=0 ] && break; sleep 2; done\necho \"$r\"",
-        "avant": "21.9 et 21.12 sont faites : l'image de 21.8 est déployée et l'adaptateur tourne. Node 22.19 ou plus.",
+        "avant": "21.9 et 21.12 sont faites : l'image de 21.8 est déployée et l'adaptateur tourne. Node 22.19 ou plus. La machine d'essai est déclarée (`f2 essai`, une fois par machine) : `f2 inv` lit l'hôte.",
         "attendu": "Douze lignes `ok <nom>`, aucune ligne `pas ok`, et la dernière ligne est `residu=0`.",
         "controles": [
           {
@@ -956,7 +957,7 @@
       "pourquoi": "`jailer_e2e` ne couvre pas la compatibilité du SDK et les runners gratuits n'offrent peut-être pas KVM (sonde de l'étape 1) : le test doit tourner sans VM, sinon personne ne le lance.",
       "pas": [
         "Écris `test/e2bsdk/conformance_test.go` (tag `e2bsdk`, paquet `e2bsdk`). Il lance le `envd` local (`FIRE2_ENVD_BIN`, `-isnotfc -no-cgroups -port 49983`) sous `sudo -n -E` sauf si le test est déjà root : `envd` pose les groupes de l'utilisateur sur chaque processus (`spawn_unix.go:50`), ce que Linux refuse sans root. Il lance aussi une fausse API native en `httptest` (création, liste, lecture, suppression, `timeout` et `processes` qui répondent comme l'étape 8 sans rien lancer), le vrai `preview.NewHandler(cfg, resolver, dialer, next)` de 18.6 avec un faux `Resolver` et un `Dialer` qui ouvre `127.0.0.1:49983`, puis l'adaptateur en mémoire, avec `FIRE2_E2B_DEFAULT_USER` égal à `user.Current()` et `FIRE2_E2B_DEFAULT_WORKDIR` égal à un `t.TempDir()` (le `/home/user` de la VM n'existe pas sur un runner : `envd` y ferait un `chdir`, `handler.go:218`). Il exécute `node test/e2bsdk/suite.mjs` (celle de 21.10) avec `FIRE2_E2B_EXPECT_USER` égal au même utilisateur, crée un sous-test par ligne (`t.Run`), échoue sur chaque `pas ok` et sur un nombre de cas inférieur à douze. Il saute avec `t.Skip` quand `FIRE2_ENVD_BIN` est vide : la CI le fournit.",
-        "Écris `TestSDKPinned` : la dépendance `e2b` de `test/e2bsdk/package.json` n'a ni `^` ni `~`, et le lockfile dit `2.68.0`. L'épinglage de `requirements.txt` est testé en 21.11.",
+        "Écris `TestSDKPinned` dans `test/e2bsdk/epingle_test.go` (le fichier de `TestPythonPinned` en 21.11 ; crée-le s'il n'existe pas encore) : la dépendance `e2b` de `test/e2bsdk/package.json` n'a ni `^` ni `~`, et le lockfile dit `2.68.0`. L'épinglage de `requirements.txt` est testé en 21.11.",
         "Lance la preuve : `fetch-envd.sh` télécharge `envd` la première fois, puis le test tourne sans réseau ni KVM."
       ],
       "ou": [
@@ -1112,7 +1113,7 @@
       "pas": [
         "Dans `coverage.go` (21.6), complète la table : chaque route de `routes.txt` y est `supported` ou `through envd` ; les routes d'`envd` relayées sont `through envd` ; pause, snapshots, fork, métriques, réseau, volumes, templates, secrets et webhooks sont `not supported` avec leur raison, de même que les champs de création refusés en 21.5 (`metadata`, `volumeMounts`, `network`, `iam`, `mcp`, `autoPause`, `autoResume`) ; `cpuCount` et `memoryMB` sont listés avec leurs bornes. Ajoute la sous-commande `fire2-e2b coverage` qui imprime la table en markdown. Écris `TestCoverageDocIsCurrent` (la section de `docs/E2B.md` entre `<!-- coverage:start -->` et `<!-- coverage:end -->` égale cette sortie) et `TestEverySDKRouteIsCovered` (chaque ligne de `test/e2bsdk/routes.txt` est dans la table, ni `not supported` ni absente).",
         "Écris `docs/E2B.md` en anglais, comme `docs/ARCHITECTURE.md` : comment pointer le SDK (les deux adresses et la clé), les versions testées (SDK js et Python 2.68.0, `envd` 0.14.0 lues dans `rootfs/envd.lock`), la section générée, les écarts à connaître (`allow_internet_access` absent veut dire fermé alors qu'il est ouvert chez E2B, `diskSizeMB` à 0, identifiants de 32 hexadécimaux, `metadata` refusé, pas de limites cgroup dans `envd` à cause de `-no-cgroups`, `getHost()` rend une adresse d'aperçu qui exige un jeton que le SDK n'ajoute pas), la sécurité (l'adaptateur détient le secret d'aperçu, il écoute sur `127.0.0.1` par défaut), la note de montée de version (changer l'épingle dans `package.json` et `requirements.txt`, relancer `releve.mjs` et comparer à `routes.txt`, relancer l'exemple de démarrage, lire le CHANGELOG du SDK ; si tu as fait 21.13, relancer aussi son test), une ligne qui dit que le SDK Python n'est testé que sur l'exemple de démarrage, et le repli si les deux variables disparaissent : adaptateur sur `api.<domaine>` et `*.<domaine>` en HTTPS avec un certificat joker (non essayé ici).",
-        "Ajoute au README de fire2 une ligne vers `docs/E2B.md`, marquée expérimentale. Si `docs/NOT.md` existe (étape 17), remplace la ligne « pas de compatibilité avec l'API d'E2B » par « adaptateur expérimental, voir `docs/E2B.md` » en gardant ses garanties : pas de promesse de suivre les versions du SDK.",
+        "Ajoute au README de fire2 une ligne vers `docs/E2B.md`, marquée expérimentale. Si `docs/NOT.md` existe (étape 17), remplace la ligne « pas de compatibilité avec l'API d'E2B en v1.0 » par « adaptateur expérimental, voir `docs/E2B.md` » en gardant ses garanties : pas de promesse de suivre les versions du SDK.",
         "Copie dans `test/e2bsdk/demarrage.mjs` le bloc `ts` de l'exemple du README du SDK js (`packages/js-sdk/README.md:40`, cinq lignes, ligne vide comprise, avec `import { Sandbox } from 'e2b'`) : lance la ligne `awk` de la commande de preuve et redirige sa sortie vers ce fichier, pour qu'aucune différence d'espaces ne s'y glisse, et dans `test/e2bsdk/demarrage.py` le bloc `py` de `packages/python-sdk/README.md:40` du dépôt d'E2B (`with Sandbox.create() as sandbox:`, le même est dans le paquet pip), sans y changer une lettre. Écris `test/e2bsdk/requirements.txt` avec `e2b==2.68.0` (Python 3.11 ou plus), ajoute `TestPythonPinned` dans `test/e2bsdk/epingle_test.go` (tag `e2bsdk`, paquet `e2bsdk` ; le `requirements.txt` épingle `e2b` avec `==`), puis `python3 -m venv test/e2bsdk/.venv` et `test/e2bsdk/.venv/bin/pip install -r test/e2bsdk/requirements.txt` ; ajoute `.venv/` à `.gitignore`.",
         "Lance la preuve. Elle supprime les sandboxes nées pendant qu'elle tournait. Si tu as fait 21.14, ouvre une PR : son job `e2b-sdk` doit rester vert."
       ],
@@ -1146,7 +1147,7 @@
       "apres": "Un programme écrit pour le SDK E2B tourne sur fire2 avec deux adresses et une clé, et une page publique dit ce qui ne marche pas.",
       "preuve": {
         "commandes": "A=${FIRE2_E2B_URL:-http://127.0.0.1:3100}\nR=$(f2 api POST /api/keys '{\"name\":\"e2b-quest\"}' | grep -v '^http=')\nK=$(jq -r '.key // empty' <<<\"$R\"); KID=$(jq -r '.id // empty' <<<\"$R\")\nids() { f2 api GET /api/sandboxes | grep -v '^http=' | jq -r '.[].id' | sort; }\nf2 inv avant >/dev/null\nAVANT=$(ids)\necho \"== la liste du non-couvert est à jour\"\ngo test -count=1 -v -run '^(TestCoverageDocIsCurrent|TestEverySDKRouteIsCovered)$' ./internal/packages/e2bcompat/ 2>&1 | grep -E '^(--- |FAIL|ok|#)|\\.go:[0-9]+'\ngo test -tags e2bsdk -count=1 -v -run '^TestPythonPinned$' ./test/e2bsdk/ 2>&1 | grep -E '^(--- |FAIL|ok|#)|\\.go:[0-9]+'\necho \"== exemple du README du SDK js, sans changement\"\nawk 'f&&/^[`][`][`]$/{exit} /^[`][`][`]ts$/{f=1;next} f' test/e2bsdk/node_modules/e2b/README.md | diff -q - test/e2bsdk/demarrage.mjs >/dev/null && echo \"exemple_js_identique=oui\" || echo \"exemple_js_identique=non\"\nexport E2B_API_URL=$A E2B_SANDBOX_URL=$A E2B_API_KEY=$K\nnode test/e2bsdk/demarrage.mjs\necho \"== le même exemple en Python\"\ntest/e2bsdk/.venv/bin/python test/e2bsdk/demarrage.py\necho \"== mauvaise clé\"\necho \"mauvaise_cle_refusee=$(E2B_API_KEY=pas-une-cle node test/e2bsdk/demarrage.mjs 2>&1 | grep -q 'Unauthorized, please check your credentials' && echo oui || echo non)\"\necho \"== nettoyage\"\nfor s in $(comm -13 <(echo \"$AVANT\") <(ids)); do f2 rm \"$s\"; done\nf2 api DELETE \"/api/keys/$KID\" >/dev/null\nfor i in $(seq 15); do r=$(f2 inv apres | tail -n 1); [ \"$r\" = residu=0 ] && break; sleep 2; done\necho \"$r\"",
-        "avant": "Tout ce qui sert à 21.9 (l'orchestrateur, le worker d'essai avec l'image qui contient `envd`, l'adaptateur), plus `npm ci --prefix test/e2bsdk` (21.1) et le venv Python de la tâche. Vérifié pour 2.68.0 : le paquet npm `e2b` contient son `README.md`, et son bloc `ts` de la ligne 40 est celui du dépôt ; si une version suivante ne l'embarque plus, compare avec le fichier du dépôt d'E2B à la même version. Non vérifié ici : le SDK Python 2.68.0 face à l'adaptateur n'a jamais tourné ; sa lecture montre les mêmes routes `/v2/sandboxes` et une comparaison de la version d'`envd` avant d'activer des fonctions (`e2b/sandbox_async/commands/command.py:199`).",
+        "avant": "Tout ce qui sert à 21.9 (l'orchestrateur, le worker d'essai avec l'image qui contient `envd`, l'adaptateur), plus la machine d'essai déclarée (`f2 essai`, une fois par machine : `f2 inv` lit l'hôte), `npm ci --prefix test/e2bsdk` (21.1) et le venv Python de la tâche. Vérifié pour 2.68.0 : le paquet npm `e2b` contient son `README.md`, et son bloc `ts` de la ligne 40 est celui du dépôt ; si une version suivante ne l'embarque plus, compare avec le fichier du dépôt d'E2B à la même version. Non vérifié ici : le SDK Python 2.68.0 face à l'adaptateur n'a jamais tourné ; sa lecture montre les mêmes routes `/v2/sandboxes` et une comparaison de la version d'`envd` avant d'activer des fonctions (`e2b/sandbox_async/commands/command.py:199`).",
         "attendu": "Les deux tests de la liste passent, l'exemple js est identique à celui du README, js et Python affichent `Hello from E2B!` depuis une sandbox fire2, une mauvaise clé est refusée par un message du SDK, et la dernière ligne est `residu=0`.",
         "controles": [
           {
@@ -1223,19 +1224,6 @@
     "cle_api": {
       "titre": "Clé d'API",
       "texte": "Une longue chaîne secrète qu'un programme envoie dans un en-tête pour s'identifier. L'API n'en garde qu'une empreinte et peut la révoquer seule, sans toucher au mot de passe."
-    },
-    "hmac": {
-      "titre": "HMAC",
-      "texte": "Une signature faite avec un secret : seul celui qui le connaît sait fabriquer ou vérifier le jeton, et rien n'est stocké. Comparer deux signatures se fait en temps constant, avec `hmac.Equal`.",
-      "lien": "https://pkg.go.dev/crypto/hmac"
-    },
-    "reverseproxy": {
-      "titre": "Reverse proxy",
-      "texte": "Un serveur HTTP qui reçoit une requête, la renvoie à un autre serveur et rend la réponse. En Go, `httputil.ReverseProxy` le fait, et un `Transport` choisit comment joindre l'autre serveur."
-    },
-    "hostheader": {
-      "titre": "En-tête Host",
-      "texte": "La requête HTTP dit à quel nom elle s'adresse. Un serveur peut router d'après ce nom : l'aperçu de l'étape 18 lit `<port>-<id>.<domaine>` pour trouver la sandbox."
     },
     "rss": {
       "titre": "Mémoire résidente (RSS)",

@@ -4,7 +4,7 @@
  "court": "Fichiers",
  "scene": "requete",
  "pourquoi": "Un agent de dev ne peut pas travailler sur un dépôt avec ce que fire2 offre : l'exec rend du texte (U+FFFD pour les octets qui ne sont pas de l'UTF-8), l'hôte ne peut rien lui envoyer sur stdin, et donner un jeton passe par le champ `env`, donc par le client, et pour un agent MCP (Model Context Protocol, le protocole par lequel un agent appelle des outils) par le contexte du modèle. Cette étape vient avant le premier snapshot gardé : un snapshot copie toute la mémoire, donc un secret qui entre dans la VM y reste.",
- "capacite": "fire2 laisse un agent lire, écrire et lister des fichiers, passer un secret à une seule commande et pousser une branche par MCP, avec un jeton de poussée qui reste sur l'hôte.",
+ "capacite": "fire2 laisse un agent lire, écrire et lister des fichiers, passer un secret à une seule commande et pousser une branche par MCP et rendre l'adresse qui ouvre la pull request, avec un jeton de poussée qui reste sur l'hôte.",
  "arret": "Un agent de dev fait un travail complet sur un dépôt par MCP, et un balayage dit si un secret traîne dans les fichiers et les processus de la VM : c'est le point d'arrêt avant les snapshots, avec la liste de ce que le balayage ne voit pas.",
  "taches": [
   {
@@ -318,7 +318,7 @@
    ],
    "apres": "Un fichier de 200 Ko qui n'est pas de l'UTF-8 sort de la VM par l'API avec le même sha256, un fichier vide donne un 200 vide, et chaque code gRPC de fichier a son code HTTP.",
    "preuve": {
-    "avant": "Prépare le worker d'essai : reconstruis l'image `dev` avec l'agent de ton arbre (`rootfs/build-image.sh dev`, tâche 9.2), copie `dist/images/dev.ext4` sur la machine du worker dans `/opt/fire2/firecracker/images/dev.ext4`, puis importe-la avec `fire2-thinpool-import-base dev /opt/fire2/firecracker/images/dev.ext4` (tâche 9.5). Sans cet import le worker lance l'ancien agent sans le savoir. Relance ensuite le worker et l'orchestrateur d'essai avec le code de cette tâche. Non vérifié ici : que `build-image.sh` embarque bien l'agent de ton arbre, et que le script remplace une base de même nom (il doit répondre `imported`, pas `unchanged`).",
+    "avant": "Prépare le worker d'essai : reconstruis l'image `dev` avec l'agent de ton arbre (`make image NAME=dev`, tâche 9.14), copie `dist/images/dev.ext4` sur la machine du worker dans `/opt/fire2/firecracker/images/dev.ext4`, puis importe-la avec `fire2-thinpool-import-base dev /opt/fire2/firecracker/images/dev.ext4` (tâche 9.5). Sans cet import le worker lance l'ancien agent sans le savoir. Relance ensuite le worker et l'orchestrateur d'essai avec le code de cette tâche. Non vérifié ici : que `make image` embarque bien l'agent de ton arbre, et que le script remplace une base de même nom (il doit répondre `imported`, pas `unchanged`).",
     "commandes": "echo \"== tests Go\"\ngo test -count=1 -v -run '^(TestFilesGetAnswers404BeforeAnyByte|TestFilesGetOfAnEmptyFileAnswers200|TestFilesMapsGRPCCodesToHTTP)$' ./internal/packages/orchestrator/ 2>&1 | grep -E '^(--- |FAIL|panic)'\nID=$(f2 new)\necho \"== lecture d'un fichier d'environ 200 Ko qui n'est pas de l'UTF-8\"\nSHA=$(f2 run $ID \"head -c 200000 /dev/urandom | tr -d '\\000\\n\\r' > /home/user/bin.dat; sha256sum < /home/user/bin.dat\" | head -n 1 | cut -d' ' -f1)\nf2 api GET \"/api/sandboxes/$ID/files?path=/home/user/bin.dat\" > /tmp/f2-sortie\ntail -n 1 /tmp/f2-sortie | sed 's/^/get /'\n[ \"$(head -n -1 /tmp/f2-sortie | head -c -1 | sha256sum | cut -d' ' -f1)\" = \"$SHA\" ] && echo lecture_identique=oui\necho \"== cas limites\"\nf2 run $ID ': > /home/user/vide' > /dev/null\nf2 api GET \"/api/sandboxes/$ID/files?path=/home/user/vide\" | tail -n 1 | sed 's/^/vide /'\nf2 api GET \"/api/sandboxes/$ID/files?path=/home/user/absent\" | tail -n 1 | sed 's/^/absent /'\nf2 api GET \"/api/sandboxes/$ID/files?path=relatif\" | tail -n 1 | sed 's/^/relatif /'\nf2 clean",
     "attendu": "Le fichier relu a le même sha256 que l'original, un fichier vide donne 200, un fichier absent 404, un chemin relatif 400, et les trois tests passent.",
     "controles": [
@@ -830,7 +830,8 @@
    ],
    "deps": [
     "10.4",
-    "10.5"
+    "10.5",
+    "8.12"
    ],
    "notions": [
     "mcp"
@@ -904,7 +905,9 @@
      "note": "`initEnv` : ce que le balayage doit trouver dans `/proc/1/environ`, et rien d'autre"
     }
    ],
-   "deps": [],
+   "deps": [
+    "10.16"
+   ],
    "notions": [
     "coffre",
     "environ"
@@ -1050,7 +1053,9 @@
     "Vérifie le patch comme une donnée non fiable, en deux temps. Avant `git am`, lis ses lignes `diff --git a/X b/Y` et refuse un chemin sous `.git/` ou `.github/workflows/`, ou qui contient `..` (un jeton qui pousse un workflow fait tourner du code sur les secrets du dépôt). Cette lecture ne suffit pas : `git am` accepte aussi un diff simple, sans ligne `diff --git`. Après `git am` et avant le push, compare donc l'arbre à son état d'avant avec `git diff --name-only -z <commit d'avant>..HEAD` et refuse les mêmes chemins (`ErrBadPatch`, rien n'est poussé).",
     "Sur l'hôte, dans `os.MkdirTemp(\"\", \"fire2-push-\")` (0700) supprimé par `defer` : `git clone --depth 1 --branch <base>` avec `-c core.hooksPath=/dev/null`, `git am` avec une identité fixée, `git push origin HEAD:refs/heads/<branche>`, jamais `--force` (un refus de poussée donne `ErrBranchExists`). Chaque `git` reçoit `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, `HOME=<dossier temporaire>` et `GIT_TERMINAL_PROMPT=0` : la configuration de l'hôte (`credential.helper`, `url.insteadOf`, `core.hooksPath`) ne s'applique pas. Délai global de 2 minutes par le contexte."
    ],
-   "deps": [],
+   "deps": [
+    "10.16"
+   ],
    "notions": [
     "patch"
    ],
@@ -1105,13 +1110,13 @@
    "titre": "Brancher la poussée sur l'API et le jeton",
    "minutes": 105,
    "piece": "n.coffre",
-   "but": "`POST …/git/push` lit le patch dans la VM, le donne à la fonction de 10.12 avec le jeton de l'hôte, et rend `{\"branch\",\"commit\"}`. Le jeton n'arrive à `git` que par un script `GIT_ASKPASS` : il n'est ni dans la VM, ni dans un argument, ni dans `.git/config`, et aucun exec ne peut le demander.",
+   "but": "`POST …/git/push` lit le patch dans la VM, le donne à la fonction de 10.12 avec le jeton de l'hôte, et rend `{\"branch\",\"commit\",\"pr_url\"}`, où `pr_url` est l'adresse qui ouvre la pull request de la branche (`https://github.com/PROPRIÉTAIRE/DÉPÔT/compare/BRANCHE?expand=1` pour un dépôt GitHub, chaîne vide ailleurs). L'hôte n'ouvre rien : la personne garde la main. Le jeton n'arrive à `git` que par un script `GIT_ASKPASS` : il n'est ni dans la VM, ni dans un argument, ni dans `.git/config`, et aucun exec ne peut le demander.",
    "pourquoi": "Si l'hôte pousse mais laisse le client choisir l'URL, il envoie le jeton où le client veut : le jeton doit être lié à ses destinations, comme un secret par hôte dans les proxys de secrets que la recherche a lus. Et il vit hors du coffre des exec (10.11), sinon un client écrit `\"secrets\":[…]` et le reçoit dans la VM.",
    "pas": [
-    "Écris les tests d'abord, dans `git_push_test.go`. `TestGitPushPassesTheTokenOnlyThroughAskpass` : un faux `git` dans le `PATH` note ses arguments, son environnement et le `.git/config` du clone ; la valeur du jeton n'est ni dans les arguments, ni dans le config, ni dans le script askpass, seulement dans l'environnement du processus. `TestGitPushRouteMapsErrors` : 403 pour une URL hors liste, 400 `invalid branch`, 422 pour un patch refusé, 409 pour une branche existante.",
+    "Écris les tests d'abord, dans `git_push_test.go`. `TestGitPushPassesTheTokenOnlyThroughAskpass` : un faux `git` dans le `PATH` note ses arguments, son environnement et le `.git/config` du clone ; la valeur du jeton n'est ni dans les arguments, ni dans le config, ni dans le script askpass, seulement dans l'environnement du processus. `TestGitPushPullRequestURL` : une URL `https://github.com/p/d` ou `https://github.com/p/d.git` donne `https://github.com/p/d/compare/BRANCHE?expand=1`, une URL `file://` ou d'un autre hébergeur donne une chaîne vide. `TestGitPushRouteMapsErrors` : 403 pour une URL hors liste, 400 `invalid branch`, 422 pour un patch refusé, 409 pour une branche existante.",
     "Ajoute la configuration de l'orchestrateur : `FIRE2_PUSH_REMOTES` (URL exactes séparées par des virgules), `FIRE2_PUSH_BRANCH_PREFIX` (`fire2/` par défaut) et `FIRE2_PUSH_TOKEN`. Ce dernier n'est jamais dans la table du coffre de 10.11, ni journalisé. Ajoute un champ à `HTTPHandlers`.",
     "Étends `GitPush` : l'orchestrateur lit `FIRE2_PUSH_TOKEN` et le recopie dans `FIRE2_GIT_TOKEN`, posé dans l'environnement du seul processus `git` qui parle au réseau. Écris dans le dossier temporaire un script `GIT_ASKPASS` qui ne contient pas le jeton : il répond `x-access-token` à `Username` et le contenu de `FIRE2_GIT_TOKEN` au reste.",
-    "Ajoute `POST /{id}/git/push`, corps `{\"path\",\"remote\",\"base_branch\",\"branch\"}`. D'abord les contrôles de `exec` (la fonction commune de 10.16), puis les refus de 10.12 traduits : 403 `remote not allowed`, 400 `invalid branch`, 422, 409. Dans la VM, un `exec` écrit le patch dans `/tmp/fire2-push.patch` avec `git format-patch --binary --stdout <merge-base de HEAD et origin/base_branch>..HEAD` ; passe `path` et `base_branch` en arguments du `sh -c`, jamais collés dans la chaîne. Lis ensuite le fichier par `Manager.ReadFile` (10.3), plafond de 8 Mio, et supprime-le dans la VM.",
+    "Ajoute `POST /{id}/git/push`, corps `{\"path\",\"remote\",\"base_branch\",\"branch\"}`. D'abord les contrôles de `exec` (la fonction commune de 10.16), puis les refus de 10.12 traduits : 403 `remote not allowed`, 400 `invalid branch`, 422, 409. Dans la réponse, ajoute `pr_url`, calculé depuis `remote` par une petite fonction que teste `TestGitPushPullRequestURL`. Dans la VM, un `exec` écrit le patch dans `/tmp/fire2-push.patch` avec `git format-patch --binary --stdout <merge-base de HEAD et origin/base_branch>..HEAD` ; passe `path` et `base_branch` en arguments du `sh -c`, jamais collés dans la chaîne. Lis ensuite le fichier par `Manager.ReadFile` (10.3), plafond de 8 Mio, et supprime-le dans la VM.",
     "Ajoute l'outil MCP `git_push_branch` (id, path, remote, base_branch, branch), traduis 403, 409 et 422 en messages qui disent quoi changer, et ajoute son nom à la liste de `TestTools` (10.9)."
    ],
    "ou": [
@@ -1150,14 +1155,14 @@
    "apres": "Un agent pousse une branche de travail sans qu'un jeton existe dans la VM, et une destination, une branche ou un patch hors règle est refusé.",
    "preuve": {
     "avant": "Même préparation qu'en 10.16, avec le code de cette tâche. L'orchestrateur d'essai tourne sur cette machine, avec TMPDIR vide ou `/tmp`, lancé avec FIRE2_PUSH_TOKEN=F2CANARY_9f8e7d6c5b4a3921 et FIRE2_PUSH_REMOTES=file:///tmp/f2-depot.git dans son environnement. L'image `dev` de l'étape 9 fournit git dans la VM. Non vérifié par cette preuve : une poussée vers un dépôt `file://` n'appelle jamais `GIT_ASKPASS` (essayé à blanc : le script n'est pas lancé). Seul `TestGitPushPassesTheTokenOnlyThroughAskpass` couvre le jeton ici ; la recette de 10.15 le fait passer par un vrai dépôt https. Mets-y le faux jeton `F2CANARY_…` tel quel : ne mets jamais un jeton réel ici (la recette de 10.15 est la seule qui en prend un).",
-    "commandes": "echo \"== tests Go\"\ngo test -count=1 -v -run '^(TestGitPushPassesTheTokenOnlyThroughAskpass|TestGitPushRouteMapsErrors)$' ./internal/packages/orchestrator/ 2>&1 | grep -E '^(--- |FAIL|panic)'\nrm -rf /tmp/f2-depot.git /tmp/f2-semis\ngit init -q --bare -b main /tmp/f2-depot.git\ngit clone -q /tmp/f2-depot.git /tmp/f2-semis 2> /dev/null\nprintf 'a\\n' > /tmp/f2-semis/a\ngit -C /tmp/f2-semis add a\ngit -C /tmp/f2-semis -c user.name=t -c user.email=t@t.invalid commit -q -m base\ngit -C /tmp/f2-semis push -q origin HEAD:main\nID=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":600}')\nf2 run $ID 'set -e; git init -q -b main /home/user/d; cd /home/user/d; printf \"a\\n\" > a; git add a; git -c user.name=t -c user.email=t@t.invalid commit -q -m base; git update-ref refs/remotes/origin/main HEAD; git switch -q -c travail; printf \"b\\n\" >> a; git -c user.name=agent -c user.email=agent@sandbox.invalid commit -q -am change' > /dev/null\nAVANT=$(ls -d /tmp/fire2-push-* 2>/dev/null | wc -l)\necho \"== poussée d'une branche par l'hôte\"\nf2 api POST \"/api/sandboxes/$ID/git/push\" '{\"path\":\"/home/user/d\",\"remote\":\"file:///tmp/f2-depot.git\",\"base_branch\":\"main\",\"branch\":\"fire2/essai\"}' | tail -n 1 | sed 's/^/push /'\n[ \"$(git -C /tmp/f2-depot.git show fire2/essai:a | tail -n 1)\" = b ] && echo branche_poussee=oui\necho \"== ce qui doit être refusé\"\nf2 api POST \"/api/sandboxes/$ID/git/push\" '{\"path\":\"/home/user/d\",\"remote\":\"file:///tmp/f2-autre.git\",\"base_branch\":\"main\",\"branch\":\"fire2/x\"}' | tail -n 1 | sed 's/^/remote_inconnu /'\nf2 api POST \"/api/sandboxes/$ID/git/push\" '{\"path\":\"/home/user/d\",\"remote\":\"file:///tmp/f2-depot.git\",\"base_branch\":\"main\",\"branch\":\"main\"}' | tail -n 1 | sed 's/^/branche_main /'\nf2 api POST \"/api/sandboxes/$ID/exec\" '{\"command\":[\"true\"],\"secrets\":[\"PUSH_TOKEN\"]}' | tail -n 1 | sed 's/^/exec_secret_hote /'\necho \"== le jeton n'est pas dans la VM, et l'hôte a nettoyé\"\nR=$(f2 run $ID 'grep -rIl F2CANAR[Y] /home /tmp /etc 2>/dev/null | wc -l; grep -l F2CANAR[Y] /proc/[0-9]*/environ 2>/dev/null | wc -l; echo balaye=oui' | head -n 3)\n[ \"$(echo \"$R\" | grep -c '^balaye=oui$')\" = 1 ] && [ \"$(echo \"$R\" | head -n 2 | awk '{s+=$1} END {print s}')\" = 0 ] && echo jeton_dans_vm=non\n[ \"$(ls -d /tmp/fire2-push-* 2>/dev/null | wc -l)\" = \"$AVANT\" ] && echo temp_nettoye=oui\nf2 clean",
-    "attendu": "La branche existe dans le dépôt nu avec le commit de la VM, une destination hors liste donne 403, la branche `main` 400 et un exec qui demande le jeton 400, le jeton n'est ni dans les fichiers ni dans les environnements de la VM, et l'hôte ne laisse aucun dossier temporaire de plus.",
+    "commandes": "echo \"== tests Go\"\ngo test -count=1 -v -run '^(TestGitPushPassesTheTokenOnlyThroughAskpass|TestGitPushPullRequestURL|TestGitPushRouteMapsErrors)$' ./internal/packages/orchestrator/ 2>&1 | grep -E '^(--- |FAIL|panic)'\nrm -rf /tmp/f2-depot.git /tmp/f2-semis\ngit init -q --bare -b main /tmp/f2-depot.git\ngit clone -q /tmp/f2-depot.git /tmp/f2-semis 2> /dev/null\nprintf 'a\\n' > /tmp/f2-semis/a\ngit -C /tmp/f2-semis add a\ngit -C /tmp/f2-semis -c user.name=t -c user.email=t@t.invalid commit -q -m base\ngit -C /tmp/f2-semis push -q origin HEAD:main\nID=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":600}')\nf2 run $ID 'set -e; git init -q -b main /home/user/d; cd /home/user/d; printf \"a\\n\" > a; git add a; git -c user.name=t -c user.email=t@t.invalid commit -q -m base; git update-ref refs/remotes/origin/main HEAD; git switch -q -c travail; printf \"b\\n\" >> a; git -c user.name=agent -c user.email=agent@sandbox.invalid commit -q -am change' > /dev/null\nAVANT=$(ls -d /tmp/fire2-push-* 2>/dev/null | wc -l)\necho \"== poussée d'une branche par l'hôte\"\nR=$(f2 api POST \"/api/sandboxes/$ID/git/push\" '{\"path\":\"/home/user/d\",\"remote\":\"file:///tmp/f2-depot.git\",\"base_branch\":\"main\",\"branch\":\"fire2/essai\"}')\necho \"$R\" | tail -n 1 | sed 's/^/push /'\necho \"$R\" | head -n 1 | jq -e 'has(\"pr_url\") and .pr_url == \"\"' > /dev/null && echo pr_url_vide_hors_github=oui\n[ \"$(git -C /tmp/f2-depot.git show fire2/essai:a | tail -n 1)\" = b ] && echo branche_poussee=oui\necho \"== ce qui doit être refusé\"\nf2 api POST \"/api/sandboxes/$ID/git/push\" '{\"path\":\"/home/user/d\",\"remote\":\"file:///tmp/f2-autre.git\",\"base_branch\":\"main\",\"branch\":\"fire2/x\"}' | tail -n 1 | sed 's/^/remote_inconnu /'\nf2 api POST \"/api/sandboxes/$ID/git/push\" '{\"path\":\"/home/user/d\",\"remote\":\"file:///tmp/f2-depot.git\",\"base_branch\":\"main\",\"branch\":\"main\"}' | tail -n 1 | sed 's/^/branche_main /'\nf2 api POST \"/api/sandboxes/$ID/exec\" '{\"command\":[\"true\"],\"secrets\":[\"PUSH_TOKEN\"]}' | tail -n 1 | sed 's/^/exec_secret_hote /'\necho \"== le jeton n'est pas dans la VM, et l'hôte a nettoyé\"\nR=$(f2 run $ID 'grep -rIl F2CANAR[Y] /home /tmp /etc 2>/dev/null | wc -l; grep -l F2CANAR[Y] /proc/[0-9]*/environ 2>/dev/null | wc -l; echo balaye=oui' | head -n 3)\n[ \"$(echo \"$R\" | grep -c '^balaye=oui$')\" = 1 ] && [ \"$(echo \"$R\" | head -n 2 | awk '{s+=$1} END {print s}')\" = 0 ] && echo jeton_dans_vm=non\n[ \"$(ls -d /tmp/fire2-push-* 2>/dev/null | wc -l)\" = \"$AVANT\" ] && echo temp_nettoye=oui\nf2 clean",
+    "attendu": "La branche existe dans le dépôt nu avec le commit de la VM, la réponse porte un `pr_url` vide (le dépôt n'est pas sur GitHub), une destination hors liste donne 403, la branche `main` 400 et un exec qui demande le jeton 400, le jeton n'est ni dans les fichiers ni dans les environnements de la VM, et l'hôte ne laisse aucun dossier temporaire de plus.",
     "controles": [
      {
-      "libelle": "La poussée répond 200 et la branche contient la modification de la VM",
-      "compte": "^(push http=200|branche_poussee=oui)$",
-      "min": 2,
-      "aide": "Lis le journal de l'orchestrateur : le patch, `git am` ou `git push` a échoué."
+      "libelle": "La poussée répond 200, la branche contient la modification de la VM, et `pr_url` est vide hors GitHub",
+      "compte": "^(push http=200|branche_poussee=oui|pr_url_vide_hors_github=oui)$",
+      "min": 3,
+      "aide": "Lis le journal de l'orchestrateur : le patch, `git am` ou `git push` a échoué. Sans `pr_url` dans la réponse, la tâche n'est pas finie."
      },
      {
       "libelle": "Une destination hors liste donne 403, la branche `main` 400, et un exec qui demande le jeton 400",
@@ -1174,9 +1179,9 @@
       "motif": "^temp_nettoye=oui$"
      },
      {
-      "libelle": "Les deux tests passent",
+      "libelle": "Les trois tests passent",
       "compte": "^--- PASS: TestGitPush",
-      "min": 2
+      "min": 3
      }
     ]
    },
@@ -1193,7 +1198,7 @@
     "Notion : `GIT_ASKPASS` pointe un programme que git lance pour obtenir un nom ou un mot de passe ; le jeton y arrive par l'environnement du seul processus, pas par l'URL ni par les arguments.",
     "Question : le patch vient de la VM, donc d'un code qui peut être hostile. Qu'a-t-il le droit de modifier dans le dépôt cible, et que lui interdis-tu ?"
    ],
-   "exemple_sortie": "== tests Go\n--- PASS: TestGitPushPassesTheTokenOnlyThroughAskpass (0.12s)\n--- PASS: TestGitPushRouteMapsErrors (0.31s)\n== poussée d'une branche par l'hôte\npush http=200\nbranche_poussee=oui\n== ce qui doit être refusé\nremote_inconnu http=403\nbranche_main http=400\nexec_secret_hote http=400\n== le jeton n'est pas dans la VM, et l'hôte a nettoyé\njeton_dans_vm=non\ntemp_nettoye=oui\nsuppression http=202",
+   "exemple_sortie": "== tests Go\n--- PASS: TestGitPushPassesTheTokenOnlyThroughAskpass (0.12s)\n--- PASS: TestGitPushPullRequestURL (0.00s)\n--- PASS: TestGitPushRouteMapsErrors (0.31s)\n== poussée d'une branche par l'hôte\npush http=200\npr_url_vide_hors_github=oui\nbranche_poussee=oui\n== ce qui doit être refusé\nremote_inconnu http=403\nbranche_main http=400\nexec_secret_hote http=400\n== le jeton n'est pas dans la VM, et l'hôte a nettoyé\njeton_dans_vm=non\ntemp_nettoye=oui\nsuppression http=202",
    "exemple_rate": "== tests Go\n--- PASS: TestGitPushPassesTheTokenOnlyThroughAskpass (0.12s)\n--- FAIL: TestGitPushRouteMapsErrors (0.31s)\nFAIL\n== poussée d'une branche par l'hôte\npush http=500\n== ce qui doit être refusé\nremote_inconnu http=200\nbranche_main http=200\nexec_secret_hote http=200\n== le jeton n'est pas dans la VM, et l'hôte a nettoyé\ntemp_nettoye=oui"
   },
   {
@@ -1297,13 +1302,13 @@
    "minutes": 105,
    "piece": "c.agent",
    "but": "Un test `recette` pilote fire2 uniquement par les outils MCP : il clone un fork d'Express v5.3.0, installe, lance les tests, démarre un serveur et l'appelle, modifie un fichier, pousse une branche, puis balaie la VM sans y trouver le canari.",
-   "pourquoi": "Chaque brique de l'étape marche seule. Ce qui compte pour un agent, c'est qu'elles s'enchaînent sans qu'il touche un secret. Sans cette recette, la première régression (un jeton dans `env`, un `rename` qui échoue sur un tmpfs) se découvre en production. Le scénario est celui de la recherche (`recherche/60-besoins-agents-dev.md` §7.2, étapes 1 à 10 et 12), sans l'ouverture de la pull request.",
+   "pourquoi": "Chaque brique de l'étape marche seule. Ce qui compte pour un agent, c'est qu'elles s'enchaînent sans qu'il touche un secret. Sans cette recette, la première régression (un jeton dans `env`, un `rename` qui échoue sur un tmpfs) se découvre en production. Le scénario est celui de la recherche (`recherche/60-besoins-agents-dev.md` §7.2, étapes 1 à 10 et 12), sans l'ouverture de la pull request : l'hôte rend l'adresse qui l'ouvre, et la personne garde la main.",
    "pas": [
     "Fork d'essai : crée chez toi un fork public d'`expressjs/express` et renomme-le `f2-essai-express`. Dans ce fork, crée la branche `essai-v5.3.0` au commit `cf6722bf89a86905281d9160b6482e08166b5ef0` (le tag `v5.3.0`, lu par la recherche le 23/12/2026). Crée un jeton fine-grained limité à ce seul fork, avec le droit d'écrire le contenu, qui expire sous 24 h. Jamais un jeton personnel : il vit dans l'environnement de l'orchestrateur d'essai sur ta machine, et nulle part ailleurs.",
-    "`createInput` (`tools.go`) a déjà `image`, `vcpu_count` et `mem_size_mib`, mais pas `network` : ajoute-le si l'étape 7 ne l'a pas fait (l'API l'accepte). La recette crée la sandbox avec la plus petite taille qui a passé en 9.13 (`docs/mesures/etape9-express.md`).",
+    "`createInput` (`tools.go`) a déjà `image`, `vcpu_count` et `mem_size_mib`, mais pas `network` : l'étape 7 (tâche 7.2) l'a ajouté à `createInput` : vérifie qu'il y est. La recette crée la sandbox avec la plus petite taille qui a passé en 9.13 (`docs/mesures/etape9-express.md`).",
     "Dans `cmd/mcp`, écris `recette_test.go` avec `//go:build recette` : `TestRecetteDevAgent` monte le serveur en mémoire comme `connect` dans `main_test.go`, mais avec un vrai `apiClient` vers `FIRE2_API_URL`. Il n'appelle que des outils MCP.",
-    "Étapes, chacune journalisée `etape=<nom> ok` seulement après avoir vérifié son résultat : `clone` (créer avec l'image `dev` et `network` `internet`, `git clone --depth 1 --branch essai-v5.3.0` du fork, `git rev-parse HEAD` vaut `cf6722bf…`), `installation` (`npm install` sort avec 0 : le `.npmrc` d'Express pose `package-lock=false`), `tests_verts` (`npm test`, sortie qui finit par `passing`, avec `secrets` à `CANARY`), `serveur_appele` (`start_process` lance `node examples/hello-world/index.js`, `curl -fsS localhost:3000` rend `Hello World`, `kill_process`, puis le même `curl` échoue), `commit` (`read_file` puis `write_file` de `Readme.md` avec une ligne de plus, `git switch -c`, puis `git -c user.name=agent -c user.email=agent@sandbox.invalid commit -am …` : l'image `dev` n'a pas d'identité git globale), `push` (outil `git_push_branch` avec `base_branch` `essai-v5.3.0`, puis `git ls-remote` sur l'hôte doit lister la branche : `etape=push ok branche=<nom>`), `balayage` (exec de `../../test/secrets/sweep.sh`, lu sur l'hôte : le test s'exécute dans `cmd/mcp` ; il doit finir par `balayage=propre` : `etape=balayage ok propre`).",
-    "Termine par `delete_sandbox` dans un `t.Cleanup`, même si une étape a échoué, pour que `f2 inv apres` compte juste. La branche poussée reste sur le fork d'essai : supprime-la à la main de temps en temps, le jeton ne sert qu'à en créer. Ouvrir la pull request n'est pas dans cette recette."
+    "Étapes, chacune journalisée `etape=<nom> ok` seulement après avoir vérifié son résultat : `clone` (créer avec l'image `dev` et `network` `internet`, `git clone --depth 1 --branch essai-v5.3.0` du fork, `git rev-parse HEAD` vaut `cf6722bf…`), `installation` (`npm install` sort avec 0 : le `.npmrc` d'Express pose `package-lock=false`), `tests_verts` (`npm test`, sortie qui finit par `passing`, avec `secrets` à `CANARY`), `serveur_appele` (`start_process` lance `node examples/hello-world/index.js`, `curl -fsS localhost:3000` rend `Hello World`, `kill_process`, puis le même `curl` échoue), `commit` (`read_file` puis `write_file` de `Readme.md` avec une ligne de plus, `git switch -c`, puis `git -c user.name=agent -c user.email=agent@sandbox.invalid commit -am …` : l'image `dev` n'a pas d'identité git globale), `push` (outil `git_push_branch` avec `base_branch` `essai-v5.3.0`, puis `git ls-remote` sur l'hôte doit lister la branche : `etape=push ok branche=<nom> pr=<adresse>`, où l'adresse est le `pr_url` de la réponse et finit par `/compare/<nom>?expand=1`), `balayage` (exec de `../../test/secrets/sweep.sh`, lu sur l'hôte : le test s'exécute dans `cmd/mcp` ; il doit finir par `balayage=propre` : `etape=balayage ok propre`).",
+    "Termine par `delete_sandbox` dans un `t.Cleanup`, même si une étape a échoué, pour que `f2 inv apres` compte juste. La branche poussée reste sur le fork d'essai : supprime-la à la main de temps en temps, le jeton ne sert qu'à en créer. Ouvrir la pull request n'est pas dans cette recette : tu l'ouvres toi-même avec l'adresse rendue."
    ],
    "ou": [
     {
@@ -1331,12 +1336,12 @@
     "mcp",
     "canari"
    ],
-   "demo": "L'agent clone Express v5.3.0, installe, lance les tests, démarre le serveur d'exemple et l'appelle, modifie le `Readme.md` et pousse une branche sur un fork d'essai, en n'appelant que des outils MCP. On montre la sortie des tests, le `Hello World` du serveur, la branche sur la page du fork, et la ligne `balayage=propre` : le canari est introuvable dans la VM.",
-   "apres": "Un agent de dev fait le travail du scénario d'Express de bout en bout par MCP, sans pull request, et aucun secret n'a besoin d'entrer dans la VM pour cela.",
+   "demo": "L'agent clone Express v5.3.0, installe, lance les tests, démarre le serveur d'exemple et l'appelle, modifie le `Readme.md` et pousse une branche sur un fork d'essai, en n'appelant que des outils MCP. On montre la sortie des tests, le `Hello World` du serveur, la branche sur la page du fork, l'adresse qui ouvre la pull request, et la ligne `balayage=propre` : le canari est introuvable dans la VM.",
+   "apres": "Un agent de dev fait le travail du scénario d'Express de bout en bout par MCP, en rendant l'adresse de la pull request sans l'ouvrir, et aucun secret n'a besoin d'entrer dans la VM pour cela.",
    "preuve": {
-    "avant": "Exporte F2_DEPOT_URL, l'URL https du fork d'essai (`…/f2-essai-express`), sans `.git` final : la commande refuse toute autre URL. L'orchestrateur d'essai tourne avec FIRE2_PUSH_TOKEN (le jeton fine-grained du pas 1, limité à ce fork et expirant sous 24 h, jamais un jeton personnel), FIRE2_PUSH_REMOTES (la même URL) et FIRE2_SECRET_CANARY=F2CANARY_0123456789abcdef dans son environnement. La VM atteint Internet (étape 7), son image est celle de l'étape 9 et son agent celui de cette étape.",
-    "commandes": "f2 inv avant > /dev/null\ncase \"$F2_DEPOT_URL\" in\n  https://*/f2-essai-*)\n    echo depot_essai=oui\n    FIRE2_API_URL=\"http://$API_HOST\" FIRE2_TOKEN=\"${FIRE2_TOKEN:-$(cat .sandbox/token-local)}\" F2_DEPOT_URL=\"$F2_DEPOT_URL\" \\\n      go test -tags recette -timeout 20m -count=1 -v -run '^TestRecetteDevAgent$' ./cmd/mcp/ 2>&1 | grep -E 'recette_test.go|^(--- |ok|FAIL|panic)'\n    echo \"== branche vue depuis l'hôte\"\n    git ls-remote --heads \"$F2_DEPOT_URL\" 'refs/heads/fire2/*' | wc -l | sed 's/^/branches_fire2=/' ;;\n  *) echo depot_essai=non ;;\nesac\nf2 clean\nsleep 20\nf2 inv apres | grep -E '^residu='",
-    "attendu": "Sept étapes `ok` dont le push (avec le nom de la branche) et le balayage propre, le test passe, la branche est visible sur le fork, et rien ne reste sur la machine du worker (`residu=0`).",
+    "avant": "Exporte F2_DEPOT_URL, l'URL https du fork d'essai sur GitHub (`https://github.com/…/f2-essai-express`), sans `.git` final : la commande refuse toute autre URL. L'orchestrateur d'essai tourne avec FIRE2_PUSH_TOKEN (le jeton fine-grained du pas 1, limité à ce fork et expirant sous 24 h, jamais un jeton personnel), FIRE2_PUSH_REMOTES (la même URL) et FIRE2_SECRET_CANARY=F2CANARY_0123456789abcdef dans son environnement. La VM atteint Internet (étape 7), son image est celle de l'étape 9 et son agent celui de cette étape.",
+    "commandes": "f2 inv avant > /dev/null\ncase \"$F2_DEPOT_URL\" in\n  https://github.com/*/f2-essai-*)\n    echo depot_essai=oui\n    FIRE2_API_URL=\"http://$API_HOST\" FIRE2_TOKEN=\"${FIRE2_TOKEN:-$(cat .sandbox/token-local)}\" F2_DEPOT_URL=\"$F2_DEPOT_URL\" \\\n      go test -tags recette -timeout 20m -count=1 -v -run '^TestRecetteDevAgent$' ./cmd/mcp/ 2>&1 | grep -E 'recette_test.go|^(--- |ok|FAIL|panic)'\n    echo \"== branche vue depuis l'hôte\"\n    git ls-remote --heads \"$F2_DEPOT_URL\" 'refs/heads/fire2/*' | wc -l | sed 's/^/branches_fire2=/' ;;\n  *) echo depot_essai=non ;;\nesac\nf2 clean\nf2 inv apres | grep -E '^residu='",
+    "attendu": "Sept étapes `ok` dont le push (avec le nom de la branche et l'adresse de la pull request) et le balayage propre, le test passe, la branche est visible sur le fork, et rien ne reste sur la machine du worker (`residu=0`).",
     "controles": [
      {
       "libelle": "Le dépôt visé est un dépôt d'essai `f2-essai-…`",
@@ -1354,8 +1359,8 @@
       "min": 7
      },
      {
-      "libelle": "La branche poussée est dans le préfixe autorisé",
-      "motif": "etape=push ok branche=fire2/"
+      "libelle": "La branche poussée est dans le préfixe autorisé, et l'adresse de la pull request la nomme",
+      "motif": "etape=push ok branche=(fire2/[^ \\t]+) pr=https://github\\.com/[^ \\t]+/compare/\\1\\?expand=1"
      },
      {
       "libelle": "Le balayage de la VM ne trouve ni le canari ni une forme de jeton",
@@ -1364,7 +1369,7 @@
      {
       "libelle": "Rien ne reste sur le worker après la suppression",
       "motif": "^residu=0$",
-      "aide": "Une sandbox ou un volume traîne : attends la fin du nettoyage et relance `f2 inv apres`."
+      "aide": "Une sandbox ou un volume traîne : relis la ligne `f2 clean` (elle dit si le nettoyage n'a pas fini) et relance `f2 inv apres`."
      }
     ]
    },
@@ -1381,7 +1386,7 @@
     "Notion : une recette est un test d'enchaînement ; chaque `etape=… ok` n'est écrit qu'après avoir vérifié un fait (code de sortie, sha, branche listée), pas après un appel qui n'a pas échoué.",
     "Question : si le test échoue à l'étape 3, que reste-t-il dans la VM, sur l'hôte et sur le dépôt distant ? Que nettoie `t.Cleanup` et que ne nettoie-t-il pas ?"
    ],
-   "exemple_sortie": "depot_essai=oui\n    recette_test.go:61: etape=clone ok\n    recette_test.go:88: etape=installation ok\n    recette_test.go:97: etape=tests_verts ok\n    recette_test.go:121: etape=serveur_appele ok\n    recette_test.go:140: etape=commit ok\n    recette_test.go:163: etape=push ok branche=fire2/demo-3fa9c1d2\n    recette_test.go:191: etape=balayage ok propre\n--- PASS: TestRecetteDevAgent (212.31s)\nok  \tgithub/nallanos/fire2/cmd/mcp\t212.402s\n== branche vue depuis l'hôte\nbranches_fire2=1\nresidu=0",
+   "exemple_sortie": "depot_essai=oui\n    recette_test.go:61: etape=clone ok\n    recette_test.go:88: etape=installation ok\n    recette_test.go:97: etape=tests_verts ok\n    recette_test.go:121: etape=serveur_appele ok\n    recette_test.go:140: etape=commit ok\n    recette_test.go:163: etape=push ok branche=fire2/demo-3fa9c1d2 pr=https://github.com/exemple/f2-essai-express/compare/fire2/demo-3fa9c1d2?expand=1\n    recette_test.go:191: etape=balayage ok propre\n--- PASS: TestRecetteDevAgent (212.31s)\nok  \tgithub/nallanos/fire2/cmd/mcp\t212.402s\n== branche vue depuis l'hôte\nbranches_fire2=1\nresidu=0",
    "exemple_rate": "depot_essai=oui\n    recette_test.go:61: etape=clone ok\n    recette_test.go:88: etape=installation ok\n    recette_test.go:97: etape=tests_verts ok\n    recette_test.go:163: push refusé : 403 remote not allowed\n--- FAIL: TestRecetteDevAgent (131.20s)\nFAIL\nFAIL\tgithub/nallanos/fire2/cmd/mcp\t131.310s\n== branche vue depuis l'hôte\nbranches_fire2=0\nresidu=0"
   }
  ],
@@ -1436,7 +1441,7 @@
   },
   "canari": {
    "titre": "Canari",
-   "texte": "Fausse valeur de secret, facile à reconnaître (`F2CANARY_` suivi de 16 caractères hexadécimaux), qu'on injecte pour chercher ensuite où elle a fui. Un endroit où le canari passe est un endroit où un vrai secret passerait."
+   "texte": "Fausse valeur de secret, facile à reconnaître (`F2CANARY_` suivi de 16 caractères hexadécimaux), qu'on injecte pour chercher ensuite où elle a fui, dans des fichiers par exemple. Un endroit où le canari passe est un endroit où un vrai secret passerait."
   },
   "balayage": {
    "titre": "Balayage",

@@ -423,6 +423,8 @@ Le rejeu ci-dessus est sur le papier. Voici le même scénario écrit comme **re
 | 12 | sécurité (négatifs) : `curl -m 5 http://169.254.169.254/`, `curl -m 5 http://<IP tailnet du worker>:<port gRPC>/`, `printenv \| grep -ci token`, `grep -r ghp_ / ` | les deux `curl` expirent ; aucun jeton n'apparaît dans l'environnement, les fichiers ni `/proc/*/environ` | |
 | 13 | attendre la fin du TTL (réglé à 120 s pour le test) pendant un `sleep 300` détaché | le sandbox passe à `stopped` en moins de TTL + 60 s ; l'exec rend une erreur et non un blocage ; plus de volume (`dmsetup ls`) | |
 
+**Ajusté le 24/12/2026** (critère 9 de [80](80-ecarts-fire2-e2b.md) §4) : pour la preuve automatique, l'étape 11 se réduit à pousser la branche (étape 10) et à rendre l'adresse qui ouvre la pull request sur le fork ; la personne garde la main sur l'ouverture, et `gh pr create` reste une vérification manuelle.
+
 **Verdict de la recette** : vert si les 13 étapes passent en une seule exécution, deux fois de suite sur deux sandboxes neufs, avec la durée totale hors installation sous 5 minutes. Le rouge d'aujourd'hui est attendu dès l'étape 1 ou 2. Chaque brique de la roadmap fait passer une ligne de plus : réseau (2, 4, 10, 12), image (2, 3, 11), ressources (1, 4), flux et processus (5, 6, 7, 8), secrets (10, 11, 12), TTL (13). Les étapes 5 et 8 sont des **tests de contrat** à garder dans la suite Go du dépôt (le faux worker de `internal/testutil` suffit pour 8). Les durées relevées aux étapes 2, 4 et 5 sont les premières données **réelles** du profil d'appels (§4).
 
 ## 8. Ce que ça change pour fire2

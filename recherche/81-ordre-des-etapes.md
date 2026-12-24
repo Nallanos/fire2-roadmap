@@ -164,7 +164,7 @@ Arrêts cohérents : après 3, 9, 10, 12
 | Le hotplug PCI devient stable en 1.19+ et se prouve sur un noyau adapté (il exige le mode PCI, donc de quitter `pci=off` et le MMIO avant le premier snapshot gardé : [22](22-e2b-templates-rootfs.md) §5.2) | Le réseau cesse d'être un prérequis dur du snapshot d'or ; on peut avancer les snapshots avant le réseau |
 | L'auteur perd l'intérêt pendant les étapes 1 à 4 | Passer l'étape 5 avant les étapes 3 et 4 (au prix d'une version de Firecracker à migrer) |
 | La CI KVM devient fiable sur des runners | Y rejouer `jailer_e2e` et les tests de fuite, et resserrer le contrôle des étapes 6 à 13 |
-| La sortie réseau n'est jamais ouverte (instance publique sans réseau) | L'étape 6 se réduit à la tuyauterie, les règles et le nettoyage restent mais la politique de domaines disparaît |
+| La sortie réseau n'est jamais ouverte (démo publique sans réseau) | L'étape 6 se réduit à la tuyauterie, les règles et le nettoyage restent mais la politique de domaines disparaît |
 | Un terminal dans le navigateur (PTY) est voulu, ou le front doit suivre plusieurs processus en direct, ou un client E2B natif sans adaptateur est voulu | Revoir le transport de l'étape 7 : WebSocket pour le PTY seul, SSE par-dessus le même journal, Connect sinon ([83, D15](83-architecture-cible.md)) |
 | Un tiers veut utiliser fire2 avant l'étape 10 | Avancer l'étape 10 avant l'étape 7 |
 | Les mesures réelles du réseau (étape 6) dépassent le double des heures prévues | Couper après l'étape 9 et publier |

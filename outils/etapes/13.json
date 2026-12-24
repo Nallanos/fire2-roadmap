@@ -181,7 +181,7 @@
    "but": "Un worker qui redémarre trouve une sandbox suspendue, la reprend en charge sans la supprimer, et garde son UID : `reconcileDisk` ne la prend pas pour un reste. Le cas du crash au milieu d'une pause est tranché pour la moitié qui se règle ici.",
    "pourquoi": "Aujourd'hui, `Recover` cherche un shim vivant pour chaque dossier de sandbox (`manager.go:77-103`) et, s'il n'en trouve pas, supprime le dossier. Une sandbox suspendue n'a pas de shim : sans changement, le premier redémarrage du worker efface toutes les pauses. La boucle `reconcileDisk` (toutes les 30 s) ferait pareil.",
    "pas": [
-    "Choisis la marque qui dit « ce dossier contient une pause complète ». Décide quand elle s'écrit et comment, pour qu'un crash ne laisse jamais un dossier que `Recover` prendrait à tort pour complet. Elle contient les faits qui décideront plus tard si la reprise est permise : la version exacte de Firecracker, la version majeure du format de snapshot (`firecracker --snapshot-version`), le noyau de l'hôte, le modèle de CPU, la présence de `xsave` et le transport virtio décidé en 4.6 (virtio-mmio : les disques et le réseau se présentent à la VM comme des zones de mémoire, pas comme des périphériques PCI ; un snapshot pris ainsi se recharge ainsi). Aide : `WriteJail` écrit un fichier de façon atomique (temporaire, renommage, mode 0600).",
+    "Choisis la marque qui dit « ce dossier contient une pause complète ». Décide quand elle s'écrit et comment, pour qu'un crash ne laisse jamais un dossier que `Recover` prendrait à tort pour complet. Elle contient les faits qui décideront plus tard si la reprise est permise : tout ce qui doit être identique entre la capture et le rechargement (cherche-le dans `docs/snapshotting/versioning.md` et « Where can I resume my snapshots? » de la doc Firecracker, `firecracker --snapshot-version` donne le format) et le transport virtio décidé en 4.6 (virtio-mmio : les disques et le réseau se présentent à la VM comme des zones de mémoire, pas comme des périphériques PCI ; un snapshot pris ainsi se recharge ainsi). Question à te poser : que doit voir `Recover` si le worker s'arrête au milieu de l'écriture de la marque ? Aide : lis comment `WriteJail` écrit `jail.json` (mode 0600) et ce qu'il laisse si le processus s'arrête en route.",
     "Apprends à `Recover` (`manager.go`) à distinguer trois cas par dossier : un shim vivant (comme avant), une pause complète (adopte la sandbox comme suspendue, sans lancer de shim), et le reste (supprimé). Écris `TestRecoverAdoptsASuspendedSandbox` avec les faux `attach`, `reap` et `listDisk` de `harness`.",
     "Écris `TestReconcileDiskLeavesASuspendedSandbox` : `reconcileDisk` (`audit.go`) ne supprime pas un dossier qui porte la marque. Écris `TestAttachFindsASuspendedSandbox` dans `runtime` : `Attach` d'un dossier sans shim mais avec la marque ne rend pas l'erreur d'une sandbox disparue. Écris `TestUIDScanKeepsTheUIDOfASuspendedSandbox` : `Scan` lit déjà `jail.json` de chaque dossier, un UID de pause reste réservé et deux sandboxes ne le partagent jamais.",
     "Deux crashs au milieu d'une pause laissent un dossier sans marque : Firecracker encore là et arrêté, ou déjà tué. Décide ce que `Recover` doit faire dans chaque cas et ce que cela coûte. Écris `TestRecoverResumesAVMLeftPausedByACrash` pour le premier cas. Le second se referme à la tâche 13.7."
@@ -205,7 +205,7 @@
     {
      "nom": "internal/packages/shim/jail.go:76-89",
      "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/shim/jail.go#L76-L89",
-     "note": "`WriteJail` : fichier temporaire, renommage, 0600"
+     "note": "`WriteJail` : écriture de `jail.json`, mode 0600"
     },
     {
      "nom": "internal/packages/sandboxmgr/manager_test.go:498",
@@ -268,7 +268,7 @@
    },
    "indices": [
     "Lis `Recover` dans `manager.go` : il appelle `attach` puis `reap` sur erreur. Ta branche s'insère entre les deux.",
-    "La notion en jeu est la marque de pause, donc l'écriture atomique : un fichier temporaire puis un renommage, comme `WriteJail` dans `shim/jail.go`.",
+    "La notion en jeu est la marque de pause : après un crash, elle doit exister en entier ou pas du tout. Comment `WriteJail` dans `shim/jail.go` obtient-il ce résultat pour `jail.json` ?",
     "Quel est le seul état de dossier qui ne doit jamais être supprimé par `reconcileDisk`, et comment le reconnaît-il sans lancer Firecracker ?"
    ],
    "exemple_sortie": "== sandboxes suspendues et redémarrage\n--- PASS: TestRecoverAdoptsASuspendedSandbox (0.00s)\n--- PASS: TestReconcileDiskLeavesASuspendedSandbox (0.01s)\n--- PASS: TestRecoverResumesAVMLeftPausedByACrash (0.00s)\n--- PASS: TestRecoverAdoptsLiveShimsAndReapsTheRest (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.34s\n--- PASS: TestAttachFindsASuspendedSandbox (0.02s)\n--- PASS: TestUIDScanKeepsTheUIDOfASuspendedSandbox (0.00s)\n--- PASS: TestVMSurvivesTheWorker (0.31s)\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t0.62s",
@@ -385,7 +385,7 @@
    "but": "Firecracker peut écrire un fichier de mémoire aussi gros que la RAM de la VM (limite posée à l'étape 4, vérifiée sur l'hôte). Le worker refuse une pause quand le disque n'a pas la place, avant de toucher à la VM. Les fichiers de pause appartiennent à l'UID de la VM, en mode 0600, et se placent dans un jail neuf par lien dur, ou par copie si le lien est impossible.",
    "pourquoi": "Un fichier de mémoire fait la taille de la RAM (256 Mio pour la VM par défaut) : si la limite du jailer ne le couvre pas, Firecracker reçoit un signal et meurt, et la VM est perdue sans fichier utilisable. Depuis la tâche 4.5 la limite vaut la RAM plus une marge. Un disque plein au milieu d'une écriture donne le même résultat, et des droits trop larges laissent un autre UID lire la mémoire de la VM.",
    "pas": [
-    "Joue d'abord la première partie de la preuve, sur l'hôte, sans code : un processus avec une limite de 64 Mio écrit 100 Mio. Note le code de sortie et la taille du fichier avant de lire la suite. C'est le mécanisme qui tuerait Firecracker.",
+    "Joue d'abord la première partie de la preuve, sur l'hôte, sans code (`FIRE2_HOTE` doit nommer la machine déclarée par `f2 essai` en 1.9, sinon `f2h` refuse) : un processus avec une limite de 64 Mio écrit 100 Mio. Note le code de sortie et la taille du fichier avant de lire la suite. C'est le mécanisme qui tuerait Firecracker.",
     "Vérifie que 4.5 est faite : le processus Firecracker d'une VM de 256 Mio a une ligne `Max file size` d'au moins RAM plus marge dans `/proc/<pid>/limits` (la deuxième partie de la preuve). Si elle vaut encore 64 Mio, termine 4.5 avant de continuer : ne refais pas la limite ici.",
     "Refuse une pause avant de toucher à la VM quand le disque du dossier des sandboxes n'a pas la place du fichier de mémoire plus une réserve. La réserve vient d'une variable d'environnement, pas d'un nombre écrit dans le code. Écris `TestPauseRefusedWhenTheDiskIsTooSmall` avec un `statfs` injecté. Dis dans le test pourquoi cette vérification passe avant tout autre geste.",
     "Place les fichiers de pause dans le dossier de la sandbox, qui est la marque de propriété et que `ReapSandbox` supprime : pas dans le jail jetable. Ils appartiennent à l'UID de la VM, en mode 0600. Écris `TestPauseFilesAreOwnedByTheVMUIDWith0600` (sans être root, utilise ton propre UID comme UID de la VM).",
@@ -580,7 +580,7 @@
    },
    "indices": [
     "`jail.go` : regarde comment `FSize` a été ajouté, ce champ a une valeur zéro qui veut dire « aucun ».",
-    "La notion en jeu est le mode API de Firecracker : sans fichier de configuration, il attend ses requêtes sur la socket.",
+    "La notion en jeu est le mode API de Firecracker : sans fichier de configuration, il attend ses requêtes sur la socket. Tu l'as déjà lancé ainsi à la main : relis les commandes gardées en 5.3 et le `demo.sh` de 5.7 (`docs/essai-snapshot/demo.sh`) pour voir ce que Firecracker attend, sans en recopier l'ordre dans le shim.",
     "Quel est le plus petit changement de `jailerArgs` qui ne touche pas à ce que fait le mode actuel ?"
    ],
    "exemple_sortie": "== second mode de lancement\n--- PASS: TestJailPathsAndArgs (0.00s)\n--- PASS: TestJailerArgsWithoutConfigFile (0.00s)\n--- PASS: TestJailFileRoundTripKeepsTheLaunchMode (0.00s)\n--- PASS: TestOldJailFileMeansConfigFileMode (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/shim\t0.04s\n--- PASS: TestBuildJailWithoutConfig (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t0.19s",
@@ -687,7 +687,7 @@
     "`observe ID` imprime, dans cet ordre : `procs_cgroup=N` (processus du cgroup de la VM), `pid_firecracker=N`, `volume=oui|non` (volume `fire2-sb-<id>` du pool), `gros_fichiers=N` (fichiers de plus de 1 Mio dans le dossier de la sandbox), `memoire_octets=N`, `memoire_mode=NNN` et `memoire_proprietaire=oui|non` (le propriétaire est l'`uid` de `jail.json`) pour le plus gros de ces fichiers, puis `meme_systeme_de_fichiers=oui|non` (`stat -c %d` de la racine des jails et du dossier des sandboxes).",
     "Avant de coder, écris dans `docs/ARCHITECTURE.md` trois réponses : à quel moment la VM ne doit plus pouvoir écrire sur son disque, et qu'est-ce qui l'en empêche ; quel est le dernier geste qui rend la pause complète, et ce que voit `Recover` si le worker s'arrête juste avant ; que fait la pause si un geste échoue au milieu, sandbox en marche ou perdue. Reprends le cas de crash laissé ouvert à la tâche 13.3.",
     "Écris `Pause` de `firecrackerVM` (`vm.go`) à partir du client de 13.6, du mode API de 13.5 et des fichiers de 13.4. Un appel qui dépasse son délai ne se rejoue pas : tu tues le cgroup et la sandbox passe en échec. Un refus qui arrive avant que la VM ait été touchée (disque trop petit) la laisse en marche.",
-    "Firecracker n'écrit que sous la racine de son jail (`/srv/jailer/firecracker/<id>/root`) avec le propriétaire et le mode de son processus, alors que les fichiers de pause doivent vivre dans le dossier de la sandbox, qui est ailleurs et que `removeJail` ne touche pas. Écris le trajet : sortie du jail (rename si même système de fichiers, sinon copie puis `fsync`), mode 0600, UID de la VM. Décide où ce déplacement tombe par rapport à la marque et à la suppression du jail : c'est la question de 13.3. La preuve te dit quel cas est le tien (`meme_systeme_de_fichiers`).",
+    "Firecracker n'écrit que sous la racine de son jail (`/srv/jailer/firecracker/<id>/root`) avec le propriétaire et le mode de son processus, alors que les fichiers de pause doivent vivre dans le dossier de la sandbox, qui est ailleurs et que `removeJail` ne touche pas. Écris le trajet qui sort les fichiers du jail vers le dossier de la sandbox, en mode 0600 et à l'UID de la VM. Décide où ce déplacement tombe par rapport à la marque et à la suppression du jail : c'est la question de 13.3. La preuve te dit si les deux dossiers sont sur le même système de fichiers (`meme_systeme_de_fichiers`).",
     "Après la pause, le cgroup est vide, mais le réseau, le volume et l'UID restent : `Cleanup` ne doit les retirer que pour une sandbox supprimée (non vérifié ici : l'organisation du réseau de l'étape 6). Déploie ton worker sur l'hôte d'essai, puis joue la preuve."
    ],
    "ou": [
@@ -755,7 +755,7 @@
    "prediction": "Le worker plante au milieu d'une pause. Selon l'instant du crash, que voit `Recover` au redémarrage, et que reste-t-il de la sandbox ?",
    "apres": "Une VM peut être arrêtée en gardant sa mémoire et son disque, et le worker sait dire ce qui reste d'elle sur l'hôte.",
    "preuve": {
-    "commandes": "f2 inv avant >/dev/null\nid=$(f2 new '{\"runtime\":\"node\",\"ttl\":600,\"mem_size_mib\":256}')\nf2 run \"$id\" 'echo prêt' >/dev/null\necho \"== avant la pause\"\nf2h \"set -- observe $id; $(cat test/pause/hote.sh)\" | grep procs_cgroup | sed 's/^/avant /'\necho \"== pause\"\nf2h \"set -- pause $id; $(cat test/pause/hote.sh)\"\nf2h \"set -- observe $id; $(cat test/pause/hote.sh)\" | sed 's/^/pause /'\nsleep 20\nst=$(f2 api GET \"/api/sandboxes/$id\" | sed -n 's/.*\"status\":\"\\([a-z_]*\\)\".*/\\1/p')\necho \"statut_apres_pause=$st\"\necho \"== un exec pendant la pause\"\nS=$(f2 api POST \"/api/sandboxes/$id/exec\" '{\"command\":[\"echo\",\"vivant\"]}' | sed -n 's/^http=//p')\n[ \"$S\" = 400 ] && echo exec_refuse=oui || echo exec_refuse=non\necho \"== pause d'une sandbox inconnue\"\nf2h \"set -- pause 00000000-0000-4000-8000-000000000000; $(cat test/pause/hote.sh)\" | sed 's/^/inconnue /'\necho \"== suppression\"\nf2 clean\nsleep 5\nf2h \"set -- observe $id; $(cat test/pause/hote.sh)\" | grep -E 'gros_fichiers|volume' | sed 's/^/fin /'\nf2 inv apres | grep residu",
+    "commandes": "f2 inv avant >/dev/null\nid=$(f2 new '{\"runtime\":\"node\",\"ttl\":600,\"mem_size_mib\":256}')\nf2 run \"$id\" 'echo prêt' >/dev/null\necho \"== avant la pause\"\nf2h \"set -- observe $id; $(cat test/pause/hote.sh)\" | grep procs_cgroup | sed 's/^/avant /'\necho \"== pause\"\nf2h \"set -- pause $id; $(cat test/pause/hote.sh)\"\nf2h \"set -- observe $id; $(cat test/pause/hote.sh)\" | sed 's/^/pause /'\nsleep 20\nst=$(f2 api GET \"/api/sandboxes/$id\" | sed -n 's/.*\"status\":\"\\([a-z_]*\\)\".*/\\1/p')\necho \"statut_apres_pause=$st\"\necho \"== un exec pendant la pause\"\nS=$(f2 api POST \"/api/sandboxes/$id/exec\" '{\"command\":[\"echo\",\"vivant\"]}' | sed -n 's/^http=//p')\n[ \"$S\" = 400 ] && echo exec_refuse=oui || echo exec_refuse=non\necho \"== pause d'une sandbox inconnue\"\nf2h \"set -- pause 00000000-0000-4000-8000-000000000000; $(cat test/pause/hote.sh)\" | sed 's/^/inconnue /'\necho \"== suppression\"\nf2 clean\nf2h \"set -- observe $id; $(cat test/pause/hote.sh)\" | grep -E 'gros_fichiers|volume' | sed 's/^/fin /'\nf2 inv apres | grep residu",
     "attendu": "Avant la pause, le cgroup a au moins un processus. Pendant la pause, il n'en a plus, le volume est là, un fichier d'au moins 256 Mio existe en 0600 chez l'UID de la VM, l'API dit encore `running` vingt secondes après (plus que la liveness de 15 s : la sandbox n'est pas déclarée perdue), et l'exec est refusé en 400. La pause d'une sandbox inconnue échoue. Après la suppression, il ne reste ni fichier ni volume, et `residu=0`.",
     "controles": [
      {
@@ -822,8 +822,8 @@
     "Écris `Resume` de `firecrackerVM` : la reprise demande à Firecracker de repartir de la paire mémoire et état dans un processus et un jail neufs, avec l'UID, le volume et le réseau d'avant. Avant de coder, note dans `docs/ARCHITECTURE.md` ce que `Create` acquiert (`vm.go:298`) et ce que `Resume` doit refaire ou garder, puis l'ordre que tu choisis et pourquoi. Réutilise le client de 13.6 avec ses délais : un appel qui dépasse son délai tue le cgroup, comme à 13.7.",
     "Place les fichiers de pause dans le jail par l'assistant de 13.4. Écris dans `docs/ARCHITECTURE.md` ce que la notion `mmap_prive` interdit de faire à ce fichier pendant que la VM tourne.",
     "Pose et tranche par écrit dans `docs/ARCHITECTURE.md` : après une reprise réussie, dans quel ordre retires-tu la marque et les fichiers, et que doit voir `Recover` si le worker s'arrête entre les deux ? Une pause est à usage unique : une seconde reprise des mêmes fichiers n'existe pas.",
-    "Refuse la reprise quand la marque de 13.3 ne correspond plus à la machine : avant de lancer quoi que ce soit, compare ses faits (version exacte de Firecracker, version majeure du format, noyau de l'hôte, modèle de CPU, `xsave`, transport) à ceux de l'hôte maintenant. Un écart rend une erreur qui nomme le fait, laisse la sandbox suspendue et ne touche à aucun fichier. Écris `TestResumeRefusedWhenAHostFactDiffers` avec les faits de l'hôte injectés, un fait changé à la fois. Joue ensuite à la main un fichier de pause volontairement illisible : la sandbox reste suspendue et rien ne disparaît.",
-    "Vérifie d'abord l'hôte. Le processeur : `xsave=` dans la preuve (XSAVE est une extension du processeur qui sauve l'état des registres vectoriels, `grep -c -w xsave /proc/cpuinfo` rend 0 si elle manque) : sans elle, la capture passe mais le chargement échoue, et ce n'est pas un bug de ton code. Firecracker : `firecracker --version` du binaire du worker doit annoncer 1.16.2 ou plus (l'étape 4 monte à 1.19). En 1.16.1, une connexion ouverte par l'hôte après la reprise peut se bloquer (ticket #6100, non reproduit ici) : la reprise « réussit » et le premier exec de la preuve pend. Le client de la preuve lit `FIRE2_TOKEN`, la première commande le prend dans `.sandbox/token-local` si besoin. Déploie le worker, puis joue la preuve : le compteur tourne, tu mets en pause, tu attends huit secondes, tu reprends : le compteur continue sans repartir de zéro et le processus Firecracker n'est plus le même."
+    "Refuse la reprise quand la marque de 13.3 ne correspond plus à la machine : avant de lancer quoi que ce soit, compare ses faits (ceux de 13.3) à ceux de l'hôte maintenant. Un écart rend une erreur qui nomme le fait, laisse la sandbox suspendue et ne touche à aucun fichier. Écris `TestResumeRefusedWhenAHostFactDiffers` avec les faits de l'hôte injectés, un fait changé à la fois. Joue ensuite à la main un fichier de pause volontairement illisible : la sandbox reste suspendue et rien ne disparaît.",
+    "Vérifie d'abord l'hôte. Le processeur : `xsave=` dans la preuve (XSAVE est une extension du processeur qui sauve l'état des registres vectoriels, `grep -c -w xsave /proc/cpuinfo` rend 0 si elle manque) : sans elle, la capture passe mais le chargement échoue, et ce n'est pas un bug de ton code. Firecracker : `firecracker --version` du binaire du worker doit annoncer 1.16.2 ou plus (l'étape 4 monte à 1.18 ou 1.19). En 1.16.1, une connexion ouverte par l'hôte après la reprise peut se bloquer (ticket #6100, non reproduit ici) : la reprise « réussit » et le premier exec de la preuve pend. Le client de la preuve lit `FIRE2_TOKEN`, la première commande le prend dans `.sandbox/token-local` si besoin. Déploie le worker, puis joue la preuve : le compteur tourne, tu mets en pause, tu attends huit secondes, tu reprends : le compteur continue sans repartir de zéro et le processus Firecracker n'est plus le même."
    ],
    "ou": [
     {
@@ -935,7 +935,7 @@
    "but": "Une VM qui écrit sans arrêt un journal sur son disque passe cinq cycles de pause et de reprise, et après chacun le journal est entier : aucune ligne invalide, aucun trou, aucune erreur du système de fichiers dans `dmesg`. Tu sais montrer un défaut d'ordre quand tu en introduis un.",
    "pourquoi": "La mémoire d'une sandbox contient le cache de pages du noyau invité : des écritures encore à venir et des structures du système de fichiers à jour. Elle n'a de sens que pour le disque tel qu'il était à la capture. Un seul octet écrit sur le volume ensuite donne, à la reprise, un `ext4` en désaccord avec sa propre mémoire, et rien ne l'annonce avant que le noyau le dise.",
    "pas": [
-    "Écris `test/pause/ecrivain.py`, lancé avec `ecrire` ou `verifier`. `ecrire` ajoute sans arrêt une ligne à `/var/tmp/journal.log` (numéro, puis un condensat SHA-256 du numéro avec un sel écrit dans le script), toutes les 10 ms : un seul `os.write` en `O_APPEND` par ligne, sans `fsync`, pour que le noyau ait des pages sales à l'instant de la pause. Le journal est sur le disque ext4, pas dans `/tmp` qui est un tmpfs de l'agent (`cmd/agent/init.go:69`). `verifier` ignore une dernière ligne sans retour à la ligne final, relit le fichier et imprime `fstype_journal=<df --output=fstype>` puis `lignes=N invalides=M trous=K ignorees=J` (condensat faux, numéro absent ou répété).",
+    "Écris `test/pause/ecrivain.py`, lancé avec `ecrire` ou `verifier`. `ecrire` ajoute sans arrêt une ligne à `/var/tmp/journal.log` (numéro, puis un condensat SHA-256 du numéro avec un sel écrit dans le script), toutes les 10 ms : un seul `os.write` en `O_APPEND` par ligne, sans `fsync`, pour que le noyau ait des pages sales à l'instant de la pause. Le journal est sur le disque ext4, pas dans `/tmp` qui est un tmpfs de l'agent (`cmd/agent/init.go:69`). `verifier` ignore une dernière ligne sans retour à la ligne final, relit le fichier et imprime `fstype_journal=<df --output=fstype /var/tmp | tail -n 1>` (la valeur seule, sans la ligne d'en-tête `Type`) puis `lignes=N invalides=M trous=K ignorees=J` (condensat faux, numéro absent ou répété).",
     "N'utilise pas `e2fsck` sur le volume d'une sandbox suspendue pour juger de sa cohérence : le cache de pages est dans le fichier de mémoire, pas sur le disque, donc le volume paraît incohérent même quand la paire est bonne. La vérification se fait dans la VM, après la reprise : le journal, et `dmesg`.",
     "Écris la preuve : image `dev`, le script poussé dans la VM, lancé en fond avec le client `fire2 exec --detach` de l'étape 8, cinq cycles pause puis reprise. Pour la relecture, fige l'écrivain (`pkill -STOP`), puis `sync` et vide le cache de pages du noyau invité (`echo 3 > /proc/sys/vm/drop_caches`, en root) : sans cela, `verifier` relirait la mémoire restaurée, pas le disque. `dmesg` doit être lisible dans l'exec (un marqueur le dit), sinon `erreurs_ext4=0` ne prouve rien.",
     "Si `invalides`, `trous` ou `erreurs_ext4` ne sont pas à zéro, le symptôme te dit que la paire est cassée. Reprends les questions de 13.7 : à chaque instant de ta pause, qu'est-ce qui peut encore écrire sur le volume ? Corrige ta pause, pas la preuve.",
@@ -1035,7 +1035,7 @@
     "Dans `Resume`, après le chargement, attends que l'agent réponde (un appel court, avec délai, sur une connexion neuve) avant de passer l'état à `Running`. Si l'agent ne répond pas dans le délai, la reprise échoue et tu retombes sur le cas de 13.8.",
     "Décide ce que devient un exec en vol quand la sandbox est suspendue : l'appelant reçoit une erreur dès la coupure, sans attendre la reprise. Observe, dans la preuve, ce qui reste de la commande dans l'invité après la reprise et écris-le dans `docs/ARCHITECTURE.md`, sans le déduire.",
     "Vérifie qu'un suiveur de journal de l'étape 8 qui se reconnecte avec son dernier curseur après la reprise reçoit la suite exacte du journal. Si ce n'est pas le cas, regarde si le processus de fond a survécu, et ne touche pas au journal.",
-    "Rappel de 13.8, non vérifié ici : si ton binaire Firecracker est resté en 1.16.1, une connexion de l'hôte vers l'invité peut se bloquer après la reprise (corrigé dans les versions suivantes) ; l'étape 4 monte à 1.19. Vérifie la version de ton hôte avant de chercher ailleurs."
+    "Rappel de 13.8, non vérifié ici : si ton binaire Firecracker est resté en 1.16.1, une connexion de l'hôte vers l'invité peut se bloquer après la reprise (corrigé dans les versions suivantes) ; l'étape 4 monte à 1.18 ou 1.19. Vérifie la version de ton hôte avant de chercher ailleurs."
    ],
    "ou": [
     {
@@ -1051,7 +1051,7 @@
     {
      "nom": "internal/packages/agent/service.go:45",
      "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/agent/service.go#L45",
-     "note": "`exec.CommandContext` : une commande meurt quand son flux est coupé"
+     "note": "`exec.CommandContext` : le lien entre une commande et le contexte de son flux"
     },
     {
      "nom": "internal/packages/sandboxmgr/vm.go:386",
@@ -1061,7 +1061,7 @@
     {
      "nom": "doc Firecracker, « Vsock device reset »",
      "url": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/snapshotting/snapshot-support.md#L756",
-     "note": "les connexions établies sont coupées, les écouteurs de l'invité restent"
+     "note": "ce que devient le vsock au chargement d'un snapshot"
     }
    ],
    "deps": [
@@ -1116,7 +1116,7 @@
    },
    "indices": [
     "`runtime/client.go` : cherche où la connexion vers l'invité est ouverte, et si quelqu'un la garde entre deux appels.",
-    "La notion en jeu est la réinitialisation du vsock : l'hôte ouvre, l'invité écoute, et seules les connexions déjà ouvertes meurent.",
+    "La notion en jeu est la réinitialisation du vsock : qu'est-ce qu'elle ferme et qu'est-ce qu'elle laisse, selon qui ouvre la connexion ?",
     "Que doit renvoyer le worker pour un appelant qui a un exec en vol quand la sandbox est suspendue, et à quel moment ?"
    ],
    "exemple_sortie": "build=ok\nreprise_code=0\nimmediat vivant\nimmediat exit=0\nlignes_journal=156\njournal_sans_trou=oui\nexec_en_vol_coupe=oui\nsuppression http=202",
@@ -1134,7 +1134,7 @@
     "Lance d'abord la preuve avant d'avoir écrit une ligne et lis `retard_secondes` : c'est ta mesure de départ (rien n'a été observé ici). Tu as le défaut sous les yeux avant de le corriger.",
     "Fais que l'agent puisse recevoir l'heure murale de l'hôte et la fixer, avec un seuil nommé en constante : il n'applique l'heure que si l'écart le dépasse, parce qu'un petit saut inutile gêne les programmes qui lisent l'heure souvent. L'horloge monotone ne bouge pas. Recommandation : un appel gRPC de plus dans `proto/agent/v1/agent.proto`, puis `make proto`, comme les autres appels de l'agent. Choisis une autre voie seulement si tu peux dire pourquoi elle serait plus simple.",
     "Dans `Resume`, après l'attente de l'agent (13.10), donne-lui l'heure de l'hôte. Si le canal que tu as choisi n'existe pas dans l'agent de la sandbox (image plus ancienne : avec un appel gRPC, l'agent répond `Unimplemented`), la reprise réussit quand même, avec un avertissement dans le journal du worker : ne refuse pas la sandbox.",
-    "L'agent vit dans le rootfs : reconstruis l'image avec la recette de l'étape 9 (`rootfs/install-agent.sh`) et redéploie le worker. Une sandbox créée avant la reconstruction garde l'ancien agent.",
+    "L'agent vit dans le rootfs : reconstruis l'image `dev` avec `make agent` puis `make image NAME=dev` (9.14, qui passe par `rootfs/install-agent.sh`). Réimporte-la dans le pool, sinon les sandboxes neuves tournent avec l'ancien agent : copie `dist/images/dev.ext4` sur l'hôte d'essai sous `/opt/fire2/firecracker/images/dev.ext4`, puis `f2h '/usr/local/sbin/fire2-thinpool-import-base dev /opt/fire2/firecracker/images/dev.ext4'` (9.5), qui doit afficher `imported`. Redéploie ensuite le worker par le script de 1.9. Une sandbox créée avant la réimportation garde l'ancien agent.",
     "Rejoue la preuve : un cycle d'échauffement, qui absorbe un éventuel décalage de départ, puis le cycle mesuré. Écris dans `docs/ARCHITECTURE.md` le seuil que tu as choisi et pourquoi."
    ],
    "ou": [
@@ -1156,7 +1156,7 @@
     {
      "nom": "doc Firecracker, passage sur l'horloge murale",
      "url": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/snapshotting/snapshot-support.md#L548",
-     "note": "l'horloge invitée reprend à l'instant de la capture"
+     "note": "ce que le snapshot garde de l'horloge murale"
     }
    ],
    "deps": [
@@ -1201,7 +1201,7 @@
    },
    "indices": [
     "`init_linux.go` : cherche ce que `setupMachine` fait de l'heure. Il n'y a pas de code d'horloge dans l'agent.",
-    "La notion en jeu est l'horloge murale de l'invité : elle reprend à la capture, alors que celle de l'hôte a continué.",
+    "La notion en jeu est l'horloge murale de l'invité, distincte de la monotone : que lit-elle quand la VM repart ?",
     "Qui connaît l'heure juste au moment de la reprise, l'hôte ou l'invité, et par quel canal la lui passer ?"
    ],
    "exemple_sortie": "== cycle d'échauffement\n== cycle mesuré\nreprise_code=0\npause_assez_longue=oui\nretard_secondes=0",
@@ -1256,7 +1256,7 @@
    ],
    "apres": "Une sandbox survit à une pause, à un redémarrage du worker et à une reprise avec sa mémoire, son disque, ses processus et son heure.",
    "preuve": {
-    "commandes": "export FIRE2_TOKEN=${FIRE2_TOKEN:-$(cat .sandbox/token-local 2>/dev/null)}\ngo build -o /tmp/fire2-q13 ./cmd/fire2 && echo build=ok\nf2 inv avant >/dev/null\nid=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":900}')\nb=$(base64 -w0 test/pause/motif.py)\nf2 run \"$id\" \"echo $b | base64 -d > /tmp/motif.py\" >/dev/null\n/tmp/fire2-q13 exec --detach --tag web \"$id\" -- python3 /tmp/motif.py >/dev/null\nvu() { f2 run \"$id\" 'curl -s --retry 15 --retry-delay 1 --retry-connrefused http://127.0.0.1:8080/' | head -1; }\na=$(vu); echo \"avant $a\"\necho \"== pause, redémarrage du worker, reprise\"\nf2h \"set -- pause $id; $(cat test/pause/hote.sh)\"\nS=$(f2 api POST \"/api/sandboxes/$id/exec\" '{\"command\":[\"echo\",\"vivant\"]}' | sed -n 's/^http=//p')\n[ \"$S\" = 400 ] && echo exec_refuse=oui || echo exec_refuse=non\nf2h \"set -- restart; $(cat test/pause/hote.sh)\"\nf2h \"set -- observe $id; $(cat test/pause/hote.sh)\" | grep -E 'gros_fichiers|volume' | sed 's/^/apres_redemarrage /'\nf2h \"set -- resume $id; $(cat test/pause/hote.sh)\"\nb2=$(vu); echo \"apres $b2\"\nsleep 2\nc=$(vu); echo \"plus_tard $c\"\nm() { sed 's/.*motif=//' <<<\"$1\"; }\nn() { sed -n 's/^compteur=\\([0-9]*\\) .*/\\1/p' <<<\"$1\"; }\necho \"motif_identique=$([ -n \"$(m \"$a\")\" ] && [ \"$(m \"$a\")\" = \"$(m \"$c\")\" ] && echo oui || echo non)\"\necho \"compteur_continue=$([ -n \"$(n \"$a\")\" ] && [ \"$(n \"$b2\")\" -ge \"$(n \"$a\")\" ] && [ \"$(n \"$c\")\" -gt \"$(n \"$b2\")\" ] && echo oui || echo non)\"\nf2 clean\nsleep 5\nf2 inv apres | grep residu",
+    "commandes": "export FIRE2_TOKEN=${FIRE2_TOKEN:-$(cat .sandbox/token-local 2>/dev/null)}\ngo build -o /tmp/fire2-q13 ./cmd/fire2 && echo build=ok\nf2 inv avant >/dev/null\nid=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":900}')\nb=$(base64 -w0 test/pause/motif.py)\nf2 run \"$id\" \"echo $b | base64 -d > /tmp/motif.py\" >/dev/null\n/tmp/fire2-q13 exec --detach --tag web \"$id\" -- python3 /tmp/motif.py >/dev/null\nvu() { f2 run \"$id\" 'curl -s --retry 15 --retry-delay 1 --retry-connrefused http://127.0.0.1:8080/' | head -1; }\na=$(vu); echo \"avant $a\"\necho \"== pause, redémarrage du worker, reprise\"\nf2h \"set -- pause $id; $(cat test/pause/hote.sh)\"\nS=$(f2 api POST \"/api/sandboxes/$id/exec\" '{\"command\":[\"echo\",\"vivant\"]}' | sed -n 's/^http=//p')\n[ \"$S\" = 400 ] && echo exec_refuse=oui || echo exec_refuse=non\nf2h \"set -- restart; $(cat test/pause/hote.sh)\"\nf2h \"set -- observe $id; $(cat test/pause/hote.sh)\" | grep -E 'gros_fichiers|volume' | sed 's/^/apres_redemarrage /'\nf2h \"set -- resume $id; $(cat test/pause/hote.sh)\"\nb2=$(vu); echo \"apres $b2\"\nsleep 2\nc=$(vu); echo \"plus_tard $c\"\nm() { sed 's/.*motif=//' <<<\"$1\"; }\nn() { sed -n 's/^compteur=\\([0-9]*\\) .*/\\1/p' <<<\"$1\"; }\necho \"motif_identique=$([ -n \"$(m \"$a\")\" ] && [ \"$(m \"$a\")\" = \"$(m \"$c\")\" ] && echo oui || echo non)\"\necho \"compteur_continue=$([ -n \"$(n \"$a\")\" ] && [ \"$(n \"$b2\")\" -ge \"$(n \"$a\")\" ] && [ \"$(n \"$c\")\" -gt \"$(n \"$b2\")\" ] && echo oui || echo non)\"\nf2 clean\nf2 inv apres | grep residu",
     "attendu": "Le motif lu après la reprise est identique à celui d'avant la pause, le compteur ne repart pas de zéro et continue, le worker a redémarré avec un nouveau PID, la sandbox était toujours là (fichier de pause et volume) après le redémarrage, l'exec pendant la pause est refusé, et `residu=0` à la fin.",
     "controles": [
      {
@@ -1297,7 +1297,7 @@
    },
    "indices": [
     "`cmd/worker/main.go:108` appelle `Recover` : suis ce qu'il fait d'un dossier sans shim avant et après ton changement.",
-    "La notion en jeu est la marque de pause, écrite en dernier et de façon atomique : c'est elle qui sépare « pause complète » de « dossier à nettoyer ».",
+    "La notion en jeu est la marque de pause : c'est elle qui sépare « pause complète » de « dossier à nettoyer ».",
     "Si la démo échoue juste après le redémarrage, regarde d'abord `apres_redemarrage gros_fichiers` : 0 veut dire que la pause a été supprimée."
    ],
    "exemple_sortie": "build=ok\navant compteur=212 motif=9f2c41b7a0d83e6c5b1d7f4a2e90c8365d1ab47f0e2c9d3816a5b7c4e0f1d2a3\n== pause, redémarrage du worker, reprise\npause_code=0\nexec_refuse=oui\nredemarrage_worker=ok\napres_redemarrage gros_fichiers=1\napres_redemarrage volume=oui\nreprise_code=0\napres compteur=214 motif=9f2c41b7a0d83e6c5b1d7f4a2e90c8365d1ab47f0e2c9d3816a5b7c4e0f1d2a3\nplus_tard compteur=254 motif=9f2c41b7a0d83e6c5b1d7f4a2e90c8365d1ab47f0e2c9d3816a5b7c4e0f1d2a3\nmotif_identique=oui\ncompteur_continue=oui\nsuppression http=202\nresidu=0",
@@ -1319,11 +1319,11 @@
   },
   "marque_pause": {
    "titre": "Marque de pause",
-   "texte": "Un petit fichier qui dit « cette pause est complète ». Il s'écrit de façon atomique (fichier temporaire, puis renommage). Sans lui, un dossier avec un fichier de mémoire à moitié écrit est impossible à distinguer d'une pause entière."
+   "texte": "Un petit fichier qui dit « cette pause est complète ». Après un crash, il doit exister en entier ou pas du tout. Sans lui, un dossier avec un fichier de mémoire à moitié écrit est impossible à distinguer d'une pause entière."
   },
   "rlimit_fsize": {
    "titre": "Limite de taille de fichier (RLIMIT_FSIZE)",
-   "texte": "Une limite par processus (`ulimit -f` dans bash, en blocs de 1024 octets). Au-delà, l'écriture reçoit le signal SIGXFSZ. Depuis l'étape 4, fire2 la cale sur la RAM de chaque VM plus une marge (`FIRE2_JAILER_FSIZE_MIB`), car un fichier de mémoire fait la taille de la RAM de l'invité.",
+   "texte": "Une limite par processus (`ulimit -f` dans bash, en blocs de 1024 octets). Depuis l'étape 4, fire2 la cale sur la RAM de chaque VM plus une marge (`FIRE2_JAILER_FSIZE_MIB`), car un fichier de mémoire fait la taille de la RAM de l'invité.",
    "lien": "https://man7.org/linux/man-pages/man2/getrlimit.2.html"
   },
   "lien_dur": {
@@ -1331,8 +1331,9 @@
    "texte": "Un second nom pour le même fichier sur le disque, sans copie. Il ne marche qu'à l'intérieur d'un même système de fichiers : sinon, on copie. `linkKernel` fait déjà cela pour le noyau. Les deux noms partagent le même contenu : modifier l'un modifie l'autre."
   },
   "mmap_prive": {
-   "titre": "Fichier de mémoire projeté en privé",
-   "texte": "Au chargement, Firecracker projette le fichier de mémoire dans la RAM de l'invité avec un `mmap` privé : les pages se lisent à la demande, et les écritures de l'invité vont dans des pages à part, pas dans le fichier. Le fichier doit donc rester identique tant que la VM tourne : le supprimer est permis, le réécrire ou le tronquer ne l'est pas."
+   "titre": "mmap privé d'un fichier",
+   "texte": "Le noyau présente un fichier comme de la mémoire : les lectures viennent du cache de pages, et une écriture crée une copie privée de la page pour le processus qui écrit. Le fichier ne change jamais. Au chargement, Firecracker projette ainsi le fichier de mémoire dans la RAM de l'invité : il doit rester identique tant que la VM tourne, le supprimer est permis, le réécrire ou le tronquer ne l'est pas.",
+   "lien": "https://man7.org/linux/man-pages/man2/mmap.2.html"
   },
   "snapshot_vmm": {
    "titre": "Les deux fichiers d'un snapshot Firecracker",
@@ -1341,7 +1342,7 @@
   },
   "paire_disque_memoire": {
    "titre": "Paire disque et mémoire",
-   "texte": "La mémoire de l'invité contient le cache de pages du noyau : des écritures pas encore faites et des structures du système de fichiers à jour. Elle ne vaut que pour le disque tel qu'il était à la capture. Un disque modifié ensuite donne un système de fichiers en désaccord avec sa mémoire. `e2fsck` sur le volume d'une sandbox suspendue ne prouve rien, car il ne voit pas ce cache."
+   "texte": "La mémoire de l'invité contient le cache de pages du noyau : des écritures pas encore faites et des structures du système de fichiers à jour. `e2fsck` sur le volume d'une sandbox suspendue ne prouve rien, car il ne voit pas ce cache."
   },
   "mode_api": {
    "titre": "Lancement piloté par l'API",
@@ -1353,20 +1354,16 @@
   },
   "vsock_reset": {
    "titre": "Réinitialisation du vsock",
-   "texte": "Quand une VM est chargée depuis un snapshot, Firecracker envoie un événement de réinitialisation sur le vsock : les connexions établies sont fermées, les sockets qui écoutent dans l'invité restent. fire2 ouvre ses connexions de l'hôte vers l'invité à chaque appel, donc un nouvel exec fonctionne.",
+   "texte": "Le vsock est le canal entre l'hôte et l'invité. Quand une VM est chargée depuis un snapshot, Firecracker envoie un événement de réinitialisation sur ce canal. La doc liée dit ce qu'il fait aux connexions déjà ouvertes et à celles qui écoutent dans l'invité.",
    "lien": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/snapshotting/snapshot-support.md#L756"
   },
   "horloge_invite": {
    "titre": "Horloge de l'invité",
-   "texte": "L'horloge murale de l'invité reprend à l'instant de la capture : une pause de dix minutes laisse l'invité dix minutes en retard sur l'hôte. L'horloge monotone ne saute pas. Quelqu'un doit remettre l'heure murale, ici l'agent, à la demande du worker."
+   "texte": "L'invité a deux horloges : la murale, qui donne l'heure civile (`date +%s`), et la monotone, qui mesure une durée écoulée. Un snapshot garde l'état de l'invité à l'instant de la capture."
   },
   "uid": {
    "titre": "UID de la VM",
-   "texte": "L'identité Linux sous laquelle tourne Firecracker, et qui possède ses fichiers. fire2 en réserve un par sandbox pour toute sa vie, pause comprise."
-  },
-  "cgroup": {
-   "titre": "cgroup",
-   "texte": "Un groupe de processus que le noyau mesure et tue en bloc. Chaque VM a le sien : s'il est vide, plus rien de la VM ne tourne."
+   "texte": "Numéro d'utilisateur Linux. Chaque VM de fire2 tourne sous le sien : c'est lui qui possède ses fichiers et décide lesquels elle peut ouvrir. fire2 en réserve un par sandbox pour toute sa vie, pause comprise."
   }
  }
 }

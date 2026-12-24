@@ -15,12 +15,12 @@
    "but": "Sur la machine KVM de ton worker d'essai, une VM Firecracker lancée à la main tourne dans un netns nommé `f2essai-a`, avec un tap que seul ce netns voit, et l'hôte la joint par ping depuis ce netns.",
    "pourquoi": "Le netns de fire2 n'a pas de nom et ne contient que `lo` (`server.go:198`), et d'après la recherche Firecracker ouvre le tap dès qu'il lit sa configuration (non essayé). Sans l'avoir monté une fois à la main, l'étape 6 construit son schéma sur des hypothèses.",
    "pas": [
-    "Sur la machine KVM, lance `grep -c -w xsave /proc/cpuinfo` (`docs/mesures/hote.md` de l'étape 1 donne déjà la réponse). Si le résultat est 0, 5.1 à 5.3, 5.5, 5.8 et 5.9 restent faisables, mais pas 5.4, 5.6 ni 5.7 : refais-les sur une machine qui a `xsave`, ou reporte-les.",
+    "Sur la machine KVM, lance `grep -c -w xsave /proc/cpuinfo` (`docs/mesures/hote.md` de la tâche 1.8 donne déjà la réponse). Si le résultat est 0, 5.1 à 5.3, 5.5, 5.8 et 5.9 restent faisables, mais pas 5.4, 5.6 ni 5.7 : refais-les sur une machine qui a `xsave`, ou reporte-les.",
     "Sur la machine KVM, crée `/var/tmp/f2-essai` et écris-y `prediction-reseau.md` avant tout lancement : où doit exister le tap quand Firecracker lit sa configuration, qui doit le posséder s'il ne tourne pas sous root, et ce que `ip link` montrera côté hôte après sa création.",
     "Copie `vmlinux` et `rootfs.ext4` du dossier `FIRECRACKER_IMAGE_DIR` de ton worker d'essai (relis l'environnement de son unité systemd) dans `/var/tmp/f2-essai` et ne touche jamais aux originaux : de vraies sandboxes les utilisent.",
     "Crée le netns nommé `f2essai-a`, un tap persistant dedans avec une adresse /30 côté hôte, puis relis `ip -n f2essai-a link` et `ip link` pour constater que le tap n'est que dans le netns.",
     "Écris le fichier de configuration d'une VM de 1 vCPU et 256 Mio avec une carte réseau sur ce tap, d'après `vmConfigJSON` et la page réseau de Firecracker, en fixant `guest_mac` (la page en donne un exemple) pour que la MAC de l'invité ne change pas d'un démarrage à l'autre ; ajoute l'argument `ip=` du noyau et ne mets pas `quiet`, pour que la console garde la ligne `IP-Config` (de la forme `device=eth0, hwaddr=…, ipaddr=…, mask=…, gw=…` dans les noyaux 5.10, 6.1 et 6.18, lu dans leurs sources).",
-    "Lance dans le netns le binaire `FIRECRACKER_BIN` du worker (`/usr/local/bin/firecracker` par défaut, ou ton propre script d'enveloppe XSAVE si ton CPU en a besoin (le dépôt n'en contient pas, `docs/ARCHITECTURE.md:90`)) et note `firecracker --version` dans `version.txt`. Donne-lui ce fichier et une socket d'API sous `/var/tmp/f2-essai`, sa sortie dans `console-avant.log`, laisse la VM tourner et lance la preuve."
+    "Lance dans le netns le binaire `FIRECRACKER_BIN` du worker (`/usr/local/bin/firecracker` par défaut, ou ton script de lancement hors dépôt si ton CPU n'a pas `xsave` (celui de 1.8, décrit en 4.3 : le vrai binaire est posé à côté sous le nom `firecracker.reel` ; `docs/ARCHITECTURE.md:90`)) et note `firecracker --version` dans `version.txt`. Donne-lui ce fichier et une socket d'API sous `/var/tmp/f2-essai`, sa sortie dans `console-avant.log`, laisse la VM tourner et lance la preuve."
    ],
    "ou": [
     {
@@ -56,7 +56,7 @@
     {
      "nom": "docs/ARCHITECTURE.md:90",
      "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L90",
-     "note": "l'enveloppe XSAVE d'un hôte sans XSAVE : elle doit faire `exec` vers Firecracker"
+     "note": "le script de lancement d'un hôte sans `xsave` : il doit faire `exec` vers Firecracker"
     }
    ],
    "deps": [
@@ -416,7 +416,7 @@
    },
    "indices": [
     "Lis `snapshot-support.md` de Firecracker avant de taper quoi que ce soit : l'API, la création et le chargement donnent les états, les prérequis et les effets de chaque action.",
-    "Les fichiers du snapshot sont la mémoire de l'invité et l'état de la VM ; le disque reste à ta charge.",
+    "Quels fichiers la doc dit-elle que l'action produit, et qu'est-ce qui n'y est pas ?",
     "Qu'est-ce que le processus neuf doit retrouver pour restaurer (fichiers, socket, tap, netns) ?"
    ],
    "exemple_sortie": "== prediction\nprediction_avant_gel=oui\n== fichiers de l'etat fige\ngel_memoire_octets=268435456\ngel_etat_octets=31205\n== compteur de part et d'autre\ncompteur_avant=83\ncompteur_apres=84\nreprise_sans_repartir=oui\npasserelle_apres=9",
@@ -433,7 +433,7 @@
     "Écris `prediction-jailer.md` avant tout lancement : le jailer lancé dans un netns neuf peut-il rejoindre `f2essai-j` avec `--netns`, dans quel netns se trouve ensuite Firecracker, qui doit posséder le tap, et quelles interfaces voit une VM lancée sans `--netns`.",
     "Crée le netns `f2essai-j` et un tap persistant dedans, avec le même nom et les mêmes adresses qu'en 5.1, et le propriétaire que ta prédiction a retenu (l'uid de la VM est décrit dans `docs/ARCHITECTURE.md:33`, ainsi que sa plage). Relis `ip -n f2essai-j -d link`. Si le propriétaire est faux, la VM échoue au lancement : le message de Firecracker suffit comme indice.",
     "Prépare sous `/var/tmp/f2-essai/jail` le chroot du jailer : le noyau, une copie de `rootfs-essai.ext4` de 5.2 et un fichier de configuration dont les chemins sont ceux vus depuis le chroot. Donne ce qui doit l'être à l'uid de la VM (`docs/jailer.md` dit où le jailer construit le chroot).",
-    "Lance le jailer (`FIRE2_JAILER_BIN`, `/usr/local/bin/jailer` par défaut, ou ton script d'enveloppe XSAVE si ton CPU n'en a pas (le dépôt n'en contient pas)) avec le binaire Firecracker de 5.1, l'uid et le gid, `--chroot-base-dir` sous `/var/tmp/f2-essai/jail` et `--netns /run/netns/f2essai-j`. Lance-le lui-même dans un netns neuf, comme le shim, sortie dans `console-jailer.log`, et laisse la VM tourner.",
+    "Lance le jailer (`FIRE2_JAILER_BIN`, `/usr/local/bin/jailer` par défaut, ou ton script de lancement de 4.3 si ton CPU n'a pas `xsave` (le vrai jailer est posé à côté sous le nom `jailer.reel`)) avec le binaire Firecracker de 5.1, l'uid et le gid, `--chroot-base-dir` sous `/var/tmp/f2-essai/jail` et `--netns /run/netns/f2essai-j`. Lance-le lui-même dans un netns neuf, comme le shim, sortie dans `console-jailer.log`, et laisse la VM tourner.",
     "Compare le netns du processus Firecracker (`/proc/<pid>/ns/net`) à celui du fichier `/run/netns/f2essai-j`, puis liste les interfaces vues depuis le processus (`nsenter -t <pid> -n`). Relance ensuite la VM sous un autre uid, une autre base de chroot et un autre identifiant, sans `--netns` et sans carte réseau, écris son pid dans `pid-sans-netns` et laisse-la tourner. Lance la preuve."
    ],
    "ou": [
@@ -455,7 +455,7 @@
     {
      "nom": "docs/ARCHITECTURE.md:90",
      "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L90",
-     "note": "l'enveloppe XSAVE d'un hôte sans XSAVE : elle doit faire `exec`"
+     "note": "le script de lancement d'un hôte sans `xsave` : il doit faire `exec`"
     },
     {
      "nom": "firecracker src/jailer/src/env.rs:665",
@@ -559,7 +559,7 @@
    "seul": true,
    "apres": "Dix lancements par le jailer dans un netns neuf, qui rejoint un netns nommé, ne laissent aucun netns derrière eux : le schéma de l'étape 6 tient pour ce cas.",
    "preuve": {
-    "commandes": "f2h \"$(cat <<'EOF'\nD=/var/tmp/f2-essai\necho \"== prediction\"\nv=non\n[ -s \"$D/prediction-cycles.md\" ] && [ -s \"$D/cycles.sh\" ] && [ \"$(stat -c %W \"$D/prediction-cycles.md\")\" -lt \"$(stat -c %W \"$D/cycles.sh\")\" ] && v=oui\necho \"prediction_avant_cycles=$v\"\necho \"== dix cycles\"\nn1=$(findmnt -rn -t nsfs | wc -l); u1=$(readlink /proc/[0-9]*/ns/net 2>/dev/null | sort -u | wc -l); r1=$(ip netns list | wc -l)\ntimeout 400 bash \"$D/cycles.sh\" > \"$D/cycles.txt\" 2>&1 < /dev/null\ncode=$?\nn2=$(findmnt -rn -t nsfs | wc -l); u2=$(readlink /proc/[0-9]*/ns/net 2>/dev/null | sort -u | wc -l); r2=$(ip netns list | wc -l)\necho \"cycles_code=$code\"\necho \"cycles_montages_en_plus=$((n2 - n1))\"\necho \"cycles_netns_vivants_en_plus=$((u2 - u1))\"\necho \"cycles_netns_nommes_en_plus=$((r2 - r1))\"\nv=non\n[ \"$code\" = 0 ] && [ \"$((n2 - n1))\" -eq 0 ] && [ \"$((u2 - u1))\" -eq 0 ] && [ \"$((r2 - r1))\" -eq 0 ] && v=oui\necho \"cycles_propres=$v\"\nEOF\n)\"",
+    "commandes": "f2h \"$(cat <<'EOF'\nD=/var/tmp/f2-essai\necho \"== prediction\"\nv=non\n[ -s \"$D/prediction-cycles.md\" ] && [ -s \"$D/cycles.sh\" ] && [ \"$(stat -c %W \"$D/prediction-cycles.md\")\" -lt \"$(stat -c %W \"$D/cycles.sh\")\" ] && v=oui\necho \"prediction_avant_cycles=$v\"\necho \"== dix cycles\"\nn1=$(findmnt -rn -t nsfs | wc -l); u1=$(readlink /proc/[0-9]*/ns/net 2>/dev/null | sort -u | wc -l); r1=$(ip netns list | wc -l)\ntimeout 400 bash \"$D/cycles.sh\" > \"$D/cycles.txt\" 2>&1 < /dev/null\ncode=$?\nn2=$(findmnt -rn -t nsfs | wc -l); u2=$(readlink /proc/[0-9]*/ns/net 2>/dev/null | sort -u | wc -l); r2=$(ip netns list | wc -l)\necho \"cycles_code=$code\"\necho \"cycles_montages_en_plus=$((n2 - n1))\"\necho \"cycles_netns_vivants_en_plus=$((u2 - u1))\"\necho \"cycles_netns_nommes_en_plus=$((r2 - r1))\"\nv=non\n[ \"$code\" = 0 ] && [ \"$((n2 - n1))\" -le 0 ] && [ \"$((u2 - u1))\" -le 0 ] && [ \"$((r2 - r1))\" -le 0 ] && v=oui\necho \"cycles_propres=$v\"\nEOF\n)\"",
     "avant": "`cycles.sh` existe et `prediction-cycles.md` est écrite avant lui.",
     "attendu": "La prédiction précède `cycles.sh`, les dix cycles se terminent en 0, et ils ne laissent ni montage de netns, ni netns avec processus, ni netns nommé en plus.",
     "controles": [
@@ -829,12 +829,12 @@
  "notions": {
   "netns": {
    "titre": "Espace réseau (netns)",
-   "texte": "Une pile réseau privée : ses propres interfaces, routes et règles. Deux netns peuvent contenir chacun une interface du même nom. Un netns nommé vit dans `/run/netns` et reste là sans processus.",
-   "lien": "https://man7.org/linux/man-pages/man8/ip-netns.8.html"
+   "texte": "Une pile réseau privée : ses propres interfaces, routes et règles. Un processus placé dedans ne voit rien de celles de l'hôte, et deux netns peuvent avoir chacun une interface du même nom et la même adresse. Nommé, il vit dans `/run/netns/<nom>` et reste là sans processus, jusqu'à ce qu'on le supprime. fire2 en donne un à chaque VM.",
+   "lien": "https://man7.org/linux/man-pages/man7/network_namespaces.7.html"
   },
   "tap": {
-   "titre": "Tap",
-   "texte": "Une carte réseau virtuelle dont l'autre bout est un fichier : ce que Firecracker y écrit sort comme une trame Ethernet, ce que l'hôte lui envoie devient lisible. Un tap persistant reste après la mort de son propriétaire jusqu'à ce qu'on le supprime.",
+   "titre": "Interface tap",
+   "texte": "Une interface réseau virtuelle de l'hôte dont l'autre bout est un fichier ouvert par un programme : ici Firecracker, qui y lit et y écrit les trames de la carte de la VM. Créée persistante, elle survit à la fermeture du fichier jusqu'à ce qu'on la supprime, et seul son propriétaire (uid et gid) peut l'ouvrir sans être root.",
    "lien": "https://docs.kernel.org/networking/tuntap.html"
   },
   "mac": {
@@ -866,18 +866,14 @@
    "titre": "Invariant",
    "texte": "Une valeur qui doit rester identique pour que l'état restauré reste vrai. Ici : ce que l'invité croit de son réseau, et ce que l'hôte doit lui présenter."
   },
-  "jailer": {
-   "titre": "Jailer",
-   "texte": "Le programme de Firecracker qui prépare une cellule pour une VM : il rejoint un netns, construit un chroot, change d'uid puis lance Firecracker. Il doit donc démarrer en root.",
-   "lien": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/jailer.md"
-  },
   "veth": {
    "titre": "Paire veth",
-   "texte": "Deux interfaces virtuelles reliées bout à bout : ce qui entre par l'une sort par l'autre. On met un bout dans un netns et l'autre dans le netns de l'hôte, pour relier les deux."
+   "texte": "Une paire veth est un câble virtuel : deux interfaces reliées, ce qui entre par l'une sort par l'autre. On met un bout dans un netns et l'autre sur l'hôte. Supprimer un bout supprime l'autre.",
+   "lien": "https://man7.org/linux/man-pages/man4/veth.4.html"
   },
   "nft": {
-   "titre": "Table `nft`",
-   "texte": "`nft` pilote le pare-feu du noyau : des tables contiennent des chaînes, attachées à un point du chemin d'un paquet (`input` pour ce qui est livré à l'hôte lui-même). Une chaîne en `policy accept` laisse passer ce qu'aucune règle `drop` ne jette.",
+   "titre": "nftables (`nft`)",
+   "texte": "Le pare-feu du noyau Linux, piloté par la commande `nft`. Ses règles vivent dans des chaînes, rangées dans des tables, et chaque chaîne de base s'accroche à un point du chemin d'un paquet (`input` pour ce qui est livré à l'hôte lui-même). Une chaîne en `policy accept` laisse passer ce qu'aucune règle `drop` ne jette.",
    "lien": "https://wiki.nftables.org/wiki-nftables/index.php/Quick_reference-nftables_in_10_minutes"
   }
  }

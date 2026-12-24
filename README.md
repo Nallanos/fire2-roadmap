@@ -2,6 +2,17 @@
 
 Mission : trouver comment amener [fire2](https://github.com/Nallanos/fire2) au niveau technique d'E2B, en faire une roadmap, puis transformer cette roadmap en jeu. Tout en français.
 
+## Le résultat
+
+- [`ROADMAP.md`](ROADMAP.md) : les étapes, leur démo, leurs tâches et leurs preuves. Le pas à pas de chaque étape est dans [`roadmap/`](roadmap/).
+- [`fire2-quest.html`](fire2-quest.html) : la même feuille de route en jeu. Télécharge le fichier et ouvre-le dans un navigateur : il marche sans serveur ni connexion.
+- [`recherche/00-resume.md`](recherche/00-resume.md) : la recherche en deux pages, avec les liens vers les trente documents détaillés.
+- [`outils/`](outils/) : la source des étapes (`etapes/*.json`), la trousse `f2.sh` que les preuves utilisent, le générateur et les essais du jeu.
+
+Pour corriger une étape, modifie son fichier dans `outils/etapes/`, puis lance `node outils/construire.mjs` : il contrôle tout (dépendances, durées, motifs des preuves) et réécrit la feuille de route et le jeu. La suite de ce fichier est la mission d'origine.
+
+## La mission
+
 **Pour lancer** : dans Claude Code, coller
 
 > Clone https://github.com/Nallanos/fire2-roadmap, lis le README et exécute la mission en entier, avec des workflows et des sous-agents en parallèle.

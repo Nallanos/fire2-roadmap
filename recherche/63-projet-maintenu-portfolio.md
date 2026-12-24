@@ -1,13 +1,13 @@
 # Un projet d'une personne, maintenu et montrable
 
-Document 63. État des sources : 23/12/2026. fire2 lu au commit [`3ab2f45`](https://github.com/Nallanos/fire2/commit/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7) (2026-12-11), lecture seule. Aucune requête n'a été envoyée à l'instance publique : tout ce qui la concerne vient du code et de l'API GitHub.
+Document 63. État des sources : 23/12/2026. fire2 lu au commit [`3ab2f45`](https://github.com/Nallanos/fire2/commit/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7) (2026-12-11), lecture seule. Aucune requête n'a été envoyée à une instance de fire2 : tout vient du code et de l'API GitHub.
 
 ## En bref
 
 - Le dépôt est solide dans le code et faible sur la vitrine. GitHub lui donne un « community profile » de **14 %** : seul le README existe. Pas de licence, pas de CI, pas de release, pas de description, pas de topics, pas de CONTRIBUTING, pas de SECURITY. Les 301 fonctions `Test…` (comptage `grep`, y compris celles derrière les tags `integration` et `jailer_e2e`) ne tournent nulle part automatiquement.
 - Le défaut le plus grave pour un portfolio : **sans licence, personne n'a le droit de copier, modifier ou réutiliser le code** (choosealicense). Les 38 modules Go compilés dans les binaires sont tous sous MIT, BSD, ISC, Apache-2.0 ou MPL-2.0 (aucun GPL) : **Apache-2.0 ou MIT est possible sans contrainte** (4.3). L'image de base Ubuntu et le noyau sont un autre sujet : ne pas les publier dans les releases, publier la recette.
-- À régler avant d'ouvrir une instance au public : inscription sur invitation, limite de débit, quota par compte, TTL plafonné (code lu, aucune instance testée). Quand le réseau arrivera, il faudra un plan d'abus (3.4) : réseau coupé par défaut, plages privées refusées, débit limité (E2B laisse le sien désactivé par défaut), journal par VM, commande de coupure. Le plus simple pour un projet d'une personne : **pas de sortie réseau sur l'instance publique**.
-- L'instance stocke des e-mails sans chemin de suppression ni purge (3.5) : une clé étrangère sans `ON DELETE` et aucun appelant de `Delete` rendent l'effacement d'un compte manuel. Avant d'ouvrir, écrire la commande de purge et la date de fin de la démo. Les trois hébergeurs (duckdns, Vercel Hobby, Tailscale Personal) ont des conditions qui peuvent couper le service (3.6).
+- À régler dans le code avant d'ouvrir une instance à des inconnus : inscription sur invitation, limite de débit, quota par compte, TTL plafonné (code lu, aucune instance testée ; le dépôt livre l'inscription ouverte, sans quota). Quand le réseau arrivera, il faudra un plan d'abus (3.4) : réseau coupé par défaut, plages privées refusées, débit limité (E2B laisse le sien désactivé par défaut), journal par VM, commande de coupure. Le plus simple pour un projet d'une personne : **pas de sortie réseau sur une démo publique**.
+- Le code stocke des e-mails sans chemin de suppression ni purge (3.5) : une clé étrangère sans `ON DELETE` et aucun appelant de `Delete` rendent l'effacement d'un compte manuel. Avant d'ouvrir une démo, écrire la commande de purge et sa date de fin. Les services gratuits qu'on utilise d'ordinaire pour héberger une démo (nom dynamique, front statique, réseau privé) ont des conditions qui peuvent couper le service (3.6).
 - Ce qui fait durer un projet solo : un périmètre écrit et refusé avec méthode (Litestream), un rythme tenable, des tests automatiques, une communication régulière (Uncloud, SlicerVM). Ce qui tue, d'après le PDF de Coelho et Valente (lu en entier) : 110 raisons pour 104 projets, dont **27 concurrent plus fort, 20 obsolète, 18 manque de temps, 18 manque d'intérêt** (1.4). Définir ce que « fini » veut dire pour fire2 compte autant que le temps libre.
 - Tester du KVM en CI gratuitement est **possible mais non garanti, et GitHub le dit** : « technically possible… not officially supported » (docs). Deux tickets de décembre 2026 montrent des pannes réelles sur les runners standard (entrée de VM refusée sur ceux placés chez AWS, bug CR8 sur AMD). Le protocole de la sonde, avec les commandes exactes, est en 5.4 ; elle ne bloque jamais une PR. Aucun run n'a été lancé pour ce document.
 - Dette de maintenance déjà due : fire2 épingle Firecracker **1.16.1**, dont le support officiel s'est terminé le 2026-12-03 ; la 1.16.2 et la 1.17.0 corrigent un défaut vsock (le canal de l'agent). Cible : **1.19.0**, repli 1.18.0, critère et règle de montée dans D7 de [83](83-architecture-cible.md). La mise à jour vers 1.19.0 est petite pour fire2 (une seule requête sur l'API, quatre clés de configuration, neuf options du jailer) : **4 à 8 h** la première fois (6.1). Piège pour les snapshots : la 1.16.2 et la 1.19.0 ont chacune changé le format.
@@ -109,7 +109,7 @@ Problème : **le README ne renvoie à aucun de ces deux documents** (recherche d
 
 ## 3. Audit de fire2 vu de l'extérieur
 
-Méthode : API GitHub publique (dépôt, releases, workflows, profil communautaire, langages, branches) et lecture du clone au commit épinglé. Rien n'a été envoyé à l'instance en ligne ni à son front.
+Méthode : API GitHub publique (dépôt, releases, workflows, profil communautaire, langages, branches) et lecture du clone au commit épinglé. Rien n'a été envoyé à une instance de fire2.
 
 ### 3.1 La page GitHub
 
@@ -117,7 +117,7 @@ Méthode : API GitHub publique (dépôt, releases, workflows, profil communautai
 |---|---|---|
 | Description du dépôt | **vide** (`description: null`) | API GitHub `repos/Nallanos/fire2` |
 | Topics | aucun | idem |
-| Site web du dépôt | un nom généré par Vercel, pas un domaine. | idem |
+| Site web du dépôt | une adresse générée par un hébergeur de front, pas un domaine. | idem |
 | Licence | **aucune** (`/license` répond 404, pas de fichier `LICENSE`) | API GitHub, clone |
 | Releases et tags | **aucun** (`releases` renvoie `[]`, `git tag` vide) | API GitHub, clone |
 | CI | **aucune** : pas de dossier `.github` (404). Les trois « workflows » listés par l'API sont ceux de Copilot, créés par GitHub, pas par le dépôt. | API GitHub `contents/.github`, `actions/workflows` |
@@ -142,7 +142,7 @@ Lu en entier (`README.md`, 205 lignes).
 - **Le front** `web/README.md` est le gabarit Vite (« This template provides a minimal setup to get React working in Vite… ») : à remplacer par trois lignes.
 - **Mélange de langues** : README, `docs/ARCHITECTURE.md`, les `CLAUDE.md` et les commentaires en anglais ; `docs/state-divergence.md` et la majorité des messages de commit en français (environ un quart à un tiers des sujets sont en français : 23 sujets accentués sur 80 hors fusions, comptage heuristique ; les autres sont en anglais ou des titres courts). Le mélange n'est pas grave en soi. Il pose problème sur la page d'accueil : un lecteur francophone voit un README anglais puis un commit « le jailer est obligatoire », un lecteur anglophone ne peut pas lire `state-divergence.md`, le meilleur document. **Décision proposée** [hypothèse] : README et docs en anglais (public d'ingénieurs plateforme), messages de commit libres, et un `docs/fr/` si l'auteur le veut. À l'auteur de trancher.
 
-### 3.3 Avant d'ouvrir une instance au public
+### 3.3 Avant d'ouvrir une instance à des inconnus
 
 Constats du code (aucun test contre une instance réelle ; une protection ajoutée devant l'API ne se verrait pas ici) :
 
@@ -155,22 +155,22 @@ Constats du code (aucun test contre une instance réelle ; une protection ajout�
 | Aucun quota par utilisateur : le seul refus de capacité vient du worker, qui compte des « places » de 1 vCPU et 256 Mio. Je n'ai trouvé aucun compteur par `user_id` dans `createSandbox` (le seul usage de l'identité est de l'écrire sur la ligne). | [http.go:101-289](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L101-L289) |
 | Le mot de passe est haché avec bcrypt (coût par défaut) et les jetons de session font 256 bits aléatoires, avec expiration. C'est correct. | [service.go:27](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/auth/service.go#L27) |
 | La sandbox n'a que `lo` comme interface : pas de sortie réseau. | [ARCHITECTURE.md:39](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L39) |
-| Le serveur MCP et la doc pointent par défaut vers l'instance de production. | [cmd/mcp/main.go:26](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/main.go#L26), [README.md:123](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/README.md#L123) |
+| Le serveur MCP et la doc ont une adresse d'API par défaut, qui n'est pas celle de l'installateur. | [cmd/mcp/main.go:26](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/main.go#L26), [README.md:123](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/README.md#L123) |
 
 Lecture [déduction] :
 
-- Tant qu'aucun quota n'existe, un seul utilisateur, même de bonne foi, peut occuper toute la capacité : le quota et le plafond de TTL sont donc des prérequis d'ouverture. Il n'y a pas de sortie réseau à abuser, et le jailer, le cgroup et les limites de ressources enferment le processus de la VM. Les risques de type minage, relais d'attaque ou envoi de spam sont donc **fermés par l'absence de réseau**.
+- Tant qu'aucun quota n'existe, un seul utilisateur, même de bonne foi, peut occuper toute la capacité : le quota et le plafond de TTL sont donc des prérequis d'ouverture. Il n'y a pas de sortie réseau à abuser, et le jailer, le cgroup et les limites de ressources enferment le processus de la VM. Les abus qui demandent une sortie réseau sont donc **fermés par l'absence de réseau**.
 - **Cela change dès que le réseau arrive.** Une sandbox avec sortie réseau, derrière une inscription libre et sans quota, devient un point de départ d'abus. E2B, Daytona et les autres ont une équipe, un contrat d'utilisation et une facturation pour ça ; fire2 n'a rien de tout cela. Conséquence pour l'ordre des étapes : **fermer l'inscription (invitations ou liste blanche d'e-mails) avant d'ouvrir le réseau**, pas après. C'est un argument pour la contestation « réseau puis snapshots » : le réseau n'est pas bloqué, mais il a un prérequis de gouvernance qui n'est pas dans la liste.
-- **Les adresses e-mail des inscrits sont des données personnelles** stockées en base, avec leur adresse IP dans les journaux : base légale, durée, suppression et fin de vie de l'instance sont traitées en 3.5.
-- Le README invite à `claude mcp add fire2 … FIRE2_PASSWORD=…` : tout lecteur qui suit la doc envoie son mot de passe à une machine qu'il ne contrôle pas, par défaut. Rendre `FIRE2_API_URL` obligatoire (sans valeur par défaut) coûte une ligne et supprime le problème.
+- **Les adresses e-mail des inscrits sont des données personnelles** stockées en base, avec leur adresse IP dans les journaux : base légale, durée, suppression et fin de vie d'une démo sont traitées en 3.5.
+- Le README invite à `claude mcp add fire2 … FIRE2_PASSWORD=…` : tout lecteur qui suit la doc sans changer l'adresse par défaut envoie son mot de passe à une machine qu'il ne contrôle pas. Rendre `FIRE2_API_URL` obligatoire (sans valeur par défaut) coûte une ligne et supprime le problème.
 
 Ce qu'il faut décider, par ordre de coût :
 
-1. **Mettre l'instance en mode « sur invitation »** : un indicateur `SIGNUP_ENABLED` ou une liste d'e-mails permis dans l'environnement de l'API. Quelques lignes dans `signUp`.
+1. **Mettre l'API en mode « sur invitation »** : un indicateur `SIGNUP_ENABLED` ou une liste d'e-mails permis dans l'environnement de l'API. Quelques lignes dans `signUp`.
 2. **Plafonner le TTL** (par exemple 4 h) et **le nombre de sandboxes actives par utilisateur** (par exemple 3).
 3. **Limiter le débit** de `/api/auth/*` (`go-chi/httprate`, « net/http rate limiter middleware », du même écosystème que Chi).
-4. Écrire dans le README : instance de démonstration, sans garantie, données supprimées à telle date, contact.
-5. Ou ne **plus exposer** d'instance publique et fournir une démo enregistrée (voir 4.1). C'est l'option qui demande le moins d'entretien.
+4. Si tu gardes une démo, écrire dans le README : instance de démonstration, sans garantie, données supprimées à telle date, contact.
+5. Ou ne **pas exposer** d'instance publique et fournir une démo enregistrée (voir 4.1). C'est l'option qui demande le moins d'entretien.
 
 ### 3.4 Plan d'abus quand le réseau sera ouvert
 
@@ -188,17 +188,17 @@ Le mécanisme du filtre (nftables, liste de domaines, secrets) est dans [`61-sec
 
 Ce que cela donne en règle de décision pour fire2 [déduction] :
 
-1. **Instance publique : réseau fermé, toujours.** Les agents de dev ont besoin d'internet, mais la démonstration publique n'en a pas besoin : `exec` et les fichiers suffisent pour montrer le produit. L'abus de sortie n'existe plus, et le plan d'abus ci-dessus ne concerne que les instances que chacun héberge pour soi (ses propres workers, son propre risque).
-2. **Si une instance publique doit avoir du réseau** : inscription sur invitation (liste d'e-mails), quota de sandboxes actives et TTL plafonné par utilisateur, les six lignes du tableau, et la colonne de désactivation. Sans une seule de ces pièces, ne pas ouvrir.
+1. **Démo publique : réseau fermé, toujours.** Les agents de dev ont besoin d'internet, mais la démonstration publique n'en a pas besoin : `exec` et les fichiers suffisent pour montrer le produit. L'abus de sortie n'existe plus, et le plan d'abus ci-dessus ne concerne que les instances que chacun héberge pour soi (ses propres workers, son propre risque).
+2. **Si une démo publique doit avoir du réseau** : inscription sur invitation (liste d'e-mails), quota de sandboxes actives et TTL plafonné par utilisateur, les six lignes du tableau, et la colonne de désactivation. Sans une seule de ces pièces, ne pas ouvrir.
 3. **Le contact d'abus, c'est l'auteur.** Une plainte d'hébergeur arrive sur son adresse. Il lui faut la réponse à « quelle VM, quel compte, à quelle heure » en moins d'une heure : c'est le seul but du journal par VM.
 
 Preuves de réussite à demander au code (en plus de celles de N1 dans le document 61) : un compte désactivé voit ses VM détruites et ne peut plus en créer ; le limiteur coupe un envoi massif ; une ligne de journal par connexion sortante porte l'identifiant de la VM.
 
-### 3.5 Données personnelles de l'instance, suppression et fin de vie
+### 3.5 Données personnelles d'une instance, suppression et fin de vie
 
 Je ne suis pas juriste : ce qui suit relie le code à des textes, pas à un avis.
 
-**Ce que stocke l'instance** [code] :
+**Ce que stocke le code** [code] :
 
 | Donnée | Où | Source |
 |---|---|---|
@@ -238,15 +238,15 @@ Je ne suis pas juriste : ce qui suit relie le code à des textes, pas à un avis
 
 ### 3.6 Dépendre d'un seul hébergeur : continuité et fin de vie de la démo
 
-L'instance publique tient sur trois services gratuits : un sous-domaine duckdns, un front sur Vercel, un réseau privé Tailscale. Chacun a une condition qui peut couper sans préavis (aucune des trois pannes n'a eu lieu, c'est un inventaire) :
+Une démo de fire2 montée sur des services gratuits utilise d'ordinaire trois pièces : un nom dynamique (par exemple duckdns), un front statique (par exemple Vercel Hobby), un réseau privé (par exemple Tailscale Personal, que le code attend entre les nœuds). Chacun a une condition qui peut couper sans préavis. Ce tableau est un inventaire de ces conditions, pas un constat sur une installation précise :
 
 | Service | Ce que dit le service | Ce que cela fait à fire2 | Remplacement [déduction] |
 |---|---|---|---|
-| **duckdns** (nom de l'API) | La page des questions fréquentes ne nomme pas d'exploitant, dit être « hosted on AWS », finance les coûts par dons (Patreon, Bitcoin) et ne mentionne aucune garantie de service ni règle d'expiration ([duckdns.org/faqs.jsp](https://www.duckdns.org/faqs.jsp), lu le 23/12/2026) | Le nom est la valeur par défaut du serveur MCP et du README ([cmd/mcp/main.go:26](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/main.go#L26), README.md:123) : chaque client installé le garde. Si le domaine tombe, tous les clients qui n'ont pas posé `FIRE2_API_URL` cassent | Un domaine à soi (environ une dizaine d'euros par an [incertain, non vérifié]), ou mieux : ne pas avoir de valeur par défaut |
+| **duckdns** (nom de l'API) | La page des questions fréquentes ne nomme pas d'exploitant, dit être « hosted on AWS », finance les coûts par dons (Patreon, Bitcoin) et ne mentionne aucune garantie de service ni règle d'expiration ([duckdns.org/faqs.jsp](https://www.duckdns.org/faqs.jsp), lu le 23/12/2026) | Le dépôt livre une adresse d'API par défaut dans le serveur MCP et le README ([cmd/mcp/main.go:26](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/main.go#L26), README.md:123) : chaque client installé la garde. Si le nom d'une démo tombe, tous les clients qui n'ont pas posé `FIRE2_API_URL` cassent | Un domaine à soi (environ une dizaine d'euros par an [incertain, non vérifié]), ou mieux : ne pas avoir de valeur par défaut |
 | **Vercel** (front) | Vercel « can pause a Hobby team that exceeds its included usage limits » ; un compte Hobby en pause ne reprend pas tout seul ([fair use](https://vercel.com/docs/limits/fair-use-guidelines), mise à jour du 15/12/2026) | Le front est une application Vite statique (`web/package.json`) : sans état, **portable** sur n'importe quel hébergement de fichiers statiques [déduction] | Un second déploiement statique de secours ; le front n'est pas ce qui compte |
 | **Tailscale** (gRPC entre nœuds) | Le plan Personal est « only suitable for non-commercial use » ([tarifs](https://tailscale.com/pricing), 6 utilisateurs) | Le lien orchestrateur → workers passe par l'IP Tailscale, trouvée par `tailscale ip -4` ([tailscale.go](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/tailscale/tailscale.go#L18-L28)). Le projet est non commercial : la condition est remplie. Mais l'écoute peut être fixée à la main par `ORCHESTRATOR_GRPC_BIND_HOST` ([config.go:87](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/config.go#L87)), donc un autre réseau (WireGuard) ne demande pas de modifier le code | Documenter une installation sans Tailscale (WireGuard ou un réseau privé du fournisseur). Voir 62 |
 
-Ce qu'il faut décider [hypothèse] : **la démo est un artefact, pas un service.** Un enregistrement de terminal, un benchmark reproductible et un `docker compose` (ou l'équivalent) fournissent la preuve sans qu'un hébergeur la maintienne. L'instance en ligne est une bonus avec une date de fin écrite (3.5). C'est aussi la leçon d'Ignite : le projet est mort quand son sponsor a disparu, pas à cause de son code (1.3).
+Ce qu'il faut décider [hypothèse] : **la démo est un artefact, pas un service.** Un enregistrement de terminal, un benchmark reproductible et un `docker compose` (ou l'équivalent) fournissent la preuve sans qu'un hébergeur la maintienne. Une instance en ligne est un bonus, avec une date de fin écrite (3.5). C'est aussi la leçon d'Ignite : le projet est mort quand son sponsor a disparu, pas à cause de son code (1.3).
 
 ## 4. Les pièces de vitrine : ce qu'elles valent et ce qu'elles coûtent
 
@@ -391,14 +391,14 @@ Lecture [déduction] :
 - La politique de propriété intellectuelle de Canonical dit : « You can redistribute Ubuntu, but only where there has been no modification to it », et : « Any redistribution of modified versions of Ubuntu must be approved, certified or provided by Canonical » ; sinon il faut « remove and replace the Trademarks » ([canonical.com/legal/intellectual-property-policy](https://canonical.com/legal/intellectual-property-policy), lu le 23/12/2026). Elle réserve l'usage libre à l'usage « personal, or in the case of organisations, internal », mais une autre phrase du même texte parle de modifier Ubuntu pour un usage « personal or internal commercial » : la lecture n'est pas nette [incertain]. **Publier un `rootfs.ext4` modifié dans une release est donc le cas à éviter** [déduction, pas un avis juridique].
 - Le noyau est sous GPL-2.0. Distribuer un binaire `vmlinux` oblige à fournir le code source correspondant ou une offre écrite valable trois ans (GPLv2 § 3, [gnu.org](https://www.gnu.org/licenses/old-licenses/gpl-2.0.html)). Firecracker dit que ses noyaux sont construits depuis des étiquettes `microvm-kernel-*` du dépôt Amazon Linux, avec ses configurations de `resources/guest_configs/` ([kernel-policy.md:44-50](https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/kernel-policy.md#L44-L50)).
 - **Recette plutôt que binaire** : le dépôt contient déjà `make rootfs ROOTFS_BASE=…`. Il suffit d'y ajouter un script qui télécharge la base chez Firecracker (comme leur guide), et de ne **jamais** attacher `vmlinux` ni `rootfs.ext4` aux releases. Si le projet doit un jour publier un noyau, joindre le numéro de version, la configuration et le lien vers les sources exactes. Les binaires de Firecracker sont sous Apache-2.0 ([LICENSE](https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/LICENSE)) et peuvent être redistribués, mais le plus simple est de les télécharger depuis leur release (`sha256` publié à côté : la tâche Ansible le fait déjà).
-- L'adresse de téléchargement des images de l'instance de l'auteur n'est pas dans le dépôt (`firecracker_rootfs_url` est vide par défaut, [defaults/main.yml:48](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/defaults/main.yml#L48)) : si ce bucket est public, il redistribue déjà une image modifiée **[incertain, non observé]**.
+- Le dépôt ne publie pas d'adresse de téléchargement des images (`firecracker_rootfs_url` est vide par défaut, [defaults/main.yml:48](https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/defaults/main.yml#L48)) : qui publie une image modifiée doit en respecter les licences **[incertain, non observé]**.
 
 ### 4.4 Où publier, quand, dans quelle langue
 
 **Constats**
 
 - Les projets lus publient en anglais : Litestream, E2B, SlicerVM, Uncloud (tous les billets cités ici) [constat sur les pages lues].
-- **Un article de blog n'est pas un « Show HN ».** Les règles de Hacker News listent comme hors sujet « blog posts, sign-up pages, newsletters » ; un Show HN doit être « things people can run on their computers », « ideally without barriers such as signups », et l'auteur doit être là pour répondre ; demander des votes est interdit ([news.ycombinator.com/showhn.html](https://news.ycombinator.com/showhn.html), lu le 23/12/2026). fire2 a deux obstacles : il demande un hôte avec KVM et une machine Linux, et l'instance publique demande une inscription. Un article va en soumission ordinaire, pas en Show HN.
+- **Un article de blog n'est pas un « Show HN ».** Les règles de Hacker News listent comme hors sujet « blog posts, sign-up pages, newsletters » ; un Show HN doit être « things people can run on their computers », « ideally without barriers such as signups », et l'auteur doit être là pour répondre ; demander des votes est interdit ([news.ycombinator.com/showhn.html](https://news.ycombinator.com/showhn.html), lu le 23/12/2026). fire2 a deux obstacles : il demande un hôte avec KVM et une machine Linux, et une démo ouverte demande une inscription. Un article va en soumission ordinaire, pas en Show HN.
 - Lobsters demande une invitation et recommande que les contenus de l'auteur soient « less than a quarter of one's stories and comments in the last year » ; les comptes de moins de 70 jours ne peuvent pas soumettre leur propre travail ([lobste.rs/about](https://lobste.rs/about), lu le 23/12/2026). Utile seulement si l'auteur y est déjà membre.
 - Le seul exemple chiffré de lancement lu est celui d'Uncloud (`pussh`, premier de Hacker News en moins d'une heure) : il vient d'un sous-outil démontrable, dit l'auteur du bilan (1.2).
 
@@ -524,7 +524,7 @@ Estimation [déduction] à partir de ce qui est mesuré plus haut. Aucune source
 | Mise à jour des dépendances (Go, npm, actions) | mensuelle, automatisée | 1 h par mois, moins avec un bot | Activer Dependabot ou Renovate (E2B : 48 commits de `renovate[bot]` parmi les 300 derniers du clone, premier contributeur en nombre). Les alertes de sécurité sont aujourd'hui **désactivées** (API : « Dependabot alerts are disabled »). |
 | Relire une alerte CI rouge | à chaque rouge | 30 min | Seulement s'il y a une CI. |
 | Répondre aux issues et PR | 1 passage par semaine | 1 h par semaine → 4 h par mois | Le guide propose d'annoncer un délai de réponse (« within 7 days » dans l'exemple d'opensource.guide). Annoncer plus long : 14 jours. |
-| Vérifier que l'instance et les secrets sont sains | mensuelle | 30 min | Jeton Tailscale, certificat, base. |
+| Vérifier que les instances que tu héberges et leurs secrets sont sains | mensuelle | 30 min | Jeton Tailscale, certificat, base. |
 | Une release avec changelog | à chaque jalon (environ 1 par mois) | 30 min | Voir 4. |
 
 Total : **environ 5 à 8 h par mois** en moyenne, en comptant les 4 à 8 h de Firecracker étalées sur 4 à 6 mois (6.1). Avec Dependabot et un délai de réponse de 14 jours, **4 h par mois** est un plancher honnête. Sous ce plancher, il vaut mieux déclarer le projet en pause que le laisser se dégrader en silence.
@@ -597,7 +597,7 @@ D'après les modèles de Litestream et de opensource.guide, et d'après la situa
 
 - La CI : niveau 0 (sans KVM) d'abord. Pas de matrice d'architectures, pas de runner auto-hébergé.
 - Le périmètre public : trois commandes, une image, une machine. Le multi-machines se démontre avec deux workers, pas avec dix.
-- L'instance publique : remplacer par une démo enregistrée, ou la passer sur invitation.
+- Une démo publique : la remplacer par une démo enregistrée, ou la passer sur invitation.
 
 **À ne pas copier**
 
@@ -608,7 +608,7 @@ D'après les modèles de Litestream et de opensource.guide, et d'après la situa
 - **La redistribution d'un rootfs Ubuntu modifié ou d'un noyau** dans les releases : publier la recette, jamais l'image (4.3).
 - **Le volume d'E2B** (11 workflows CI, CODEOWNERS, `renovate[bot]`, équipe) : ça demande une équipe, pas une personne.
 
-**Contestation de l'ordre « réseau puis snapshots »** : sur ce document seul, rien ne prouve que les snapshots doivent venir avant. Mais le réseau a un **prérequis de gouvernance** (inscription fermée, quota, TTL plafonné, mention des données) que la liste actuelle n'a pas. Il vaut pour toute instance qui aura du réseau ; l'instance publique, elle, le garde fermé (3.4). Je recommande d'insérer, avant le réseau, une étape « instance verrouillée + vitrine à niveau », d'environ deux week-ends.
+**Contestation de l'ordre « réseau puis snapshots »** : sur ce document seul, rien ne prouve que les snapshots doivent venir avant. Mais le réseau a un **prérequis de gouvernance** (inscription fermée, quota, TTL plafonné, mention des données) que la liste actuelle n'a pas. Il vaut pour toute instance qui aura du réseau ; une démo publique, elle, le garde fermé (3.4). Je recommande d'insérer, avant le réseau, une étape « instance verrouillable + vitrine à niveau », d'environ deux week-ends.
 
 **Ordre conseillé pour la vitrine** [hypothèse] :
 
@@ -630,14 +630,14 @@ Les points 1 à 3 demandent deux week-ends (le point 3 seul, 4 à 8 h : 6.1). Il
 - **Drafter** : dépôt archivé (2025-10-13) ; aucun run visible via l'API ; le workflow est écrit, son état de passage est inconnu, et c'est un témoin faible.
 - **Page de The Register et TechCrunch** : non lisibles à la relecture (anti-robot, 403) ; les affirmations sur Weaveworks reposent sur une lecture antérieure non vérifiée.
 - **Lien « adoption d'Uncloud venue de `pussh` »** : inférence, pas une affirmation de l'auteur.
-- **Instance publique** : tous les constats viennent du code au commit `3ab2f45`. La configuration en production (variables d'environnement, proxy devant l'API, règles du pare-feu, limites ajoutées par Vercel ou un reverse proxy, sauvegardes éventuelles, valeur déployée de `vector_journald_units`) n'a pas été observée et pourrait réduire les risques décrits.
+- **Ouverture au public** : tous les constats viennent du code au commit `3ab2f45`. Ce qu'un installateur ajoute devant l'API (variables d'environnement, proxy, pare-feu, limites d'un reverse proxy, sauvegardes) n'est pas dans le dépôt et peut réduire les risques décrits.
 - **Suppression d'un compte** : l'échec de `DELETE FROM users` sur la clé étrangère est déduit du schéma, non exécuté.
 - **Démarrage local** : l'échec de `docker compose` sans `POSTGRESQL_VERSION` est une déduction de lecture, pas une exécution.
 - **RGPD** : lecture de textes (articles 2, 6, 12, 17, 33, considérants 18 et 30, page de la CNIL du 18/09/2025), pas un avis juridique. Le critère « sans lien avec une activité professionnelle » appliqué à un portfolio est ma lecture. La durée de 90 jours est une proposition, pas une règle.
 - **Licences** : type de licence lu par heuristique sur le texte du fichier `LICENSE` de chaque module, sans outil dédié ; modules de test et paquets npm de production non audités ; les obligations MPL sont lues dans la FAQ de Mozilla, pas dans le texte de la licence. Canonical : deux phrases de la politique ne concordent pas (usage interne ou commercial interne).
 - **Images** : la version du noyau invité de fire2 et l'adresse publique éventuelle de ses images ne sont pas dans le dépôt.
 - **Effort Firecracker** : les durées de 6.1 sont des estimations ; aucune mise à jour n'a été essayée. La compatibilité de la machine de test sans XSAVE avec la 1.19 est inconnue au-delà de ce que le code dit : démarrage encore possible avec le même script, restauration impossible ([31](31-firecracker-snapshots.md) §14.4).
-- **Hébergeurs** : pages lues le 23/12/2026 ; aucune requête n'a été envoyée à l'instance. Le prix d'un nom de domaine n'a pas été vérifié.
+- **Hébergeurs** : pages lues le 23/12/2026 ; aucune requête n'a été envoyée à une instance de fire2. Le prix d'un nom de domaine n'a pas été vérifié.
 - **Communication** : aucune source sérieuse sur les meilleurs jours ou heures, ni sur la part d'un article qui devient une visite du dépôt ; la préférence pour l'anglais est un raisonnement sur l'audience, pas une mesure.
 - **Les avis de recruteurs** sont des blogs ou des articles de 2017 : pas d'enquête quantitative. J'ai écarté tout pourcentage de ces sources.
 - **Heures d'entretien** : estimation personnelle, non validée par une source externe.

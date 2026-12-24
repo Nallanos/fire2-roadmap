@@ -1,710 +1,830 @@
 {
- "id": "2",
- "n": 7,
- "titre": "Un exec qui rend la main",
- "court": "Exec",
- "scene": "requete",
- "pourquoi": "Aujourd'hui une sortie d'exec de plus de 4 Mio donne un `500` alors que la commande a tourné, et `sh -c 'sleep 6 & echo hi'` ne rend la main qu'après 6 s parce que un processus descendant (le petit-fils du shell) garde le tube ouvert. L'échéance d'une sandbox est `created_at + ttl` (`ttl` : durée de vie en secondes) et aucune route ne la change. Ces trois défauts se voient dès le premier usage par un agent, et chaque étape suivante se mesure et se prouve avec des exec : ils passent avant le reste. Le correctif de l'agent vit dans le rootfs, l'image doit donc aussi être reconstruite et importée.",
- "capacite": "fire2 rend la main quand une commande laisse un processus derrière elle, annonce une sortie tronquée au lieu de répondre `500`, et laisse prolonger la vie d'une sandbox.",
- "arret": "Un exec qui ne casse plus sur une sortie volumineuse ni sur un processus de fond, un banc daté pour comparer les étapes suivantes, et une route pour garder une sandbox en vie.",
- "taches": [
-  {
-   "id": "2.1",
-   "titre": "Mesurer le démarrage et l'exec",
-   "minutes": 75,
-   "piece": "f.mesure",
-   "but": "`go run ./cmd/fire2-bench -n 15` imprime deux lignes (`create_ms`, `exec_ms`) avec p50, p95 et n, et écrit un JSON daté dans `docs/mesures/`, que tu commites.",
-   "pourquoi": "Sans chiffre de départ, tu ne sauras pas si un changement d'agent ou d'image ralentit quelque chose. Les mesures actuelles viennent de descriptions de PR (3 à 15 essais, une machine chargée) et aucun résultat n'est versionné dans le dépôt.",
-   "pas": [
-    "Crée `cmd/fire2-bench/main.go` avec les options `-n` (15 par défaut) et `-machine` (une phrase libre sur ton worker d'essai, recopiée dans le JSON). Il lit `API_HOST` et le jeton comme `f2.sh` (`FIRE2_TOKEN`, sinon `.sandbox/token-local`) et refuse un `API_HOST` vide ou égal à `PROD_API_HOST`, lue dans l'environnement puis dans `.env` (même règle que `f2.sh` depuis la tâche 1.3, qui a retiré cette variable de `make/sandbox.mk`). Ajoute un petit test qui vérifie ce refus.",
-    "Pour chaque essai : `POST /api/sandboxes`, puis `true` en exec jusqu'à la première réussite (réessaie sur 503, abandonne après 60 s). Ce temps, du début du POST à la première commande réussie, est `create_ms`. Un second `true` chronométré donne `exec_ms`.",
-    "Supprime la sandbox et attends que `GET /api/sandboxes/{id}` rende `stopped` avant l'essai suivant, pour que deux essais ne se chevauchent pas. Un essai raté (création refusée, 60 s sans exec) est compté dans `echecs`, jamais retiré des chiffres, et le programme sort avec un code non nul.",
-    "Calcule p50 et p95 au rang le plus proche (indice `ceil(p * n) - 1` dans la série triée) et imprime `create_ms p50=… p95=… n=…` puis `exec_ms p50=… p95=… n=…`, en millisecondes entières. `n` est le nombre d'essais réussis.",
-    "Commite d'abord `cmd/fire2-bench`, puis lance-le sur ton worker d'essai : `dirty` (calculé au démarrage : vrai si `git status --porcelain --untracked-files=no` n'est pas vide, donc seuls les fichiers suivis comptent, ni `docs/mesures/` ni tes fichiers locaux) doit valoir `false`. Écris `docs/mesures/AAAA-MM-JJ-<7 premiers caractères du commit>.json` avec les clés `date` (UTC), `commit` (`git rev-parse HEAD`), `dirty`, `echecs`, `machine`, `go`, et pour chaque série (`create_ms`, `exec_ms`) un objet `{p50, p95, n, brut}`. Commite ensuite ce fichier. Les étapes 14 et 17 étendront ce format."
-   ],
-   "ou": [
+  "id": "2",
+  "n": 8,
+  "titre": "Un exec qui rend la main",
+  "court": "Exec",
+  "scene": "requete",
+  "pourquoi": "Aujourd'hui une sortie d'exec de plus de 4 Mio donne un `500` alors que la commande a tourné, et `sh -c 'sleep 6 & echo hi'` ne rend la main qu'après 6 s parce que un processus descendant (le petit-fils du shell) garde le tube ouvert. L'échéance d'une sandbox est `created_at + ttl` (`ttl` : durée de vie en secondes) et aucune route ne la change. Ces trois défauts, et le 503 du premier exec (tâche 2.9), se voient dès le premier usage par un agent, et chaque étape suivante se mesure et se prouve avec des exec : ils passent avant le reste. Le correctif de l'agent vit dans le rootfs, l'image doit donc aussi être reconstruite et importée.",
+  "capacite": "fire2 rend la main quand une commande laisse un processus derrière elle, annonce une sortie tronquée au lieu de répondre `500`, et laisse prolonger la vie d'une sandbox, et ne dit `running` que quand un exec marche tout de suite.",
+  "arret": "Un exec qui ne casse plus sur une sortie volumineuse ni sur un processus de fond, un banc daté pour comparer les étapes suivantes, et une route pour garder une sandbox en vie.",
+  "taches": [
     {
-     "nom": "test/divergence/bench_test.go:22",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/test/divergence/bench_test.go#L22",
-     "note": "un autre banc : l'orchestrateur seul, avec des faux workers, 40 essais"
+      "id": "2.1",
+      "titre": "Mesurer le démarrage et l'exec",
+      "minutes": 90,
+      "piece": "f.mesure",
+      "but": "`go run ./cmd/fire2-bench -n 15` imprime trois lignes (`create_ms`, `exec_ms` avec p50, p95 et n, puis `premier_exec_503`) et écrit un JSON daté dans `docs/mesures/`, que tu commites.",
+      "pourquoi": "Sans chiffre de départ, tu ne sauras pas si un changement d'agent ou d'image ralentit quelque chose. Les mesures actuelles viennent de descriptions de PR (3 à 15 essais, une machine chargée) et aucun résultat n'est versionné dans le dépôt.",
+      "pas": [
+        "Crée `cmd/fire2-bench/main.go` avec les options `-n` (15 par défaut) et `-machine` (une phrase libre sur ton worker d'essai, recopiée dans le JSON). Il lit `API_HOST` et le jeton comme `f2.sh` (`FIRE2_TOKEN`, sinon `.sandbox/token-local`) et refuse un `API_HOST` vide ou égal à `PROD_API_HOST`, lue dans l'environnement puis dans `.env` (même règle que `f2.sh` depuis la tâche 1.3, qui a retiré cette variable de `make/sandbox.mk`). Ajoute un petit test qui vérifie ce refus.",
+        "Pour chaque essai : `POST /api/sandboxes`, puis `true` en exec jusqu'à la première réussite (réessaie sur 503, abandonne après 60 s). Ce temps, du début du POST à la première commande réussie, est `create_ms`. Un second `true` chronométré donne `exec_ms`. Compte les essais dont le premier `true` a rendu au moins un 503 : c'est `premier_exec_503`.",
+        "Supprime la sandbox et attends que `GET /api/sandboxes/{id}` rende `stopped` avant l'essai suivant, pour que deux essais ne se chevauchent pas. Un essai raté (création refusée, 60 s sans exec) est compté dans `echecs`, jamais retiré des chiffres, et le programme sort avec un code non nul.",
+        "Calcule p50 et p95 au rang le plus proche (indice `ceil(p * n) - 1` dans la série triée) et imprime `create_ms p50=… p95=… n=…` puis `exec_ms p50=… p95=… n=…`, en millisecondes entières. `n` est le nombre d'essais réussis. Imprime ensuite `premier_exec_503=N`, avec N le nombre d'essais, pas le nombre de réponses.",
+        "Commite d'abord `cmd/fire2-bench`, puis lance-le sur ton worker d'essai : `dirty` (calculé au démarrage : vrai si `git status --porcelain --untracked-files=no` n'est pas vide, donc seuls les fichiers suivis comptent, ni `docs/mesures/` ni tes fichiers locaux) doit valoir `false`. Écris `docs/mesures/AAAA-MM-JJ-<7 premiers caractères du commit>.json` avec les clés `date` (UTC), `commit` (`git rev-parse HEAD`), `dirty`, `echecs`, `premier_exec_503`, `machine`, `go`, et pour chaque série (`create_ms`, `exec_ms`) un objet `{p50, p95, n, brut}`. Commite ensuite ce fichier. Les étapes 14 et 17 étendront ce format."
+      ],
+      "ou": [
+        {
+          "nom": "test/divergence/bench_test.go:22",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/test/divergence/bench_test.go#L22",
+          "note": "un autre banc : l'orchestrateur seul, avec des faux workers, 40 essais"
+        },
+        {
+          "nom": "internal/packages/orchestrator/http.go:510",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L510",
+          "note": "le handler d'exec : ce que traverse chaque appel de `exec_ms`"
+        },
+        {
+          "nom": "make/sandbox.mk:17",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/make/sandbox.mk#L17",
+          "note": "où `PROD_API_HOST` était défini avant la tâche 1.3 : le banc la lit maintenant dans `.env`"
+        }
+      ],
+      "notions": [
+        "p95"
+      ],
+      "prediction": "Avant de lancer : écris deux nombres, `create_ms` p50 et `exec_ms` p50 sur ton worker d'essai. Le seul repère publié est la PR 27, 450 ms du lancement de Firecracker au premier exec, sans orchestrateur ni base.",
+      "apres": "Tu as un chiffre daté, rattaché à un commit, pour comparer toutes les étapes suivantes.",
+      "preuve": {
+        "commandes": "echo \"== mesure\"\ngo run ./cmd/fire2-bench -n 15\necho \"== fichier daté\"\nf=$(ls -t docs/mesures/*.json | head -n1)\njq -r '\"date=\\(.date) commit=\\(.commit[0:7]) n=\\(.create_ms.n) echecs=\\(.echecs) dirty=\\(.dirty)\"' \"$f\"",
+        "avant": "Ton orchestrateur et ton worker d'essai tournent, `API_HOST` et `FIRE2_HOTE` sont posés, `f2.sh` est chargé.",
+        "attendu": "Deux lignes de mesure avec n=15 et la ligne `premier_exec_503`, puis la ligne lue dans le JSON qui vient d'être écrit : une date, 7 caractères de commit, 15 essais, 0 échec, arbre propre.",
+        "controles": [
+          {
+            "libelle": "create_ms est mesuré sur 15 essais",
+            "motif": "^create_ms p50=(\\d+) p95=\\d+ n=15$",
+            "min": 1,
+            "aide": "Le banc n'imprime pas la ligne create_ms, ou moins de 15 essais ont réussi."
+          },
+          {
+            "libelle": "exec_ms est mesuré sur 15 essais",
+            "motif": "^exec_ms p50=(\\d+) p95=\\d+ n=15$",
+            "min": 1,
+            "aide": "Le second exec chronométré manque, ou n n'est pas 15."
+          },
+          {
+            "libelle": "un JSON daté, avec le commit, zéro échec et un arbre propre, a été écrit",
+            "motif": "^date=\\d{4}-\\d{2}-\\d{2}T\\S+ commit=[0-9a-f]{7} n=15 echecs=0 dirty=false$",
+            "aide": "Le fichier de docs/mesures manque, une clé (date, commit, create_ms.n, echecs, dirty) n'a pas le bon nom, ou `dirty` vaut true : commite le banc avant de le lancer."
+          },
+          {
+            "libelle": "aucune erreur de programme",
+            "absent": "panic:|goroutine \\d+ \\[",
+            "aide": "Le banc a planté : lis la trace au-dessus."
+          }
+        ],
+        "mesure": {
+          "cle": "cold_start_p50",
+          "nom": "Démarrage à froid, médiane",
+          "unite": "ms",
+          "motif": "^create_ms p50=(\\d+)",
+          "repere": {
+            "valeur": 450,
+            "libelle": "Du lancement de Firecracker au premier exec réussi, 15 démarrages, mesure de la PR 27 sur une machine Atom sans XSAVE avec wrapper ptrace. Ne couvre ni l'orchestrateur ni la base : ton chiffre sera plus haut.",
+            "source": "https://github.com/Nallanos/fire2/pull/27"
+          }
+        }
+      },
+      "question": {
+        "q": "Avec 15 essais, que vaut ton p95, et que peut-il te dire ?",
+        "points": [
+          "Au rang le plus proche, `ceil(0,95 × 15)` = 15 : le p95 est le maximum de la série, donc un seul essai lent le fait bouger.",
+          "La recherche ne publie pas de p99 sous 100 essais et lit le p95 à partir de 100 : ici le p50 et la série brute sont les chiffres utiles.",
+          "Un essai raté retiré du calcul embellit le résultat : il se compte dans `echecs`."
+        ]
+      },
+      "indices": [
+        "Regarde `test/divergence/bench_test.go` : il calcule déjà des p50 et p95 (sur 40 essais, avec des faux workers). Ouvre aussi le handler d'exec dans `internal/packages/orchestrator/http.go` pour voir ce qu'un exec traverse.",
+        "Rang le plus proche : trie la série, prends l'élément d'indice `ceil(p × n) - 1`. Un 503 juste après le create vient de l'agent qui n'écoute pas encore (non vérifié sur une vraie VM) : la tâche 2.9 s'en occupe, ici tu le comptes seulement.",
+        "Que vaut le p95 quand n = 15 ? Et qu'est-ce qui change dans tes chiffres si tu laisses un essai raté hors du calcul ?"
+      ],
+      "exemple_sortie": "== mesure\ncreate_ms p50=1480 p95=2210 n=15\nexec_ms p50=9 p95=21 n=15\npremier_exec_503=4\n== fichier daté\ndate=2026-12-24T19:02:11Z commit=3ab2f45 n=15 echecs=0 dirty=false",
+      "exemple_rate": "== mesure\nbench: API_HOST est vide. FIX: export API_HOST=localhost:8081\n== fichier daté\nls: cannot access 'docs/mesures/*.json': No such file or directory",
+      "deps": [
+        "etape:1"
+      ]
     },
     {
-     "nom": "internal/packages/orchestrator/http.go:510",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L510",
-     "note": "le handler d'exec : ce que traverse chaque appel de `exec_ms`"
+      "id": "2.3",
+      "titre": "Plafonner la sortie dans le client du worker",
+      "minutes": 90,
+      "piece": "w.mgr",
+      "deps": [
+        "etape:1"
+      ],
+      "but": "`Client.Exec` garde au plus 1 Mio par flux et dit qu'il a coupé : `runtime.ExecResponse` porte `StdoutTruncated` et `StderrTruncated`. `TestExecCapsTheOutput`, écrit avant le correctif et vu rouge, passe au vert.",
+      "pourquoi": "Aujourd'hui le worker concatène toute la sortie en mémoire et la renvoie en un seul message gRPC. Au-delà de 4 Mio le client de l'orchestrateur refuse le message (limite par défaut de gRPC, `ResourceExhausted` reproduit à la main pendant la recherche avec 5 Mio), l'API répond `500 failed to execute command in sandbox`, et la commande a pourtant tourné. Aucun test du dépôt ne couvre ce cas.",
+      "pas": [
+        "Écris le test d'abord, dans `internal/packages/runtime/exec_test.go` : `TestExecCapsTheOutput` se sert de `newFakeExecSocket`, lance `sh -c 'head -c 6291456 /dev/zero; head -c 6291456 /dev/zero >&2'` et exige que `len(res.Stdout)` et `len(res.Stderr)` soient chacun sous 4 Mio (`4<<20`). Message d'échec : `t.Fatalf(\"defaut: 6 Mio recus\")`. Lance-le : il doit échouer avec ce message, pas par une faute de compilation ni une panique. Ne commite pas le rouge.",
+        "Dans `Client.Exec` de `internal/packages/runtime/client.go`, garde au plus 1 Mio par flux (une constante nommée). Après le plafond, continue de lire le flux de l'agent sans rien garder et marque le flux comme tronqué : si le worker cessait de lire, l'agent finirait par bloquer sur son envoi, donc la commande aussi. Non vérifié ici : une coupe au milieu d'un caractère UTF-8 laisse un U+FFFD final dans le JSON, accepte-le.",
+        "Ajoute `StdoutTruncated` et `StderrTruncated` à `runtime.ExecResponse` et remplis-les dans cette boucle.",
+        "Ajoute à `TestExecCapsTheOutput` l'assertion que les deux drapeaux valent `true`, puis relance-le : il passe au vert.",
+        "Lance `go test ./internal/packages/runtime ./internal/packages/sandboxmgr ./internal/packages/worker` : les champs ajoutés ne cassent rien. L'API ne les expose pas encore, c'est la tâche suivante."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/runtime/client.go:341",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/client.go#L341",
+          "note": "`Exec` : la boucle `Recv` qui accumule"
+        },
+        {
+          "nom": "internal/packages/runtime/exec_test.go:71",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/exec_test.go#L71",
+          "note": "`newFakeExecSocket` : le vrai agent derrière un faux vsock"
+        }
+      ],
+      "notions": [
+        "grpc4mio"
+      ],
+      "apres": "Le client du worker garde au plus 1 Mio par flux : une sortie de 6 Mio ne dépasse plus la limite de 4 Mio de gRPC.",
+      "preuve": {
+        "commandes": "echo \"== plafond de sortie\"\ngo test -count=1 -v -run 'TestExecCapsTheOutput' ./internal/packages/runtime 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== paquets voisins\"\ngo test -count=1 ./internal/packages/runtime ./internal/packages/sandboxmgr ./internal/packages/worker 2>&1 | grep -E '^(ok|FAIL)'",
+        "attendu": "Le test du plafond passe, puis les paquets runtime, sandboxmgr et worker restent verts.",
+        "controles": [
+          {
+            "libelle": "la sortie est plafonnée et les drapeaux sont posés",
+            "compte": "^--- PASS: TestExecCapsTheOutput\\b",
+            "min": 1,
+            "max": 1,
+            "aide": "Le test manque, a un autre nom, a été sauté ou échoue."
+          },
+          {
+            "libelle": "les trois paquets passent",
+            "compte": "^ok[ \\t]+github/nallanos/fire2/internal/packages/(runtime|sandboxmgr|worker)\\b",
+            "min": 4,
+            "aide": "Quatre lignes ok sont attendues : runtime avec -run, puis runtime, sandboxmgr et worker. Une ligne FAIL remplace l'une d'elles."
+          },
+          {
+            "libelle": "aucun échec",
+            "absent": "^(--- (FAIL|SKIP)|FAIL)",
+            "aide": "Un test échoue ou est sauté."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi le worker continue-t-il de lire le flux de l'agent après le plafond, au lieu de s'arrêter ou de fermer le flux ?",
+        "points": [
+          "gRPC a un contrôle de flux : si le worker ne lit plus, `Send` finit par bloquer côté agent, et avec lui l'écriture de la commande.",
+          "Fermer le flux annule son contexte, et l'agent tue alors la commande : le plafond servirait à punir au lieu d'annoncer.",
+          "Le coût de lire sans garder est un peu de CPU et de bande passante vsock, pas de mémoire.",
+          "Garder la tête est le choix simple ; la fin de la sortie (où `npm test` met ses erreurs) viendra avec le journal à curseur de l'étape 8."
+        ]
+      },
+      "indices": [
+        "Lis la boucle de `Client.Exec` dans `internal/packages/runtime/client.go` (autour de la ligne 390) et la structure `ExecResponse` juste au-dessus.",
+        "La limite de 4 Mio est celle de `MaxCallRecvMsgSize`, par message. Deux flux plafonnés à 1 Mio tiennent largement dedans.",
+        "Si le worker cesse de lire, que fait `Send` côté agent ? Et que devient la commande ?"
+      ],
+      "exemple_sortie": "== plafond de sortie\n--- PASS: TestExecCapsTheOutput (0.34s)\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t1.912s\n== paquets voisins\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t2.005s\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.633s\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.517s",
+      "exemple_rate": "== plafond de sortie\n--- FAIL: TestExecCapsTheOutput (0.31s)\nFAIL\tgithub/nallanos/fire2/internal/packages/runtime\t1.020s\n== paquets voisins\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.633s"
     },
     {
-     "nom": "make/sandbox.mk:17",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/make/sandbox.mk#L17",
-     "note": "où `PROD_API_HOST` était défini avant la tâche 1.3 : le banc la lit maintenant dans `.env`"
+      "id": "2.4",
+      "titre": "Annoncer la troncature dans l'API",
+      "minutes": 105,
+      "piece": "o.api",
+      "deps": [
+        "2.3"
+      ],
+      "but": "Une commande qui écrit 6 Mio rend `200` avec au plus 1 Mio par flux, et la réponse de l'API dit `stdout_truncated: true`. L'outil MCP `exec_command` rend au plus 30000 caractères par flux, début et fin gardés, et le dit.",
+      "pourquoi": "Sans le champ, un client ne sait pas qu'il lit une sortie coupée. Le serveur MCP est le chemin d'un agent : un client MCP qui reçoit 1 Mio de texte dans un résultat d'outil le paie en contexte (non vérifié ici : Claude Code écrit dans un fichier les résultats d'outil de plus de 50000 caractères).",
+      "pas": [
+        "Ajoute `StdoutTruncated` et `StderrTruncated` à `sandboxmgr.ExecResponse` et recopie-les dans `firecrackerVM.Exec` (`internal/packages/sandboxmgr/vm.go`).",
+        "Dans `proto/worker/v1/worker.proto`, ajoute deux champs `bool` (numéros 4 et 5) à `ExecInSandboxResponse`, lance `make proto` (il télécharge `protoc` et `protoc-gen-go`), puis `git diff --stat gen/` : seuls les champs ajoutés doivent changer. Commite les fichiers de `gen/` (ils sont dans le dépôt). Remplis les champs dans `ExecInSandbox` de `internal/packages/worker/grpc_client.go`.",
+        "Dans `execResponse` de `internal/packages/orchestrator/http.go`, ajoute `stdout_truncated` et `stderr_truncated`, toujours présents (`false` quand rien n'est coupé). Écris `TestExecRouteReportsTruncatedOutput` dans `http_exec_test.go` : un faux worker répond tronqué, le JSON de l'API le dit.",
+        "Dans `execResult` de `cmd/mcp/client.go`, ajoute les deux mêmes champs. Dans le handler d'`exec_command` (`cmd/mcp/tools.go`), coupe chaque flux à 30000 caractères (des runes, pas des octets) en gardant le début et la fin, avec au milieu une ligne qui dit combien de caractères manquent, et pose le drapeau du flux. Une phrase dans la description de l'outil dit que la sortie peut être coupée et que le drapeau le signale.",
+        "Écris `TestExecCommandTrimsLongOutput` dans `cmd/mcp/main_test.go` : le faux serveur répond une sortie de 100000 caractères pour un identifiant à part (sur le modèle de `booting`), l'outil rend moins de 31000 caractères avec `stdout_truncated` à `true`, et une sortie courte (`echo hi`) reste intacte avec le drapeau à `false`.",
+        "Lance `go test ./...` : le reste reste vert."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/sandboxmgr/state.go:75",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/state.go#L75",
+          "note": "`ExecResponse` du gestionnaire"
+        },
+        {
+          "nom": "proto/worker/v1/worker.proto:83",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/proto/worker/v1/worker.proto#L83",
+          "note": "`ExecInSandboxResponse`"
+        },
+        {
+          "nom": "internal/packages/orchestrator/http.go:82",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L82",
+          "note": "`execResponse`, la réponse de l'API"
+        },
+        {
+          "nom": "internal/packages/orchestrator/http_exec_test.go:114",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http_exec_test.go#L114",
+          "note": "un test de route avec faux worker, à imiter"
+        },
+        {
+          "nom": "cmd/mcp/tools.go:123",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/tools.go#L123",
+          "note": "l'outil `exec_command` : où couper la sortie"
+        },
+        {
+          "nom": "cmd/mcp/client.go:74",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/client.go#L74",
+          "note": "`execResult` : la forme du résultat de l'outil"
+        }
+      ],
+      "notions": [
+        "grpc4mio"
+      ],
+      "apres": "Les clients de l'API voient `stdout_truncated` quand la sortie est coupée.",
+      "preuve": {
+        "commandes": "echo \"== la route annonce la troncature\"\ngo test -count=1 -v -run 'TestExecRouteReportsTruncatedOutput' ./internal/packages/orchestrator 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== l'outil MCP coupe et le dit\"\ngo test -count=1 -v -run 'TestExecCommandTrimsLongOutput' ./cmd/mcp 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== le reste du dépôt n'a pas bougé\"\ngo test -count=1 ./internal/packages/runtime ./internal/packages/agent ./internal/packages/worker ./internal/packages/sandboxmgr 2>&1 | grep -E '^(ok|FAIL)'",
+        "attendu": "Le test de route et le test de l'outil MCP passent, et les paquets voisins restent verts.",
+        "controles": [
+          {
+            "libelle": "la route annonce la troncature et l'outil MCP coupe la sortie",
+            "compte": "^--- PASS: Test(ExecRouteReportsTruncatedOutput|ExecCommandTrimsLongOutput)\\b",
+            "min": 2,
+            "max": 2,
+            "aide": "Un des deux tests manque, a un autre nom, a été sauté ou échoue."
+          },
+          {
+            "libelle": "orchestrator, cmd/mcp et les paquets voisins passent",
+            "compte": "^ok[ \\t]+github/nallanos/fire2/(internal/packages/(orchestrator|runtime|agent|worker|sandboxmgr)|cmd/mcp)\\b",
+            "min": 6,
+            "aide": "Six lignes ok sont attendues. La recopie des champs a cassé un paquet : lis la ligne FAIL."
+          },
+          {
+            "libelle": "aucun échec",
+            "absent": "^(--- (FAIL|SKIP)|FAIL)",
+            "aide": "Un test échoue ou est sauté."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi `stdout_truncated` est-il toujours dans la réponse, `false` compris, au lieu d'être omis quand rien n'est coupé ?",
+        "points": [
+          "Un champ absent est ambigu : sortie complète, ou serveur qui ne connaît pas le champ.",
+          "Un client qui lit `.stdout_truncated` obtient `false` ou `true`, jamais `null` à tester.",
+          "Le plafond de 1 Mio est un contrat visible : un agent sait qu'il doit relire autrement une sortie plus grosse.",
+          "Le plafond du worker (1 Mio) protège gRPC ; celui de l'outil MCP (30000 caractères) protège le contexte de l'agent, et les deux restent distincts."
+        ]
+      },
+      "indices": [
+        "Lis `execResponse` dans `http.go` et le handler d'exec, à côté, pour voir comment il remplit la réponse.",
+        "Un champ proto `bool` absent d'un message vaut `false` : la valeur par défaut protège les anciens clients.",
+        "Quels fichiers de `gen/` `make proto` réécrit-il, et lesquels de ces changements ne sont pas tes deux champs ? Pour l'outil MCP : qu'est-ce qui compte pour un agent dans une longue sortie, le début, la fin, ou les deux ?"
+      ],
+      "exemple_sortie": "== la route annonce la troncature\n--- PASS: TestExecRouteReportsTruncatedOutput (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.288s\n== l'outil MCP coupe et le dit\n--- PASS: TestExecCommandTrimsLongOutput (0.02s)\nok  \tgithub/nallanos/fire2/cmd/mcp\t0.121s\n== le reste du dépôt n'a pas bougé\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t1.912s\nok  \tgithub/nallanos/fire2/internal/packages/agent\t0.402s\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.517s\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.633s",
+      "exemple_rate": "== la route annonce la troncature\n--- PASS: TestExecRouteReportsTruncatedOutput (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.288s\n== l'outil MCP coupe et le dit\n--- FAIL: TestExecCommandTrimsLongOutput (0.02s)\nFAIL\tgithub/nallanos/fire2/cmd/mcp\t0.121s\n== le reste du dépôt n'a pas bougé\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t1.912s"
+    },
+    {
+      "id": "2.5",
+      "titre": "Rendre la main malgré un processus de fond",
+      "minutes": 105,
+      "piece": "v.exec",
+      "deps": [
+        "etape:1"
+      ],
+      "but": "`ExecStart` rend la main environ une seconde après la fin de la commande même si un processus descendant (le petit-fils du shell) tient le tube, ne tue pas ce processus de fond, et tue tout le groupe quand le délai tombe. Les tests de ces trois comportements, écrits avant le correctif, passent du rouge au vert.",
+      "pourquoi": "Aujourd'hui `exec.CommandContext` ne tue que le premier processus et `Wait` attend la fermeture du tube : `sh -c 'sleep 6 & echo hi'` rend la main après 6,03 s (mesure de la recherche), et après le délai de 4 minutes ou le départ du client, la commande continue dans la VM et le handler de l'agent reste bloqué jusqu'à la fin du dernier enfant. Aucun test du dépôt ne couvre ces cas.",
+      "pas": [
+        "Écris d'abord deux tests dans `internal/packages/agent/service_test.go`, avec l'assistant `run`. `TestExecReturnsWhenABackgroundProcessKeepsTheOutputOpen` : `sh -c 'sleep 6 & echo hi'` rend la main en moins de 3 s, avec `hi\\n` et le code 0. `TestExecTimeoutKillsTheWholeProcessGroup` : un contexte de 1 s (`context.WithTimeout`) et `sh -c 'sleep 37 & sleep 38'`, en appelant `NewAgentService().ExecStart` toi-même (`run` n'accepte pas de contexte) ; `ExecStart` doit rendre la main en moins de 3 s (lance-le dans une goroutine avec un délai de garde) et aucun `sleep 37` ni `sleep 38` ne doit rester vivant (lis `/proc/*/cmdline` et l'état dans `/proc/*/stat`, un zombie (Z) compte comme mort ; un nettoyage de test tue ce qui reste). Chaque échec dit `defaut:` suivi de la cause (attente trop longue, processus encore vivants).",
+        "Lance les deux : chacun doit échouer avec un message `defaut:`, pas par une faute de compilation ou une panique. Avant le correctif, le second échoue sur le délai de garde, car `sh` reste en place avec un processus de fond (essayé ici avec dash) : le délai ne tue que `sh`, les `sleep` gardent le tube. Ne commite pas le rouge.",
+        "Dans `createCommandContext` (`internal/packages/agent/service.go`), mets la commande dans son propre groupe de processus (`SysProcAttr.Setpgid`), règle `cmd.Cancel` pour envoyer `SIGKILL` au groupe entier (le pid négatif) et `cmd.WaitDelay` à 1 s, en constante nommée.",
+        "Dans `ExecStart`, traite `exec.ErrWaitDelay` comme une fin normale avec le code 0 : Go le rend quand le processus est sorti sans erreur mais qu'un processus descendant tient encore le tube. Sans ce cas, `hi` reviendrait avec une erreur interne. Après un délai tombé, `Wait` rend l'erreur de sortie du processus tué (`signal: killed`) et non `ErrWaitDelay`, d'après la doc de `Cmd.Cancel` (non essayé ici : vérifie-le avec le second test).",
+        "Une fin normale ne tue pas le groupe : `npm run dev &` doit survivre à l'appel qui l'a lancé, on ne tue le groupe qu'au délai ou à l'annulation. Écris `TestExecLeavesABackgroundProcessRunning` : après le retour de `sh -c 'sleep 5 & echo $! > <fichier>'`, le pid lu dans le fichier est vivant (un nettoyage le tue). Lance les trois tests puis la suite du paquet.",
+        "Écris le contrat dans le commentaire de `ExecStart` : délai ou annulation = `SIGKILL` du groupe, fin normale = rien de tué, sortie fermée après 1 s pour un processus de fond. Non vérifié ici : un processus de fond qui écrit sur la sortie après la fermeture du tube reçoit `SIGPIPE` (signal d'une écriture sur un tube que personne ne lit) et meurt, sauf s'il l'ignore ; l'étape 8 lui donne un journal. Redirige sa sortie vers `/dev/null` dans tes essais."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/agent/service.go:45",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/agent/service.go#L45",
+          "note": "la création de la commande, sans groupe ni `WaitDelay`"
+        },
+        {
+          "nom": "internal/packages/agent/service_test.go:14",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/agent/service_test.go#L14",
+          "note": "l'assistant `run` à réutiliser pour tes tests"
+        },
+        {
+          "nom": "internal/packages/agent/service.go:54",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/agent/service.go#L54",
+          "note": "`ExecStart` : où `Run` rend son erreur"
+        },
+        {
+          "nom": "internal/packages/agent/grpc_server.go:37",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/agent/grpc_server.go#L37",
+          "note": "le handler `Exec` qui appelle `ExecStart`"
+        },
+        {
+          "nom": "internal/packages/runtime/exec_test.go:299",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/exec_test.go#L299",
+          "note": "le test d'annulation de bout en bout, à ne pas casser"
+        }
+      ],
+      "notions": [
+        "pgid",
+        "waitdelay"
+      ],
+      "prediction": "Avant le correctif, `sh -c 'sleep 6 & echo hi'` rend la main après 6,03 s et `sleep 6 > /dev/null 2>&1 &` après 14 ms (mesures de la recherche). Avec `WaitDelay` à 1 s, en combien de temps le premier rend-il la main, et avec quel code de sortie ?",
+      "apres": "L'agent rend la main dans la seconde qui suit la fin de la commande et tue tout le groupe au délai.",
+      "preuve": {
+        "commandes": "echo \"== les trois comportements\"\ngo test -count=1 -v -run 'TestExecReturnsWhenABackgroundProcessKeepsTheOutputOpen|TestExecTimeoutKillsTheWholeProcessGroup|TestExecLeavesABackgroundProcessRunning' ./internal/packages/agent 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== les deux paquets en entier, sans le tag\"\ngo test -count=1 ./internal/packages/agent ./internal/packages/runtime 2>&1 | grep -E '^(ok|FAIL)'",
+        "attendu": "Les trois tests passent, puis les paquets agent et runtime passent en entier (le test d'annulation du runtime aussi).",
+        "controles": [
+          {
+            "libelle": "les trois tests de comportement passent",
+            "compte": "^--- PASS: TestExec(ReturnsWhenABackgroundProcessKeepsTheOutputOpen|TimeoutKillsTheWholeProcessGroup|LeavesABackgroundProcessRunning)\\b",
+            "min": 3,
+            "max": 3,
+            "aide": "Un test manque, a un autre nom, ne compile pas, ou échoue."
+          },
+          {
+            "libelle": "agent et runtime passent en entier",
+            "compte": "^ok[ \\t]+github/nallanos/fire2/internal/packages/(agent|runtime)\\b",
+            "min": 3,
+            "aide": "Trois lignes ok sont attendues : agent avec -run, puis agent et runtime. Une ligne FAIL remplace l'une d'elles si la suite casse."
+          },
+          {
+            "libelle": "aucun échec",
+            "absent": "^(--- (FAIL|SKIP)|FAIL)",
+            "aide": "Un test échoue ou est sauté."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi `cmd.Cancel` vise le groupe (`-pid`) et non le seul processus, et pourquoi la fin normale de la commande ne tue-t-elle pas le groupe ?",
+        "points": [
+          "`kill(pid)` ne touche que `sh` : ses enfants `sleep` continuent et gardent le tube ouvert, que `os/exec` copie dans une goroutine dont `Wait` attend la fin.",
+          "`kill(-pgid)` atteint tout le groupe, que `Setpgid` a créé pour la commande.",
+          "Un serveur de dev lancé en arrière-plan par un script doit survivre à l'appel : tuer le groupe à chaque fin le casserait.",
+          "Le délai et l'annulation sont des demandes d'arrêt : là, on tue tout."
+        ]
+      },
+      "indices": [
+        "Lis `ExecStart` dans `internal/packages/agent/service.go` et l'assistant `run` de `service_test.go` pour écrire tes tests ; dans la documentation de `os/exec`, les champs `Cancel` et `WaitDelay` de `exec.Cmd` ; dans `syscall`, `SysProcAttr.Setpgid`.",
+        "Quand `cmd.Stdout` n'est pas un `*os.File`, `os/exec` fabrique un tube et une goroutine de copie, et `Wait` attend la fin de cette copie. `Setpgid` fait de la commande le chef d'un groupe que ses enfants héritent ; `kill` avec un pid négatif signale tout ce groupe.",
+        "Quel descripteur le `sleep` lancé en arrière-plan hérite-t-il de `sh`, et pourquoi la redirection vers `/dev/null` change-t-elle tout ? Que renvoie `Wait` quand le processus est sorti mais qu'un processus descendant tient encore le tube, et comment le distingues-tu d'un vrai échec ?"
+      ],
+      "exemple_sortie": "== les trois comportements\n--- PASS: TestExecReturnsWhenABackgroundProcessKeepsTheOutputOpen (1.01s)\n--- PASS: TestExecTimeoutKillsTheWholeProcessGroup (1.02s)\n--- PASS: TestExecLeavesABackgroundProcessRunning (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/agent\t2.071s\n== les deux paquets en entier, sans le tag\nok  \tgithub/nallanos/fire2/internal/packages/agent\t3.215s\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t2.804s",
+      "exemple_rate": "== les trois comportements\n--- FAIL: TestExecReturnsWhenABackgroundProcessKeepsTheOutputOpen (6.01s)\n--- PASS: TestExecTimeoutKillsTheWholeProcessGroup (1.02s)\n--- PASS: TestExecLeavesABackgroundProcessRunning (0.01s)\nFAIL\tgithub/nallanos/fire2/internal/packages/agent\t7.090s\n== les deux paquets en entier, sans le tag\nFAIL\tgithub/nallanos/fire2/internal/packages/agent\t9.012s\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t2.804s"
+    },
+    {
+      "id": "2.6",
+      "titre": "Reconstruire et déployer le rootfs",
+      "minutes": 75,
+      "piece": "v.exec",
+      "deps": [
+        "2.4",
+        "2.5"
+      ],
+      "but": "Ton worker d'essai démarre ses VM avec le nouvel agent, et l'API et le worker d'essai tournent avec le plafond de sortie. Une sandbox neuve rend la main sur `sleep 60 & echo hi`.",
+      "pourquoi": "L'agent vit dans le rootfs (`/usr/local/bin/fire2-agent`, PID 1, le premier processus de la VM), pas dans le worker : le correctif de la tâche 2.5 n'existe dans aucune VM tant que l'image n'est pas reconstruite. Le pool dm-thin importe l'image une seule fois et chaque sandbox en est un snapshot, donc copier le fichier ne suffit pas.",
+      "pas": [
+        "Pars du `rootfs.ext4` déjà présent dans `FIRECRACKER_IMAGE_DIR` de ton worker d'essai : copie-le en `~/base.ext4` (`install-agent.sh` remplace l'agent et son unité ; non vérifié ici sur une image où l'agent est déjà installé). `make rootfs ROOTFS_BASE=~/base.ext4` compile l'agent statique (`make agent`) puis écrit `dist/rootfs.ext4`. Le script refuse un agent qui n'est pas statique. Si tu n'as plus d'image : l'Ubuntu 24.04 de Firecracker avec systemd, non versionnée dans le dépôt.",
+        "Copie `dist/rootfs.ext4` dans le dossier d'images de ton worker d'essai (`FIRECRACKER_IMAGE_DIR`) sous un nom temporaire, puis `mv` dessus `rootfs.ext4`.",
+        "Sur cette machine, en root : `/usr/local/sbin/fire2-thinpool-import-base`. Il imprime `imported` quand le sha256 de l'image a changé, `unchanged` sinon. Les sandboxes déjà lancées gardent l'ancien agent : supprime tes sandboxes d'essai (`f2 clean`).",
+        "Écris `~/fire2-api-essai.sh` hors du dépôt, à lancer depuis ton clone : `pkill -x fire2-api; pkill -f '/exe/api$'; sleep 1; go build -o /tmp/fire2-api ./cmd/api && PORT=8081 ORCHESTRATOR_GRPC_BIND_HOST=127.0.0.1 nohup /tmp/fire2-api > /tmp/api.log 2>&1 &` (il arrête l'API de 1.8, lancée par `go run`, pour ne pas en laisser deux sur le port 8081 ; les variables exportées dans ton terminal, dont `DATABASE_URL`, passent à la nouvelle). Lance-le : l'API tourne avec le code des tâches 2.3 à 2.5, et `curl -s localhost:8081/health` répond. Puis redéploie le worker d'essai avec le script `~/fire2-essai.sh` de la tâche 1.9 (le plafond de sortie est dans le worker, pas dans la VM). Tout se passe sur ta machine d'essai : ne lance ni `make ansible-deploy` ni une cible `*-prod`.",
+        "Crée une sandbox et lance la preuve. Si `ms` dépasse une minute, l'ancien agent tourne encore : revois le `imported` du pas 3."
+      ],
+      "ou": [
+        {
+          "nom": "Makefile:126",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/Makefile#L126",
+          "note": "la cible `rootfs` : agent statique puis `install-agent.sh`"
+        },
+        {
+          "nom": "rootfs/install-agent.sh:17",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/rootfs/install-agent.sh#L17",
+          "note": "ce que le script ajoute à l'image de base"
+        },
+        {
+          "nom": "ansible/roles/fire2_worker/tasks/thinpool.yml:66",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/tasks/thinpool.yml#L66",
+          "note": "l'import du rootfs comme volume de base du pool"
+        },
+        {
+          "nom": "ansible/roles/fire2_worker/files/fire2-thinpool-import-base:20",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/files/fire2-thinpool-import-base#L20",
+          "note": "la comparaison du sha256 : `unchanged` ou `imported`"
+        }
+      ],
+      "notions": [
+        "rootfs",
+        "volbase"
+      ],
+      "apres": "Les VM neuves embarquent l'agent de la tâche 2.5. Le plafond de sortie est vérifié par la démo de la tâche 2.8.",
+      "preuve": {
+        "commandes": "id=$(f2 new)\necho \"== exec avec un processus de fond\"\nf2 ms f2 run \"$id\" 'sleep 60 & echo hi'\necho \"== le processus de fond vit encore\"\nf2 run \"$id\" 'grep -lx sleep /proc/[0-9]*/comm >/dev/null && echo fond=vivant || echo fond=mort'\necho \"== image importée\"\n[ \"$(f2h /usr/local/sbin/fire2-thinpool-import-base)\" = unchanged ] && echo base_a_jour=oui || echo base_a_jour=non\nf2 rm \"$id\"",
+        "avant": "Les pas 1 à 4 sont faits : image reconstruite, importée, API et worker d'essai relancés, anciennes sandboxes supprimées.",
+        "attendu": "`hi` revient en quelques secondes au plus (l'ancien agent attendrait la fin du `sleep 60`), le `sleep` tourne encore, et l'import de l'image ne trouve plus rien à faire.",
+        "controles": [
+          {
+            "libelle": "la commande rend sa sortie et son code, vite",
+            "motif": "^hi\\nexit=0\\nms=(\\d+)$",
+            "max": 20000,
+            "aide": "Plus de 20 s : l'ancien agent tourne dans la VM. Vérifie que `fire2-thinpool-import-base` a dit `imported` et que la sandbox est neuve."
+          },
+          {
+            "libelle": "le processus de fond n'a pas été tué",
+            "motif": "^fond=vivant$",
+            "aide": "Le `sleep` est mort : l'agent tue le groupe à la fin normale au lieu de le laisser vivre."
+          },
+          {
+            "libelle": "l'image du pool est celle que tu viens de construire",
+            "motif": "^base_a_jour=oui$",
+            "aide": "Le script a trouvé une autre image : relance `/usr/local/sbin/fire2-thinpool-import-base`, il doit dire `imported` puis `unchanged` au second passage."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi une sandbox créée avant l'import garde-t-elle l'ancien agent, et que devient une création qui tombe pendant l'import ?",
+        "points": [
+          "Chaque sandbox est un snapshot dm-thin du volume de base : une fois pris, il ne dépend plus de son origine.",
+          "Importer une image neuve crée un nouveau volume de base et supprime l'ancien : les snapshots existants continuent de marcher.",
+          "Une création qui tombe pendant le changement peut échouer sur l'identifiant supprimé, et le retry de l'orchestrateur retombe sur la nouvelle base."
+        ]
+      },
+      "indices": [
+        "Lis `thinpool.yml` et le script `fire2-thinpool-import-base` : comparaison du sha256, identifiant du nouveau volume, suppression de l'ancien.",
+        "Un snapshot dm-thin est indépendant de son origine une fois pris.",
+        "Quel fichier lit le worker pour créer une sandbox, et quel fichier le pool a-t-il importé ? Sont-ils le même après ta copie ?"
+      ],
+      "exemple_sortie": "== exec avec un processus de fond\nhi\nexit=0\nms=1348\n== le processus de fond vit encore\nfond=vivant\nexit=0\n== image importée\nbase_a_jour=oui\nsuppression http=202",
+      "exemple_rate": "== exec avec un processus de fond\nhi\nexit=0\nms=60131\n== le processus de fond vit encore\nfond=mort\nexit=0\n== image importée\nbase_a_jour=non\nsuppression http=202"
+    },
+    {
+      "id": "2.7",
+      "titre": "Une date d'expiration en base",
+      "minutes": 90,
+      "piece": "o.base",
+      "deps": [
+        "etape:1"
+      ],
+      "but": "La table `sandboxes` a une colonne `expires_at`, l'API la renvoie, et le reaper lit cette colonne au lieu de `created_at + ttl`.",
+      "pourquoi": "L'échéance se recalcule à chaque passage du reaper avec `created_at + ttl` (`ttl` : la durée de vie en secondes) : on ne peut pas la repousser sans réécrire l'une de ces deux valeurs. Un agent qui travaille 2 h sur une sandbox de 1 h perd son état, et la pause des étapes suivantes aura besoin d'une échéance qui bouge.",
+      "pas": [
+        "Test rouge d'abord, dans `reap_sandbox_test.go` (tag `integration`, Docker requis) : `TestReapSandbox_ExpiresAtDecides` crée une sandbox dont `created_at + ttl` est passé mais dont `expires_at` est dans une heure (un `UPDATE` direct dans le test) et vérifie qu'un passage du reaper ne la réclame pas. Il compile mais échoue : la colonne `expires_at` n'existe pas, c'est le rouge.",
+        "Écris `internal/db/migrations/015_sandbox_expires_at.sql` au même format (`-- migrate:up`, `-- migrate:down`) que `012_sandbox_liveness.sql` : ajoute la colonne sans contrainte, remplis-la avec `created_at` plus le `ttl` borné comme le fait le reaper (3153600000 s au plus), puis pose `NOT NULL`.",
+        "Ajoute `ExpiresAt time.Time` (`json:\"expires_at\"`) à `Sandbox` dans `model.go`, et la colonne dans toutes les requêtes de `repository_postgres.go` (les `SELECT`, les `RETURNING`) et dans `scanSandbox`. `Create` calcule `expires_at` depuis `CreatedAt` et `TTL` quand `ExpiresAt` est vide, avec le même plafond : un `ttl` de 9e18 secondes ferait déborder `time.Duration`, borne donc le nombre de secondes d'abord.",
+        "Dans `ClaimTTLExpired` (`repository_reconcile.go`), remplace la condition par `expires_at <= now()` et mets à jour le commentaire de l'interface (`repository_postgres.go:30`). Dans `event_repository_test.go`, ajoute `expires_at` (`NOW() + interval '1 hour'`) à l'`INSERT INTO sandboxes` écrit en SQL brut : sans valeur, la colonne `NOT NULL` fait échouer `TestEventRepository_CreateSandboxEvent`. Les fausses implémentations de `Repository` embarquent l'interface : elles compilent encore.",
+        "Applique la migration avec `DATABASE_URL='<ta valeur de 1.8, avec ?sslmode=disable>' DBMATE_NO_DUMP_SCHEMA=true make sandbox-migrate` : un autre terminal n'a pas ces réglages, dbmate refuse un Postgres sans TLS sans `sslmode=disable`, et sans `DBMATE_NO_DUMP_SCHEMA` il écrit `db/schema.sql` dans ton clone (l'arbre n'est plus propre). Sa seule garde est `DATABASE_URL` non vide (`make/sandbox.mk:26`) : vérifie que l'URL vise la base de ton orchestrateur d'essai, jamais celle de la production. Puis exporte la même `DATABASE_URL` et relance l'API d'essai avec `~/fire2-api-essai.sh` (écrit en 2.6 pas 4 ; si tu fais 2.7 avant 2.6, écris-le d'abord). Entre les deux, une création faite par l'ancienne version échoue (colonne `NOT NULL` sans valeur) : acceptable avec un seul orchestrateur, à prévoir autrement avec plusieurs.",
+        "Lance `go test -tags integration` sur `./internal/packages/sandbox` et `./internal/packages/orchestrator` en entier : `TestReapSandbox_TTLIsInSeconds` reste vert, le nouveau test aussi."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/sandbox/repository_reconcile.go:78",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_reconcile.go#L78",
+          "note": "`ClaimTTLExpired` : la condition à changer"
+        },
+        {
+          "nom": "internal/packages/sandbox/repository_postgres.go:79",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_postgres.go#L79",
+          "note": "`Create`, et les listes de colonnes autour"
+        },
+        {
+          "nom": "internal/packages/sandbox/repository_postgres.go:250",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_postgres.go#L250",
+          "note": "`scanSandbox`"
+        },
+        {
+          "nom": "internal/packages/sandbox/model.go:20",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/model.go#L20",
+          "note": "la structure `Sandbox`"
+        },
+        {
+          "nom": "internal/db/migrations/012_sandbox_liveness.sql:1",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/db/migrations/012_sandbox_liveness.sql#L1",
+          "note": "une migration à imiter"
+        },
+        {
+          "nom": "internal/packages/orchestrator/reap_sandbox_test.go:182",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/reap_sandbox_test.go#L182",
+          "note": "le test de TTL existant, à garder vert"
+        },
+        {
+          "nom": "internal/packages/orchestrator/event_repository_test.go:24",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/event_repository_test.go#L24",
+          "note": "un `INSERT` SQL brut dans `sandboxes`, à compléter"
+        }
+      ],
+      "notions": [
+        "reaper",
+        "ttl"
+      ],
+      "apres": "Une sandbox a une échéance stockée, visible dans l'API, et c'est elle que lit le reaper.",
+      "preuve": {
+        "commandes": "echo \"== suites d'intégration en entier\"\ngo test -tags integration -count=1 ./internal/packages/orchestrator ./internal/packages/sandbox 2>&1 | grep -E '^(ok|FAIL)'\necho \"== reaper : expires_at décide\"\ngo test -tags integration -count=1 -v -run 'TestReapSandbox_ExpiresAtDecides|TestReapSandbox_TTLIsInSeconds' ./internal/packages/orchestrator 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== API d'essai : expires_at = created_at + ttl\"\nid=$(f2 new '{\"runtime\":\"node\",\"ttl\":600}')\nb=$(f2 api GET /api/sandboxes/$id | head -n1)\nc=$(date -d \"$(jq -r .created_at <<<\"$b\")\" +%s); e=$(date -d \"$(jq -r .expires_at <<<\"$b\")\" +%s)\necho \"duree_s=$((e - c))\"\nf2 rm \"$id\"",
+        "avant": "La migration 015 est appliquée à la base de ton orchestrateur d'essai et l'API relancée. Docker tourne (les tests d'intégration démarrent un Postgres).",
+        "attendu": "Les paquets orchestrator et sandbox passent en entier, les deux tests du reaper passent, et une sandbox de 600 s a une `expires_at` située 600 s après sa `created_at`.",
+        "controles": [
+          {
+            "libelle": "les deux tests du reaper passent",
+            "compte": "^--- PASS: TestReapSandbox_(ExpiresAtDecides|TTLIsInSeconds)\\b",
+            "min": 2,
+            "max": 2,
+            "aide": "Un des deux tests manque, a un autre nom ou a échoué."
+          },
+          {
+            "libelle": "orchestrator et sandbox passent en entier, puis le sous-ensemble",
+            "compte": "^ok[ \\t]+github/nallanos/fire2/internal/packages/(orchestrator|sandbox)\\b",
+            "min": 3,
+            "aide": "Trois lignes ok sont attendues : orchestrator et sandbox en entier, puis orchestrator avec -run. Un autre test casse avec la nouvelle colonne : lis la ligne FAIL."
+          },
+          {
+            "libelle": "l'API renvoie une échéance 600 s après la création",
+            "motif": "^duree_s=(\\d+)$",
+            "min": 599,
+            "max": 601,
+            "aide": "expires_at manque dans la réponse (jq rend null), ou Create ne la calcule pas depuis ttl."
+          },
+          {
+            "libelle": "aucun échec",
+            "absent": "^(--- (FAIL|SKIP)|FAIL)",
+            "aide": "Un test échoue ou est sauté (Docker absent ?)."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi stocker l'échéance au lieu de continuer à calculer `created_at + ttl`, et que devient le champ `ttl` ?",
+        "points": [
+          "Prolonger veut dire changer une valeur : avec `created_at + ttl`, il faudrait réécrire `created_at` (qui sert aussi à trier) ou falsifier `ttl`.",
+          "Une seule colonne indexable dit quand la sandbox meurt, pour le reaper comme pour l'API et, plus tard, pour la pause.",
+          "`ttl` reste la dernière durée demandée ; ce n'est plus lui qui décide.",
+          "Le plafond de 3153600000 s protège l'`interval` SQL et, en Go, `time.Duration`."
+        ]
+      },
+      "indices": [
+        "Ouvre `ClaimTTLExpired` dans `repository_reconcile.go` et la liste de colonnes de `Create` : tu changes les deux, plus `scanSandbox`.",
+        "Pour une colonne `NOT NULL` sur une table pleine : ajoute-la nullable, remplis-la, puis pose la contrainte. Dans quel ordre, et pourquoi pas en une seule instruction ?",
+        "Que fait `make_interval` d'un `ttl` énorme, et que ferait `time.Duration` en Go avec le même nombre ?"
+      ],
+      "exemple_sortie": "== suites d'intégration en entier\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t41.210s\nok  \tgithub/nallanos/fire2/internal/packages/sandbox\t12.480s\n== reaper : expires_at décide\n--- PASS: TestReapSandbox_TTLIsInSeconds (2.31s)\n--- PASS: TestReapSandbox_ExpiresAtDecides (2.18s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t6.402s\n== API d'essai : expires_at = created_at + ttl\nduree_s=600\nsuppression http=202",
+      "exemple_rate": "== suites d'intégration en entier\n--- FAIL: TestEventRepository_CreateSandboxEvent (1.02s)\nFAIL\tgithub/nallanos/fire2/internal/packages/orchestrator\t41.210s\nok  \tgithub/nallanos/fire2/internal/packages/sandbox\t12.480s\n== reaper : expires_at décide\n--- PASS: TestReapSandbox_TTLIsInSeconds (2.31s)\nFAIL\tgithub/nallanos/fire2/internal/packages/orchestrator [build failed]\n== API d'essai : expires_at = created_at + ttl\ndate: invalid date ‘null’\nduree_s=-1798224000\nsuppression http=202"
+    },
+    {
+      "id": "2.9",
+      "titre": "Ne dire running que si l'agent répond",
+      "minutes": 90,
+      "piece": "w.mgr",
+      "but": "Une sandbox n'est annoncée `running` que quand un exec marche tout de suite : le banc de 2.1 imprime `premier_exec_503=0` sur 50 créations, et deux tests de la fonction d'attente sont passés du rouge au vert.",
+      "pourquoi": "Aujourd'hui `running` vient de l'état de Firecracker (`waitRunning`), pas de l'agent : la recherche relève qu'un exec lancé trop tôt rend 503, avec encore environ 300 ms d'écart après les PR 25 à 27 (`recherche/33-performance-mesures.md`, non revu sur une vraie VM). Un agent qui crée puis exécute reçoit un 503 qu'il ne sait pas distinguer du 503 de capacité (`http.go:143` et `http.go:237`).",
+      "pas": [
+        "Lis `firecrackerVM.Create` : `running` vient de `waitRunning`, qui interroge Firecracker et rien d'autre. Lis `Client.Exec` pour voir ce qu'un exec fait quand l'agent n'écoute pas encore sur le vsock (le canal entre l'hôte et la VM), puis `execHTTPError` pour voir où `Unavailable` devient 503.",
+        "Mesure avant de changer : lance `go run ./cmd/fire2-bench -n 50` sur ton worker d'essai et note `premier_exec_503`. Si c'est déjà 0, le défaut ne se voit pas sur ta machine : fais quand même les pas suivants, le test garde la propriété.",
+        "Test d'abord, dans `internal/packages/sandboxmgr/vm_test.go`, à côté des `TestWaitRunning*` : ajoute une fonction `waitAgent(ctx, sonde, gone, timeout, poll)` qui rend `nil` sans rien faire (`sonde` : `func(context.Context) error`), puis `TestWaitAgentRetriesUntilTheAgentAnswers` (une sonde qui échoue trois fois puis réussit : exige 4 appels, message `defaut: N appels, 4 attendus`) et `TestWaitAgentGivesUpAfterTheTimeout` (une sonde qui échoue toujours, délai de 20 ms : exige une erreur qui contient celle de la sonde, message `defaut: pas d'erreur`). Lance-les : ils échouent par `defaut:`, pas par une faute de compilation. Ne commite pas le rouge.",
+        "Écris `waitAgent` sur le modèle de `waitRunning` : un essai par `poll`, arrêt si la VM disparaît (`gone`), au délai ou à l'annulation, et la dernière erreur de la sonde dans l'erreur rendue. Pose le délai dans une constante nommée à côté de `bootTimeout`.",
+        "Dans `firecrackerVM.Create`, appelle `waitAgent` juste après `waitRunning`, avec une sonde qui lance par `f.client.Exec` une commande sans effet, `/bin/true` (chemin absolu, l'agent n'a peut-être pas de `PATH` : non vérifié sur l'image), sous un contexte de quelques secondes par essai. Marque l'étape avec `rec.Mark(\"wait_agent\")`. Un agent qui ne répond jamais fait échouer la création, comme un boot raté.",
+        "Relance les deux tests (verts) et `go test ./internal/packages/sandboxmgr ./internal/packages/worker`. Redéploie le worker d'essai avec `~/fire2-essai.sh` (1.9), puis relance le banc : la preuve est ce nouveau `premier_exec_503`."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/sandboxmgr/vm.go:337",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/vm.go#L337",
+          "note": "`Create` : `waitRunning` est le seul rendez-vous avant `running`"
+        },
+        {
+          "nom": "internal/packages/sandboxmgr/vm.go:386",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/vm.go#L386",
+          "note": "`waitRunning` : la forme à reprendre pour `waitAgent`"
+        },
+        {
+          "nom": "internal/packages/runtime/client.go:341",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/client.go#L341",
+          "note": "`Client.Exec` : le dial vsock et l'ouverture du flux, où l'agent absent se voit"
+        },
+        {
+          "nom": "internal/packages/orchestrator/http.go:614",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L614",
+          "note": "`Unavailable` devient 503 `sandbox unavailable`"
+        },
+        {
+          "nom": "internal/packages/sandboxmgr/vm_test.go:17",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/vm_test.go#L17",
+          "note": "`TestWaitRunningReturnsOnceRunning` : un test de même forme"
+        }
+      ],
+      "deps": [
+        "2.1"
+      ],
+      "notions": [
+        "agentpret",
+        "vsock"
+      ],
+      "prediction": "Sur 50 créations suivies d'un exec immédiat, combien rendent 503 au premier exec avant ton correctif : aucune, quelques-unes, la plupart ? Écris ton chiffre avant de lancer le banc.",
+      "apres": "`running` veut maintenant dire qu'un exec marche, pour l'API, l'outil MCP et les bancs.",
+      "preuve": {
+        "commandes": "echo \"== 50 créations, premier exec tout de suite\"\ngo run ./cmd/fire2-bench -n 50 2>&1 | grep -E '^(create_ms|premier_exec_503)'\necho \"== tests de la fonction d'attente\"\ngo test -count=1 -v -run 'TestWaitAgentRetriesUntilTheAgentAnswers|TestWaitAgentGivesUpAfterTheTimeout' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(--- |ok|FAIL)'",
+        "avant": "Le worker d'essai tourne avec le code de cette tâche (pas 6). Le banc dure plusieurs minutes : chaque essai attend la fin du nettoyage de la précédente.",
+        "attendu": "50 créations réussies, aucun premier exec en 503, et les deux tests de la fonction d'attente passent.",
+        "controles": [
+          {
+            "libelle": "50 créations ont réussi",
+            "motif": "^create_ms p50=(\\d+) p95=\\d+ n=50$",
+            "min": 1,
+            "aide": "Le banc n'a pas fini 50 essais : regarde `echecs` dans le JSON de `docs/mesures/`."
+          },
+          {
+            "libelle": "aucun premier exec n'a rendu 503",
+            "motif": "^premier_exec_503=(\\d+)$",
+            "max": 0,
+            "aide": "`running` est encore dit avant que l'agent réponde : le worker d'essai n'a pas le code de `waitAgent`, ou la sonde n'est pas appelée dans `Create`."
+          },
+          {
+            "libelle": "les deux tests de la fonction d'attente passent",
+            "compte": "^--- PASS: TestWaitAgent(RetriesUntilTheAgentAnswers|GivesUpAfterTheTimeout)\\b",
+            "min": 2,
+            "max": 2,
+            "aide": "Un test manque ou tourne sous un autre nom : relis les noms exacts du pas 3."
+          },
+          {
+            "libelle": "aucun échec ni test sauté",
+            "absent": "^(--- (FAIL|SKIP)|FAIL)"
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi attendre l'agent dans `Create` du worker plutôt que laisser le client réessayer sur 503, et qu'est-ce que ça coûte ?",
+        "points": [
+          "Le 503 veut dire deux choses (pas de capacité, agent pas prêt) : un client ne peut pas savoir s'il doit réessayer.",
+          "Après la sonde, `running` a une seule définition pour l'API, l'outil MCP et les bancs.",
+          "Le create dure plus longtemps (la recherche estime environ 300 ms, déduction), mais le temps jusqu'au premier exec ne change pas.",
+          "Un agent qui ne répond jamais fait échouer la création au lieu d'annoncer `running` à tort."
+        ]
+      },
+      "indices": [
+        "`waitRunning` et ses tests dans `vm_test.go` : ta fonction a la même forme, avec une sonde à la place de l'état de Firecracker. Lis aussi `Client.Exec` pour voir ce que rend un exec quand personne n'écoute.",
+        "L'état `Running` de Firecracker dit que la VM a démarré, pas que PID 1 a lancé l'agent ni qu'il écoute sur le vsock.",
+        "Que doit faire la sonde si l'agent répond mais que la commande rend un code non nul ? Et combien de temps laisser à un seul essai, sachant que le dial peut attendre sa poignée de main ?"
+      ],
+      "exemple_sortie": "== 50 créations, premier exec tout de suite\ncreate_ms p50=1510 p95=2330 n=50\npremier_exec_503=0\n== tests de la fonction d'attente\n--- PASS: TestWaitAgentRetriesUntilTheAgentAnswers (0.01s)\n--- PASS: TestWaitAgentGivesUpAfterTheTimeout (0.02s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.412s",
+      "exemple_rate": "== 50 créations, premier exec tout de suite\ncreate_ms p50=1190 p95=1810 n=50\npremier_exec_503=9\n== tests de la fonction d'attente\n--- PASS: TestWaitAgentRetriesUntilTheAgentAnswers (0.01s)\n--- PASS: TestWaitAgentGivesUpAfterTheTimeout (0.02s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.412s"
+    },
+    {
+      "id": "2.8",
+      "titre": "Prolonger le TTL, puis la démo",
+      "minutes": 105,
+      "piece": "o.api",
+      "deps": [
+        "2.6",
+        "2.7",
+        "2.9"
+      ],
+      "but": "`POST /api/sandboxes/{id}/timeout` repousse l'échéance à maintenant plus `ttl`, refuse proprement ce qui ne va pas, et le reaper laisse la sandbox prolongée tranquille.",
+      "pourquoi": "Sans prolongation, une sandbox meurt à l'heure pile même quand l'agent travaille encore dedans : aucune route ne change l'échéance. E2B fait de `POST /sandboxes/{id}/timeout` une prolongation qui repart de maintenant, et les snapshots auront besoin de cette échéance modifiable.",
+      "pas": [
+        "Tests du dépôt d'abord (`repository_test.go`, tag `integration`) : prolonger une sandbox `running` donne `expires_at` proche de maintenant plus `ttl`, même si `created_at` est vieux ; une sandbox `cleanup_pending`, ou encore `running` mais déjà échue, n'est pas modifiée.",
+        "Ajoute au dépôt une méthode `ExtendExpiry` faite d'un seul `UPDATE` gardé : `WHERE id = $1 AND status = 'running' AND expires_at > now()`, qui pose `ttl` et `expires_at = now() + ttl` et rend la ligne, ou aucune ligne. Un seul ordre SQL : si le reaper a déjà pris la ligne, il y a 0 ligne ; si l'`UPDATE` la verrouille en premier, le reaper la saute (`FOR UPDATE SKIP LOCKED`).",
+        "Dans `Routes()` de `http.go`, à côté de `exec`, ajoute `r.Post(\"/{id}/timeout\", h.setTimeout)`. Corps `{\"ttl\":900}`. Le handler charge la sandbox et vérifie son propriétaire comme `exec` (404 sinon), appelle `ExtendExpiry` et répond `200` avec la sandbox complète, donc `expires_at`.",
+        "Erreurs : `400` pour un JSON invalide ou un `ttl` hors de 1 à 3153600000, `404` pour une sandbox inconnue ou d'un autre compte, `409` quand `ExtendExpiry` ne trouve pas de ligne (arrêtée, ou échue). Jamais de `500` pour ces trois cas. Écris `TestSetTimeoutRoute` dans un fichier de test de `internal/packages/orchestrator`, avec de fausses implémentations du dépôt, sur le modèle de `http_exec_test.go` : il couvre le `200` avec `expires_at`, le `400`, le `404` et le `409`.",
+        "Lance la démo. Elle attend 70 s pour laisser passer le reaper (une minute par défaut, `SANDBOX_REAPER_INTERVAL`) : avec l'intervalle par défaut la marge est de quelques secondes, donc exporte `SANDBOX_REAPER_INTERVAL=10s` puis relance l'API d'essai avec `~/fire2-api-essai.sh` (2.6). La démo envoie aussi 64 Mio au lieu des 6 Mio de 2.3 : le plafond de 1 Mio doit tenir sur la sortie que vise le critère 4 de la recherche 80 §4 ; le cas « connexion réutilisée » de ce critère n'est pas prouvé ici. Non vérifié ici : le passage jusqu'à `stopped`, que le contrôle accepte aussi sous la forme `cleanup_pending`."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/orchestrator/http.go:58",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L58",
+          "note": "les routes de sandbox : ajoute la tienne ici"
+        },
+        {
+          "nom": "internal/packages/orchestrator/http.go:510",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L510",
+          "note": "le handler d'exec : l'ordre des contrôles à reprendre"
+        },
+        {
+          "nom": "internal/packages/sandbox/repository_postgres.go:140",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_postgres.go#L140",
+          "note": "`UpdateStatus` : un `UPDATE` gardé qui rend la ligne ou rien"
+        },
+        {
+          "nom": "internal/packages/sandbox/repository_reconcile.go:75",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_reconcile.go#L75",
+          "note": "`FOR UPDATE SKIP LOCKED` : ce que le reaper fait d'une ligne verrouillée"
+        },
+        {
+          "nom": "internal/app/config.go:114",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/config.go#L114",
+          "note": "`SANDBOX_REAPER_INTERVAL`"
+        }
+      ],
+      "notions": [
+        "reaper",
+        "ttl"
+      ],
+      "demo": "Une sandbox rend 64 Mio de sortie tronqués et annoncés, `sh -c 'sleep 60 & echo hi'` rend la main, et une sandbox prolongée vit encore après le passage du reaper pendant que sa jumelle, non prolongée, est arrêtée.",
+      "apres": "Une sandbox vit aussi longtemps que son `expires_at`, que tu peux repousser, et une sortie trop grosse ou un processus de fond ne casse plus l'appel.",
+      "preuve": {
+        "commandes": "st() { f2 api GET /api/sandboxes/$1 | head -n1 | jq -r .status; }\nid=$(f2 new)\necho \"== 64 Mio de sortie\"\nr=$(f2 api POST /api/sandboxes/$id/exec '{\"command\":[\"sh\",\"-c\",\"yes x | head -c 67108864\"]}')\necho \"exec64_http=$(printf %s \"$r\" | tail -n1)\"\necho \"${r%http=*}\" | jq -r '\"stdout_octets=\\(.stdout|length) stdout_tronque=\\(.stdout_truncated)\"'\necho \"== processus de fond\"\nf2 ms f2 run \"$id\" 'sleep 60 & echo hi'\necho \"== erreurs\"\necho \"ttl0=$(f2 api POST /api/sandboxes/$id/timeout '{\"ttl\":0}' | tail -n1)\"\necho \"inconnue=$(f2 api POST /api/sandboxes/00000000-0000-0000-0000-000000000000/timeout '{\"ttl\":60}' | tail -n1)\"\nf2 rm \"$id\"\nuntil [ \"$(st $id)\" = stopped ]; do sleep 1; done\necho \"== prolongation\"\na=$(f2 new '{\"runtime\":\"node\",\"ttl\":20}')\nb=$(f2 new '{\"runtime\":\"node\",\"ttl\":20}')\nsleep 12\nexp=$(f2 api POST /api/sandboxes/$b/timeout '{\"ttl\":90}' | head -n1 | jq -r .expires_at)\necho \"expires_dans=$(( $(date -d \"$exp\" +%s) - $(date +%s) ))s\"\nsleep 70\necho \"temoin=$(st $a) prolonge=$(st $b) exec=$(f2 run $b 'echo vivant' | head -n1)\"\necho \"arretee=$(f2 api POST /api/sandboxes/$a/timeout '{\"ttl\":60}' | tail -n1)\"\nf2 clean",
+        "avant": "Migration 015 appliquée, API d'essai relancée avec la route, worker d'essai de capacité d'au moins 3 (la suppression laisse la sandbox `cleanup_pending`, comptée par la capacité, d'où l'attente de `stopped` dans la démo), worker d'essai avec le plafond de sortie et l'attente de l'agent de la tâche 2.9, rootfs de la tâche 2.6 importé. La démo garde deux sandboxes en parallèle et dure environ deux minutes.",
+        "attendu": "Le test de route passe, la sortie de 64 Mio revient en `200` sous 4 Mio et annoncée tronquée, `hi` revient vite, 400 puis 404 puis 409 pour les trois erreurs, l'échéance prolongée tombe environ 90 s après l'appel, la jumelle est arrêtée et la sandbox prolongée tourne encore et répond.",
+        "controles": [
+          {
+            "libelle": "la route de prolongation passe ses tests (200, 400, 404, 409)",
+            "compte": "^--- PASS: TestSetTimeoutRoute\\b",
+            "min": 1,
+            "max": 1,
+            "aide": "Le test de route de la tâche, nommé `TestSetTimeoutRoute`, manque, est sauté ou échoue : relis le pas 4."
+          },
+          {
+            "libelle": "64 Mio produits, moins de 4 Mio rendus, troncature annoncée",
+            "motif": "^stdout_octets=(\\d+) stdout_tronque=true$",
+            "min": 1,
+            "max": 4194303,
+            "aide": "Pas de stdout_truncated dans la réponse (null), ou la sortie n'est pas plafonnée : le worker d'essai n'a pas le code des tâches 2.3 et 2.4."
+          },
+          {
+            "libelle": "la sortie de 64 Mio rend 200, pas 500",
+            "motif": "^exec64_http=http=200$",
+            "aide": "Un 500 vient d'un flux non plafonné côté worker, ou d'un délai d'attente trop court sur 64 Mio : relis 2.3 et 2.4."
+          },
+          {
+            "libelle": "l'exec rend sa sortie, son code et vite malgré `sleep 60 &`",
+            "motif": "^hi\\nexit=0\\nms=(\\d+)$",
+            "max": 20000,
+            "aide": "L'ancien agent est dans la VM (voir la tâche 2.6), ou l'exec a échoué."
+          },
+          {
+            "libelle": "la prolongation repart de maintenant : environ 90 s",
+            "motif": "^expires_dans=(\\d+)s$",
+            "min": 84,
+            "max": 96,
+            "aide": "Hors de 84 à 96 s : environ 78 s veut dire que tu prolonges depuis `created_at`, une valeur négative que la route a échoué. Une horloge d'orchestrateur décalée de plus de 5 s fausse aussi ce chiffre."
+          },
+          {
+            "libelle": "la jumelle est arrêtée, la prolongée tourne et répond",
+            "motif": "^temoin=(stopped|cleanup_pending|cleaned_up) prolonge=running exec=vivant$",
+            "aide": "La jumelle est encore running (le reaper n'est pas passé : attends) ou la prolongée est morte (la prolongation n'a pas touché `expires_at`)."
+          },
+          {
+            "libelle": "ttl:0 donne 400",
+            "motif": "^ttl0=http=400$",
+            "aide": "Un autre code : la route n'existe pas (404) ou ne contrôle pas le `ttl` (200 ou 500)."
+          },
+          {
+            "libelle": "une sandbox inconnue donne 404",
+            "motif": "^inconnue=http=404$",
+            "aide": "Un autre code : la route cherche la sandbox après avoir fait autre chose, ou rend 500."
+          },
+          {
+            "libelle": "une sandbox arrêtée donne 409",
+            "motif": "^arretee=http=409$",
+            "aide": "Un autre code : `ExtendExpiry` ne refuse pas une sandbox arrêtée (200) ou la route rend 404 ou 500."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi la prolongation repart-elle de maintenant, et pourquoi un seul `UPDATE` conditionnel plutôt qu'un `SELECT` puis un `UPDATE` ?",
+        "points": [
+          "Repartir de maintenant donne un sens simple (« encore 15 minutes à partir de maintenant »), comme `setTimeout` chez E2B ; repartir de l'ancienne échéance ferait dépendre le résultat d'un état que l'appelant ne voit pas.",
+          "Avec deux requêtes, le reaper peut réclamer la sandbox entre elles : on prolongerait une sandbox qui part déjà au nettoyage.",
+          "Un `UPDATE` gardé par `status = 'running' AND expires_at > now()` tranche en une instruction, verrou de ligne compris : 0 ligne veut dire 409."
+        ]
+      },
+      "indices": [
+        "Regarde `UpdateStatus` dans `repository_postgres.go` : un `UPDATE` gardé par un `WHERE` rend la ligne ou aucune ligne, et c'est ce que tu veux pour `ExtendExpiry`.",
+        "`FOR UPDATE SKIP LOCKED` dans `claimToCleanupSuffix` : le reaper saute une ligne qu'un autre verrouille. Ton `UPDATE` pose ce verrou.",
+        "Que se passe-t-il si tu lis `status`, puis écris `expires_at` dans deux requêtes, et que le reaper passe entre les deux ?"
+      ],
+      "exemple_sortie": "== route de la prolongation (faux dépôt)\n--- PASS: TestSetTimeoutRoute (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.012s\n== 64 Mio de sortie\nexec64_http=http=200\nstdout_octets=1048576 stdout_tronque=true\n== processus de fond\nhi\nexit=0\nms=1612\n== erreurs\nttl0=http=400\ninconnue=http=404\nsuppression http=202\n== prolongation\nexpires_dans=89s\ntemoin=stopped prolonge=running exec=vivant\narretee=http=409\nsuppression http=204\nsuppression http=202",
+      "exemple_rate": "== route de la prolongation (faux dépôt)\n--- FAIL: TestSetTimeoutRoute (0.00s)\nFAIL\n== 64 Mio de sortie\nexec64_http=http=500\njq: error (at <stdin>:1): Cannot index string with string \"stdout\"\n== processus de fond\nhi\nexit=0\nms=60155\n== erreurs\nttl0=http=404\ninconnue=http=404\nsuppression http=202\n== prolongation\nexpires_dans=-3s\ntemoin=stopped prolonge=stopped exec=\narretee=http=404\nsuppression http=204\nsuppression http=204"
     }
-   ],
-   "notions": [
-    "p95"
-   ],
-   "prediction": "Avant de lancer : écris deux nombres, `create_ms` p50 et `exec_ms` p50 sur ton worker d'essai. Le seul repère publié est la PR 27, 450 ms du lancement de Firecracker au premier exec, sans orchestrateur ni base.",
-   "apres": "Tu as un chiffre daté, rattaché à un commit, pour comparer toutes les étapes suivantes.",
-   "preuve": {
-    "commandes": "echo \"== mesure\"\ngo run ./cmd/fire2-bench -n 15\necho \"== fichier daté\"\nf=$(ls -t docs/mesures/*.json | head -n1)\njq -r '\"date=\\(.date) commit=\\(.commit[0:7]) n=\\(.create_ms.n) echecs=\\(.echecs) dirty=\\(.dirty)\"' \"$f\"",
-    "avant": "Ton orchestrateur et ton worker d'essai tournent, `API_HOST` et `FIRE2_HOTE` sont posés, `f2.sh` est chargé.",
-    "attendu": "Deux lignes de mesure avec n=15, puis la ligne lue dans le JSON qui vient d'être écrit : une date, 7 caractères de commit, 15 essais, 0 échec, arbre propre.",
-    "controles": [
-     {
-      "libelle": "create_ms est mesuré sur 15 essais",
-      "motif": "^create_ms p50=(\\d+) p95=\\d+ n=15$",
-      "min": 1,
-      "aide": "Le banc n'imprime pas la ligne create_ms, ou moins de 15 essais ont réussi."
-     },
-     {
-      "libelle": "exec_ms est mesuré sur 15 essais",
-      "motif": "^exec_ms p50=(\\d+) p95=\\d+ n=15$",
-      "min": 1,
-      "aide": "Le second exec chronométré manque, ou n n'est pas 15."
-     },
-     {
-      "libelle": "un JSON daté, avec le commit, zéro échec et un arbre propre, a été écrit",
-      "motif": "^date=\\d{4}-\\d{2}-\\d{2}T\\S+ commit=[0-9a-f]{7} n=15 echecs=0 dirty=false$",
-      "aide": "Le fichier de docs/mesures manque, une clé (date, commit, create_ms.n, echecs, dirty) n'a pas le bon nom, ou `dirty` vaut true : commite le banc avant de le lancer."
-     },
-     {
-      "libelle": "aucune erreur de programme",
-      "absent": "panic:|goroutine \\d+ \\[",
-      "aide": "Le banc a planté : lis la trace au-dessus."
-     }
-    ],
-    "mesure": {
-     "cle": "cold_start_p50",
-     "nom": "Démarrage à froid, médiane",
-     "unite": "ms",
-     "motif": "^create_ms p50=(\\d+)",
-     "repere": {
-      "valeur": 450,
-      "libelle": "Du lancement de Firecracker au premier exec réussi, 15 démarrages, mesure de la PR 27 sur une machine Atom sans XSAVE avec wrapper ptrace. Ne couvre ni l'orchestrateur ni la base : ton chiffre sera plus haut.",
-      "source": "https://github.com/Nallanos/fire2/pull/27"
-     }
+  ],
+  "notions": {
+    "p95": {
+      "titre": "p50 et p95",
+      "texte": "Le p50 est la valeur du milieu d'une série triée, le p95 celle sous laquelle tombent 95 % des essais. Avec 15 essais, le rang du p95 est le 15e : c'est le maximum, un seul essai lent le déplace."
+    },
+    "pgid": {
+      "titre": "Groupe de processus",
+      "texte": "Un groupe de processus rassemble un processus et ses descendants. `kill(-pgid, SIGKILL)` envoie le signal à tout le groupe, pas seulement au chef. `Setpgid` fait de la commande le chef d'un groupe neuf."
+    },
+    "waitdelay": {
+      "titre": "WaitDelay (os/exec)",
+      "texte": "Par défaut `cmd.Wait` attend que les tubes de sortie soient fermés, donc qu'un processus descendant qui les a hérités soit sorti. `cmd.WaitDelay` borne cette attente et `Wait` rend alors `exec.ErrWaitDelay`.",
+      "lien": "https://pkg.go.dev/os/exec#Cmd"
+    },
+    "grpc4mio": {
+      "titre": "Limite de 4 Mio de gRPC",
+      "texte": "Un client gRPC refuse par défaut un message reçu de plus de 4 Mio (`MaxCallRecvMsgSize`) et répond `ResourceExhausted`. Le worker renvoie la sortie d'un exec en un seul message : au-delà, l'API répond 500."
+    },
+    "rootfs": {
+      "titre": "Rootfs (image disque racine)",
+      "texte": "Le rootfs est l'image disque (un fichier ext4, un système de fichiers Linux) que la VM monte comme racine `/`. fire2 l'importe dans le pool dm-thin et chaque sandbox démarre sur un instantané de ce volume. L'agent de fire2 y est installé : un changement de l'agent n'arrive dans les VM qu'avec une nouvelle image."
+    },
+    "volbase": {
+      "titre": "Volume de base dm-thin",
+      "texte": "Le worker importe `rootfs.ext4` une fois dans le pool dm-thin comme volume de base, et chaque sandbox reçoit un snapshot de ce volume. Une sandbox déjà créée ne voit pas une image importée après elle."
+    },
+    "ttl": {
+      "titre": "TTL",
+      "texte": "Time to live : la durée de vie demandée à la création d'une sandbox, en secondes. Le reaper arrête la sandbox quand elle est écoulée."
+    },
+    "reaper": {
+      "titre": "Reaper",
+      "texte": "Le reaper est une tâche périodique de l'orchestrateur (une minute par défaut, `SANDBOX_REAPER_INTERVAL`) qui passe en `cleanup_pending` les sandboxes dont l'échéance est passée, puis lance leur nettoyage."
+    },
+    "agentpret": {
+      "titre": "Prêt ou seulement démarré",
+      "texte": "Firecracker passe à `Running` quand la VM a démarré. L'agent, lui, est un programme lancé par le système invité : il n'écoute sur le vsock qu'un peu plus tard, et un exec envoyé avant échoue."
+    },
+    "vsock": {
+      "titre": "vsock",
+      "texte": "Un vsock est un canal de socket entre l'hôte et une VM, sans réseau. Firecracker le montre côté hôte comme un socket Unix : l'hôte écrit `CONNECT <port>` et Firecracker relie la connexion à ce que la VM écoute sur ce port. fire2 s'en sert pour parler à l'agent.",
+      "lien": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/vsock.md"
     }
-   },
-   "question": {
-    "q": "Avec 15 essais, que vaut ton p95, et que peut-il te dire ?",
-    "points": [
-     "Au rang le plus proche, `ceil(0,95 × 15)` = 15 : le p95 est le maximum de la série, donc un seul essai lent le fait bouger.",
-     "La recherche ne publie pas de p99 sous 100 essais et lit le p95 à partir de 100 : ici le p50 et la série brute sont les chiffres utiles.",
-     "Un essai raté retiré du calcul embellit le résultat : il se compte dans `echecs`."
-    ]
-   },
-   "indices": [
-    "Regarde `test/divergence/bench_test.go` : il calcule déjà des p50 et p95 (sur 40 essais, avec des faux workers). Ouvre aussi le handler d'exec dans `internal/packages/orchestrator/http.go` pour voir ce qu'un exec traverse.",
-    "Rang le plus proche : trie la série, prends l'élément d'indice `ceil(p × n) - 1`. Un 503 juste après le create vient de l'agent qui n'écoute pas encore (non vérifié sur une vraie VM).",
-    "Que vaut le p95 quand n = 15 ? Et qu'est-ce qui change dans tes chiffres si tu laisses un essai raté hors du calcul ?"
-   ],
-   "exemple_sortie": "== mesure\ncreate_ms p50=1480 p95=2210 n=15\nexec_ms p50=9 p95=21 n=15\n== fichier daté\ndate=2026-12-24T19:02:11Z commit=3ab2f45 n=15 echecs=0 dirty=false",
-   "exemple_rate": "== mesure\nbench: API_HOST est vide. FIX: export API_HOST=localhost:8081\n== fichier daté\nls: cannot access 'docs/mesures/*.json': No such file or directory",
-   "deps": [
-    "etape:1"
-   ]
-  },
-  {
-   "id": "2.3",
-   "titre": "Plafonner la sortie dans le client du worker",
-   "minutes": 90,
-   "piece": "w.mgr",
-   "deps": [
-    "2.1"
-   ],
-   "but": "`Client.Exec` garde au plus 1 Mio par flux et dit qu'il a coupé : `runtime.ExecResponse` porte `StdoutTruncated` et `StderrTruncated`. `TestExecCapsTheOutput`, écrit avant le correctif et vu rouge, passe au vert.",
-   "pourquoi": "Aujourd'hui le worker concatène toute la sortie en mémoire et la renvoie en un seul message gRPC. Au-delà de 4 Mio le client de l'orchestrateur refuse le message (limite par défaut de gRPC, `ResourceExhausted` reproduit à la main pendant la recherche avec 5 Mio), l'API répond `500 failed to execute command in sandbox`, et la commande a pourtant tourné. Aucun test du dépôt ne couvre ce cas.",
-   "pas": [
-    "Écris le test d'abord, dans `internal/packages/runtime/exec_test.go` : `TestExecCapsTheOutput` se sert de `newFakeExecSocket`, lance `sh -c 'head -c 6291456 /dev/zero; head -c 6291456 /dev/zero >&2'` et exige que `len(res.Stdout)` et `len(res.Stderr)` soient chacun sous 4 Mio (`4<<20`). Message d'échec : `t.Fatalf(\"defaut: 6 Mio recus\")`. Lance-le : il doit échouer avec ce message, pas par une faute de compilation ni une panique. Ne commite pas le rouge.",
-    "Dans `Client.Exec` de `internal/packages/runtime/client.go`, garde au plus 1 Mio par flux (une constante nommée). Après le plafond, continue de lire le flux de l'agent sans rien garder et marque le flux comme tronqué : si le worker cessait de lire, l'agent finirait par bloquer sur son envoi, donc la commande aussi. Non vérifié ici : une coupe au milieu d'un caractère UTF-8 laisse un U+FFFD final dans le JSON, accepte-le.",
-    "Ajoute `StdoutTruncated` et `StderrTruncated` à `runtime.ExecResponse` et remplis-les dans cette boucle.",
-    "Ajoute à `TestExecCapsTheOutput` l'assertion que les deux drapeaux valent `true`, puis relance-le : il passe au vert.",
-    "Lance `go test ./internal/packages/runtime ./internal/packages/sandboxmgr ./internal/packages/worker` : les champs ajoutés ne cassent rien. L'API ne les expose pas encore, c'est la tâche suivante."
-   ],
-   "ou": [
-    {
-     "nom": "internal/packages/runtime/client.go:341",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/client.go#L341",
-     "note": "`Exec` : la boucle `Recv` qui accumule"
-    },
-    {
-     "nom": "internal/packages/runtime/exec_test.go:71",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/exec_test.go#L71",
-     "note": "`newFakeExecSocket` : le vrai agent derrière un faux vsock"
-    }
-   ],
-   "notions": [
-    "grpc4mio"
-   ],
-   "apres": "Le client du worker garde au plus 1 Mio par flux : une sortie de 6 Mio ne dépasse plus la limite de 4 Mio de gRPC.",
-   "preuve": {
-    "commandes": "echo \"== plafond de sortie\"\ngo test -count=1 -v -run 'TestExecCapsTheOutput' ./internal/packages/runtime 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== paquets voisins\"\ngo test -count=1 ./internal/packages/runtime ./internal/packages/sandboxmgr ./internal/packages/worker 2>&1 | grep -E '^(ok|FAIL)'",
-    "attendu": "Le test du plafond passe, puis les paquets runtime, sandboxmgr et worker restent verts.",
-    "controles": [
-     {
-      "libelle": "la sortie est plafonnée et les drapeaux sont posés",
-      "compte": "^--- PASS: TestExecCapsTheOutput\\b",
-      "min": 1,
-      "max": 1,
-      "aide": "Le test manque, a un autre nom, a été sauté ou échoue."
-     },
-     {
-      "libelle": "les trois paquets passent",
-      "compte": "^ok[ \\t]+github/nallanos/fire2/internal/packages/(runtime|sandboxmgr|worker)\\b",
-      "min": 4,
-      "aide": "Quatre lignes ok sont attendues : runtime avec -run, puis runtime, sandboxmgr et worker. Une ligne FAIL remplace l'une d'elles."
-     },
-     {
-      "libelle": "aucun échec",
-      "absent": "^(--- (FAIL|SKIP)|FAIL)",
-      "aide": "Un test échoue ou est sauté."
-     }
-    ]
-   },
-   "question": {
-    "q": "Pourquoi le worker continue-t-il de lire le flux de l'agent après le plafond, au lieu de s'arrêter ou de fermer le flux ?",
-    "points": [
-     "gRPC a un contrôle de flux : si le worker ne lit plus, `Send` finit par bloquer côté agent, et avec lui l'écriture de la commande.",
-     "Fermer le flux annule son contexte, et l'agent tue alors la commande : le plafond servirait à punir au lieu d'annoncer.",
-     "Le coût de lire sans garder est un peu de CPU et de bande passante vsock, pas de mémoire.",
-     "Garder la tête est le choix simple ; la fin de la sortie (où `npm test` met ses erreurs) viendra avec le journal à curseur de l'étape 8."
-    ]
-   },
-   "indices": [
-    "Lis la boucle de `Client.Exec` dans `internal/packages/runtime/client.go` (autour de la ligne 390) et la structure `ExecResponse` juste au-dessus.",
-    "La limite de 4 Mio est celle de `MaxCallRecvMsgSize`, par message. Deux flux plafonnés à 1 Mio tiennent largement dedans.",
-    "Si le worker cesse de lire, que fait `Send` côté agent ? Et que devient la commande ?"
-   ],
-   "exemple_sortie": "== plafond de sortie\n--- PASS: TestExecCapsTheOutput (0.34s)\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t1.912s\n== paquets voisins\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t2.005s\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.633s\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.517s",
-   "exemple_rate": "== plafond de sortie\n--- FAIL: TestExecCapsTheOutput (0.31s)\nFAIL\tgithub/nallanos/fire2/internal/packages/runtime\t1.020s\n== paquets voisins\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.633s"
-  },
-  {
-   "id": "2.4",
-   "titre": "Annoncer la troncature dans l'API",
-   "minutes": 105,
-   "piece": "o.api",
-   "deps": [
-    "2.3"
-   ],
-   "but": "Une commande qui écrit 6 Mio rend `200` avec au plus 1 Mio par flux, et la réponse de l'API dit `stdout_truncated: true`. L'outil MCP `exec_command` rend au plus 30000 caractères par flux, début et fin gardés, et le dit.",
-   "pourquoi": "Sans le champ, un client ne sait pas qu'il lit une sortie coupée. Le serveur MCP est le chemin d'un agent : un client MCP qui reçoit 1 Mio de texte dans un résultat d'outil le paie en contexte (non vérifié ici : Claude Code écrit dans un fichier les résultats d'outil de plus de 50000 caractères).",
-   "pas": [
-    "Ajoute `StdoutTruncated` et `StderrTruncated` à `sandboxmgr.ExecResponse` et recopie-les dans `firecrackerVM.Exec` (`internal/packages/sandboxmgr/vm.go`).",
-    "Dans `proto/worker/v1/worker.proto`, ajoute deux champs `bool` (numéros 4 et 5) à `ExecInSandboxResponse`, lance `make proto` (il télécharge `protoc` et `protoc-gen-go`), puis `git diff --stat gen/` : seuls les champs ajoutés doivent changer. Commite les fichiers de `gen/` (ils sont dans le dépôt). Remplis les champs dans `ExecInSandbox` de `internal/packages/worker/grpc_client.go`.",
-    "Dans `execResponse` de `internal/packages/orchestrator/http.go`, ajoute `stdout_truncated` et `stderr_truncated`, toujours présents (`false` quand rien n'est coupé). Écris `TestExecRouteReportsTruncatedOutput` dans `http_exec_test.go` : un faux worker répond tronqué, le JSON de l'API le dit.",
-    "Dans `execResult` de `cmd/mcp/client.go`, ajoute les deux mêmes champs. Dans le handler d'`exec_command` (`cmd/mcp/tools.go`), coupe chaque flux à 30000 caractères (des runes, pas des octets) en gardant le début et la fin, avec au milieu une ligne qui dit combien de caractères manquent, et pose le drapeau du flux. Une phrase dans la description de l'outil dit que la sortie peut être coupée et que le drapeau le signale.",
-    "Écris `TestExecCommandTrimsLongOutput` dans `cmd/mcp/main_test.go` : le faux serveur répond une sortie de 100000 caractères pour un identifiant à part (sur le modèle de `booting`), l'outil rend moins de 31000 caractères avec `stdout_truncated` à `true`, et une sortie courte (`echo hi`) reste intacte avec le drapeau à `false`.",
-    "Lance `go test ./...` : le reste reste vert."
-   ],
-   "ou": [
-    {
-     "nom": "internal/packages/sandboxmgr/state.go:75",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/state.go#L75",
-     "note": "`ExecResponse` du gestionnaire"
-    },
-    {
-     "nom": "proto/worker/v1/worker.proto:83",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/proto/worker/v1/worker.proto#L83",
-     "note": "`ExecInSandboxResponse`"
-    },
-    {
-     "nom": "internal/packages/orchestrator/http.go:82",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L82",
-     "note": "`execResponse`, la réponse de l'API"
-    },
-    {
-     "nom": "internal/packages/orchestrator/http_exec_test.go:114",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http_exec_test.go#L114",
-     "note": "un test de route avec faux worker, à imiter"
-    },
-    {
-     "nom": "cmd/mcp/tools.go:123",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/tools.go#L123",
-     "note": "l'outil `exec_command` : où couper la sortie"
-    },
-    {
-     "nom": "cmd/mcp/client.go:74",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/client.go#L74",
-     "note": "`execResult` : la forme du résultat de l'outil"
-    }
-   ],
-   "notions": [
-    "grpc4mio"
-   ],
-   "apres": "Les clients de l'API voient `stdout_truncated` quand la sortie est coupée.",
-   "preuve": {
-    "commandes": "echo \"== la route annonce la troncature\"\ngo test -count=1 -v -run 'TestExecRouteReportsTruncatedOutput' ./internal/packages/orchestrator 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== l'outil MCP coupe et le dit\"\ngo test -count=1 -v -run 'TestExecCommandTrimsLongOutput' ./cmd/mcp 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== le reste du dépôt n'a pas bougé\"\ngo test -count=1 ./internal/packages/runtime ./internal/packages/agent ./internal/packages/worker ./internal/packages/sandboxmgr 2>&1 | grep -E '^(ok|FAIL)'",
-    "attendu": "Le test de route et le test de l'outil MCP passent, et les paquets voisins restent verts.",
-    "controles": [
-     {
-      "libelle": "la route annonce la troncature et l'outil MCP coupe la sortie",
-      "compte": "^--- PASS: Test(ExecRouteReportsTruncatedOutput|ExecCommandTrimsLongOutput)\\b",
-      "min": 2,
-      "max": 2,
-      "aide": "Un des deux tests manque, a un autre nom, a été sauté ou échoue."
-     },
-     {
-      "libelle": "orchestrator, cmd/mcp et les paquets voisins passent",
-      "compte": "^ok[ \\t]+github/nallanos/fire2/(internal/packages/(orchestrator|runtime|agent|worker|sandboxmgr)|cmd/mcp)\\b",
-      "min": 6,
-      "aide": "Six lignes ok sont attendues. La recopie des champs a cassé un paquet : lis la ligne FAIL."
-     },
-     {
-      "libelle": "aucun échec",
-      "absent": "^(--- (FAIL|SKIP)|FAIL)",
-      "aide": "Un test échoue ou est sauté."
-     }
-    ]
-   },
-   "question": {
-    "q": "Pourquoi `stdout_truncated` est-il toujours dans la réponse, `false` compris, au lieu d'être omis quand rien n'est coupé ?",
-    "points": [
-     "Un champ absent est ambigu : sortie complète, ou serveur qui ne connaît pas le champ.",
-     "Un client qui lit `.stdout_truncated` obtient `false` ou `true`, jamais `null` à tester.",
-     "Le plafond de 1 Mio est un contrat visible : un agent sait qu'il doit relire autrement une sortie plus grosse.",
-     "Le plafond du worker (1 Mio) protège gRPC ; celui de l'outil MCP (30000 caractères) protège le contexte de l'agent, et les deux restent distincts."
-    ]
-   },
-   "indices": [
-    "Lis `execResponse` dans `http.go` et le handler d'exec, à côté, pour voir comment il remplit la réponse.",
-    "Un champ proto `bool` absent d'un message vaut `false` : la valeur par défaut protège les anciens clients.",
-    "Quels fichiers de `gen/` `make proto` réécrit-il, et lesquels de ces changements ne sont pas tes deux champs ? Pour l'outil MCP : qu'est-ce qui compte pour un agent dans une longue sortie, le début, la fin, ou les deux ?"
-   ],
-   "exemple_sortie": "== la route annonce la troncature\n--- PASS: TestExecRouteReportsTruncatedOutput (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.288s\n== l'outil MCP coupe et le dit\n--- PASS: TestExecCommandTrimsLongOutput (0.02s)\nok  \tgithub/nallanos/fire2/cmd/mcp\t0.121s\n== le reste du dépôt n'a pas bougé\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t1.912s\nok  \tgithub/nallanos/fire2/internal/packages/agent\t0.402s\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.517s\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.633s",
-   "exemple_rate": "== la route annonce la troncature\n--- PASS: TestExecRouteReportsTruncatedOutput (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.288s\n== l'outil MCP coupe et le dit\n--- FAIL: TestExecCommandTrimsLongOutput (0.02s)\nFAIL\tgithub/nallanos/fire2/cmd/mcp\t0.121s\n== le reste du dépôt n'a pas bougé\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t1.912s"
-  },
-  {
-   "id": "2.5",
-   "titre": "Rendre la main malgré un processus de fond",
-   "minutes": 105,
-   "piece": "v.exec",
-   "deps": [
-    "2.1"
-   ],
-   "but": "`ExecStart` rend la main environ une seconde après la fin de la commande même si un processus descendant (le petit-fils du shell) tient le tube, ne tue pas ce processus de fond, et tue tout le groupe quand le délai tombe. Les tests de ces trois comportements, écrits avant le correctif, passent du rouge au vert.",
-   "pourquoi": "Aujourd'hui `exec.CommandContext` ne tue que le premier processus et `Wait` attend la fermeture du tube : `sh -c 'sleep 6 & echo hi'` rend la main après 6,03 s (mesure de la recherche), et après le délai de 4 minutes ou le départ du client, la commande continue dans la VM et le handler de l'agent reste bloqué jusqu'à la fin du dernier enfant. Aucun test du dépôt ne couvre ces cas.",
-   "pas": [
-    "Écris d'abord deux tests dans `internal/packages/agent/service_test.go`, avec l'assistant `run`. `TestExecReturnsWhenABackgroundProcessKeepsTheOutputOpen` : `sh -c 'sleep 6 & echo hi'` rend la main en moins de 3 s, avec `hi\\n` et le code 0. `TestExecTimeoutKillsTheWholeProcessGroup` : un contexte de 1 s (`context.WithTimeout`) et `sh -c 'sleep 37 & sleep 38'`, en appelant `NewAgentService().ExecStart` toi-même (`run` n'accepte pas de contexte) ; `ExecStart` doit rendre la main en moins de 3 s (lance-le dans une goroutine avec un délai de garde) et aucun `sleep 37` ni `sleep 38` ne doit rester vivant (lis `/proc/*/cmdline` et l'état dans `/proc/*/stat`, un zombie (Z) compte comme mort ; un nettoyage de test tue ce qui reste). Chaque échec dit `defaut:` suivi de la cause (attente trop longue, processus encore vivants).",
-    "Lance les deux : chacun doit échouer avec un message `defaut:`, pas par une faute de compilation ou une panique. Avant le correctif, le second échoue sur le délai de garde, car `sh` reste en place avec un processus de fond (essayé ici avec dash) : le délai ne tue que `sh`, les `sleep` gardent le tube. Ne commite pas le rouge.",
-    "Dans `createCommandContext` (`internal/packages/agent/service.go`), mets la commande dans son propre groupe de processus (`SysProcAttr.Setpgid`), règle `cmd.Cancel` pour envoyer `SIGKILL` au groupe entier (le pid négatif) et `cmd.WaitDelay` à 1 s, en constante nommée.",
-    "Dans `ExecStart`, traite `exec.ErrWaitDelay` comme une fin normale avec le code 0 : Go le rend quand le processus est sorti sans erreur mais qu'un processus descendant tient encore le tube. Sans ce cas, `hi` reviendrait avec une erreur interne. Après un délai tombé, `Wait` rend l'erreur de sortie du processus tué (`signal: killed`) et non `ErrWaitDelay`, d'après la doc de `Cmd.Cancel` (non essayé ici : vérifie-le avec le second test).",
-    "Une fin normale ne tue pas le groupe : `npm run dev &` doit survivre à l'appel qui l'a lancé, on ne tue le groupe qu'au délai ou à l'annulation. Écris `TestExecLeavesABackgroundProcessRunning` : après le retour de `sh -c 'sleep 5 & echo $! > <fichier>'`, le pid lu dans le fichier est vivant (un nettoyage le tue). Lance les trois tests puis la suite du paquet.",
-    "Écris le contrat dans le commentaire de `ExecStart` : délai ou annulation = `SIGKILL` du groupe, fin normale = rien de tué, sortie fermée après 1 s pour un processus de fond. Non vérifié ici : un processus de fond qui écrit sur la sortie après la fermeture du tube reçoit `SIGPIPE` (signal d'une écriture sur un tube que personne ne lit) et meurt, sauf s'il l'ignore ; l'étape 8 lui donne un journal. Redirige sa sortie vers `/dev/null` dans tes essais."
-   ],
-   "ou": [
-    {
-     "nom": "internal/packages/agent/service.go:45",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/agent/service.go#L45",
-     "note": "la création de la commande, sans groupe ni `WaitDelay`"
-    },
-    {
-     "nom": "internal/packages/agent/service_test.go:14",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/agent/service_test.go#L14",
-     "note": "l'assistant `run` à réutiliser pour tes tests"
-    },
-    {
-     "nom": "internal/packages/agent/service.go:54",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/agent/service.go#L54",
-     "note": "`ExecStart` : où `Run` rend son erreur"
-    },
-    {
-     "nom": "internal/packages/agent/grpc_server.go:37",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/agent/grpc_server.go#L37",
-     "note": "le handler `Exec` qui appelle `ExecStart`"
-    },
-    {
-     "nom": "internal/packages/runtime/exec_test.go:299",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/exec_test.go#L299",
-     "note": "le test d'annulation de bout en bout, à ne pas casser"
-    }
-   ],
-   "notions": [
-    "pgid",
-    "waitdelay"
-   ],
-   "prediction": "Avant le correctif, `sh -c 'sleep 6 & echo hi'` rend la main après 6,03 s et `sleep 6 > /dev/null 2>&1 &` après 14 ms (mesures de la recherche). Avec `WaitDelay` à 1 s, en combien de temps le premier rend-il la main, et avec quel code de sortie ?",
-   "apres": "L'agent rend la main dans la seconde qui suit la fin de la commande et tue tout le groupe au délai.",
-   "preuve": {
-    "commandes": "echo \"== les trois comportements\"\ngo test -count=1 -v -run 'TestExecReturnsWhenABackgroundProcessKeepsTheOutputOpen|TestExecTimeoutKillsTheWholeProcessGroup|TestExecLeavesABackgroundProcessRunning' ./internal/packages/agent 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== les deux paquets en entier, sans le tag\"\ngo test -count=1 ./internal/packages/agent ./internal/packages/runtime 2>&1 | grep -E '^(ok|FAIL)'",
-    "attendu": "Les trois tests passent, puis les paquets agent et runtime passent en entier (le test d'annulation du runtime aussi).",
-    "controles": [
-     {
-      "libelle": "les trois tests de comportement passent",
-      "compte": "^--- PASS: TestExec(ReturnsWhenABackgroundProcessKeepsTheOutputOpen|TimeoutKillsTheWholeProcessGroup|LeavesABackgroundProcessRunning)\\b",
-      "min": 3,
-      "max": 3,
-      "aide": "Un test manque, a un autre nom, ne compile pas, ou échoue."
-     },
-     {
-      "libelle": "agent et runtime passent en entier",
-      "compte": "^ok[ \\t]+github/nallanos/fire2/internal/packages/(agent|runtime)\\b",
-      "min": 3,
-      "aide": "Trois lignes ok sont attendues : agent avec -run, puis agent et runtime. Une ligne FAIL remplace l'une d'elles si la suite casse."
-     },
-     {
-      "libelle": "aucun échec",
-      "absent": "^(--- (FAIL|SKIP)|FAIL)",
-      "aide": "Un test échoue ou est sauté."
-     }
-    ]
-   },
-   "question": {
-    "q": "Pourquoi `cmd.Cancel` vise le groupe (`-pid`) et non le seul processus, et pourquoi la fin normale de la commande ne tue-t-elle pas le groupe ?",
-    "points": [
-     "`kill(pid)` ne touche que `sh` : ses enfants `sleep` continuent et gardent le tube ouvert, que `os/exec` copie dans une goroutine dont `Wait` attend la fin.",
-     "`kill(-pgid)` atteint tout le groupe, que `Setpgid` a créé pour la commande.",
-     "Un serveur de dev lancé en arrière-plan par un script doit survivre à l'appel : tuer le groupe à chaque fin le casserait.",
-     "Le délai et l'annulation sont des demandes d'arrêt : là, on tue tout."
-    ]
-   },
-   "indices": [
-    "Lis `ExecStart` dans `internal/packages/agent/service.go` et l'assistant `run` de `service_test.go` pour écrire tes tests ; dans la documentation de `os/exec`, les champs `Cancel` et `WaitDelay` de `exec.Cmd` ; dans `syscall`, `SysProcAttr.Setpgid`.",
-    "Quand `cmd.Stdout` n'est pas un `*os.File`, `os/exec` fabrique un tube et une goroutine de copie, et `Wait` attend la fin de cette copie. `Setpgid` fait de la commande le chef d'un groupe que ses enfants héritent ; `kill` avec un pid négatif signale tout ce groupe.",
-    "Quel descripteur le `sleep` lancé en arrière-plan hérite-t-il de `sh`, et pourquoi la redirection vers `/dev/null` change-t-elle tout ? Que renvoie `Wait` quand le processus est sorti mais qu'un processus descendant tient encore le tube, et comment le distingues-tu d'un vrai échec ?"
-   ],
-   "exemple_sortie": "== les trois comportements\n--- PASS: TestExecReturnsWhenABackgroundProcessKeepsTheOutputOpen (1.01s)\n--- PASS: TestExecTimeoutKillsTheWholeProcessGroup (1.02s)\n--- PASS: TestExecLeavesABackgroundProcessRunning (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/agent\t2.071s\n== les deux paquets en entier, sans le tag\nok  \tgithub/nallanos/fire2/internal/packages/agent\t3.215s\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t2.804s",
-   "exemple_rate": "== les trois comportements\n--- FAIL: TestExecReturnsWhenABackgroundProcessKeepsTheOutputOpen (6.01s)\n--- PASS: TestExecTimeoutKillsTheWholeProcessGroup (1.02s)\n--- PASS: TestExecLeavesABackgroundProcessRunning (0.01s)\nFAIL\tgithub/nallanos/fire2/internal/packages/agent\t7.090s\n== les deux paquets en entier, sans le tag\nFAIL\tgithub/nallanos/fire2/internal/packages/agent\t9.012s\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t2.804s"
-  },
-  {
-   "id": "2.6",
-   "titre": "Reconstruire et déployer le rootfs",
-   "minutes": 75,
-   "piece": "v.exec",
-   "deps": [
-    "2.4",
-    "2.5"
-   ],
-   "but": "Ton worker d'essai démarre ses VM avec le nouvel agent, et l'API et le worker d'essai tournent avec le plafond de sortie. Une sandbox neuve rend la main sur `sleep 60 & echo hi`.",
-   "pourquoi": "L'agent vit dans le rootfs (`/usr/local/bin/fire2-agent`, PID 1, le premier processus de la VM), pas dans le worker : le correctif de la tâche 2.5 n'existe dans aucune VM tant que l'image n'est pas reconstruite. Le pool dm-thin importe l'image une seule fois et chaque sandbox en est un snapshot, donc copier le fichier ne suffit pas.",
-   "pas": [
-    "Pars du `rootfs.ext4` déjà présent dans `FIRECRACKER_IMAGE_DIR` de ton worker d'essai : copie-le en `~/base.ext4` (`install-agent.sh` remplace l'agent et son unité ; non vérifié ici sur une image où l'agent est déjà installé). `make rootfs ROOTFS_BASE=~/base.ext4` compile l'agent statique (`make agent`) puis écrit `dist/rootfs.ext4`. Le script refuse un agent qui n'est pas statique. Si tu n'as plus d'image : l'Ubuntu 24.04 de Firecracker avec systemd, non versionnée dans le dépôt.",
-    "Copie `dist/rootfs.ext4` dans le dossier d'images de ton worker d'essai (`FIRECRACKER_IMAGE_DIR`) sous un nom temporaire, puis `mv` dessus `rootfs.ext4`.",
-    "Sur cette machine, en root : `/usr/local/sbin/fire2-thinpool-import-base`. Il imprime `imported` quand le sha256 de l'image a changé, `unchanged` sinon. Les sandboxes déjà lancées gardent l'ancien agent : supprime tes sandboxes d'essai (`f2 clean`).",
-    "Reconstruis et relance l'API et le worker d'essai avec le code des tâches 2.3 à 2.5 (le plafond de sortie est dans le worker, pas dans la VM). Tout se passe sur ta machine d'essai : ne lance ni `make ansible-deploy` ni une cible `*-prod`.",
-    "Crée une sandbox et lance la preuve. Si `ms` dépasse une minute, l'ancien agent tourne encore : revois le `imported` du pas 3."
-   ],
-   "ou": [
-    {
-     "nom": "Makefile:126",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/Makefile#L126",
-     "note": "la cible `rootfs` : agent statique puis `install-agent.sh`"
-    },
-    {
-     "nom": "rootfs/install-agent.sh:17",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/rootfs/install-agent.sh#L17",
-     "note": "ce que le script ajoute à l'image de base"
-    },
-    {
-     "nom": "ansible/roles/fire2_worker/tasks/thinpool.yml:66",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/tasks/thinpool.yml#L66",
-     "note": "l'import du rootfs comme volume de base du pool"
-    },
-    {
-     "nom": "ansible/roles/fire2_worker/files/fire2-thinpool-import-base:20",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/files/fire2-thinpool-import-base#L20",
-     "note": "la comparaison du sha256 : `unchanged` ou `imported`"
-    }
-   ],
-   "notions": [
-    "rootfs",
-    "volbase"
-   ],
-   "apres": "Les VM neuves embarquent l'agent de la tâche 2.5. Le plafond de sortie est vérifié par la démo de la tâche 2.8.",
-   "preuve": {
-    "commandes": "id=$(f2 new)\necho \"== exec avec un processus de fond\"\nf2 ms f2 run \"$id\" 'sleep 60 & echo hi'\necho \"== le processus de fond vit encore\"\nf2 run \"$id\" 'grep -lx sleep /proc/[0-9]*/comm >/dev/null && echo fond=vivant || echo fond=mort'\necho \"== image importée\"\n[ \"$(f2h /usr/local/sbin/fire2-thinpool-import-base)\" = unchanged ] && echo base_a_jour=oui || echo base_a_jour=non\nf2 rm \"$id\"",
-    "avant": "Les pas 1 à 4 sont faits : image reconstruite, importée, API et worker d'essai relancés, anciennes sandboxes supprimées.",
-    "attendu": "`hi` revient en quelques secondes au plus (l'ancien agent attendrait la fin du `sleep 60`), le `sleep` tourne encore, et l'import de l'image ne trouve plus rien à faire.",
-    "controles": [
-     {
-      "libelle": "la commande rend sa sortie et son code, vite",
-      "motif": "^hi\\nexit=0\\nms=(\\d+)$",
-      "max": 20000,
-      "aide": "Plus de 20 s : l'ancien agent tourne dans la VM. Vérifie que `fire2-thinpool-import-base` a dit `imported` et que la sandbox est neuve."
-     },
-     {
-      "libelle": "le processus de fond n'a pas été tué",
-      "motif": "^fond=vivant$",
-      "aide": "Le `sleep` est mort : l'agent tue le groupe à la fin normale au lieu de le laisser vivre."
-     },
-     {
-      "libelle": "l'image du pool est celle que tu viens de construire",
-      "motif": "^base_a_jour=oui$",
-      "aide": "Le script a trouvé une autre image : relance `/usr/local/sbin/fire2-thinpool-import-base`, il doit dire `imported` puis `unchanged` au second passage."
-     }
-    ]
-   },
-   "question": {
-    "q": "Pourquoi une sandbox créée avant l'import garde-t-elle l'ancien agent, et que devient une création qui tombe pendant l'import ?",
-    "points": [
-     "Chaque sandbox est un snapshot dm-thin du volume de base : une fois pris, il ne dépend plus de son origine.",
-     "Importer une image neuve crée un nouveau volume de base et supprime l'ancien : les snapshots existants continuent de marcher.",
-     "Une création qui tombe pendant le changement peut échouer sur l'identifiant supprimé, et le retry de l'orchestrateur retombe sur la nouvelle base."
-    ]
-   },
-   "indices": [
-    "Lis `thinpool.yml` et le script `fire2-thinpool-import-base` : comparaison du sha256, identifiant du nouveau volume, suppression de l'ancien.",
-    "Un snapshot dm-thin est indépendant de son origine une fois pris.",
-    "Quel fichier lit le worker pour créer une sandbox, et quel fichier le pool a-t-il importé ? Sont-ils le même après ta copie ?"
-   ],
-   "exemple_sortie": "== exec avec un processus de fond\nhi\nexit=0\nms=1348\n== le processus de fond vit encore\nfond=vivant\nexit=0\n== image importée\nbase_a_jour=oui\nsuppression http=202",
-   "exemple_rate": "== exec avec un processus de fond\nhi\nexit=0\nms=60131\n== le processus de fond vit encore\nfond=mort\nexit=0\n== image importée\nbase_a_jour=non\nsuppression http=202"
-  },
-  {
-   "id": "2.7",
-   "titre": "Une date d'expiration en base",
-   "minutes": 90,
-   "piece": "o.base",
-   "deps": [
-    "2.1"
-   ],
-   "but": "La table `sandboxes` a une colonne `expires_at`, l'API la renvoie, et le reaper lit cette colonne au lieu de `created_at + ttl`.",
-   "pourquoi": "L'échéance se recalcule à chaque passage du reaper avec `created_at + ttl` (`ttl` : la durée de vie en secondes) : on ne peut pas la repousser sans réécrire l'une de ces deux valeurs. Un agent qui travaille 2 h sur une sandbox de 1 h perd son état, et la pause des étapes suivantes aura besoin d'une échéance qui bouge.",
-   "pas": [
-    "Test rouge d'abord, dans `reap_sandbox_test.go` (tag `integration`, Docker requis) : `TestReapSandbox_ExpiresAtDecides` crée une sandbox dont `created_at + ttl` est passé mais dont `expires_at` est dans une heure (un `UPDATE` direct dans le test) et vérifie qu'un passage du reaper ne la réclame pas. Il compile mais échoue : la colonne `expires_at` n'existe pas, c'est le rouge.",
-    "Écris `internal/db/migrations/015_sandbox_expires_at.sql` au même format (`-- migrate:up`, `-- migrate:down`) que `012_sandbox_liveness.sql` : ajoute la colonne sans contrainte, remplis-la avec `created_at` plus le `ttl` borné comme le fait le reaper (3153600000 s au plus), puis pose `NOT NULL`.",
-    "Ajoute `ExpiresAt time.Time` (`json:\"expires_at\"`) à `Sandbox` dans `model.go`, et la colonne dans toutes les requêtes de `repository_postgres.go` (les `SELECT`, les `RETURNING`) et dans `scanSandbox`. `Create` calcule `expires_at` depuis `CreatedAt` et `TTL` quand `ExpiresAt` est vide, avec le même plafond : un `ttl` de 9e18 secondes ferait déborder `time.Duration`, borne donc le nombre de secondes d'abord.",
-    "Dans `ClaimTTLExpired` (`repository_reconcile.go`), remplace la condition par `expires_at <= now()` et mets à jour le commentaire de l'interface (`repository_postgres.go:30`). Dans `event_repository_test.go`, ajoute `expires_at` (`NOW() + interval '1 hour'`) à l'`INSERT INTO sandboxes` écrit en SQL brut : sans valeur, la colonne `NOT NULL` fait échouer `TestEventRepository_CreateSandboxEvent`. Les fausses implémentations de `Repository` embarquent l'interface : elles compilent encore.",
-    "Applique la migration avec `make sandbox-migrate` (sa seule garde est `DATABASE_URL` non vide, `make/sandbox.mk:26` : affiche-la avant et vérifie qu'elle vise la base de ton orchestrateur d'essai, jamais celle de la production), puis relance l'API d'essai. Entre les deux, une création faite par l'ancienne version échoue (colonne `NOT NULL` sans valeur) : acceptable avec un seul orchestrateur, à prévoir autrement avec plusieurs.",
-    "Lance `go test -tags integration` sur `./internal/packages/sandbox` et `./internal/packages/orchestrator` en entier : `TestReapSandbox_TTLIsInSeconds` reste vert, le nouveau test aussi."
-   ],
-   "ou": [
-    {
-     "nom": "internal/packages/sandbox/repository_reconcile.go:78",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_reconcile.go#L78",
-     "note": "`ClaimTTLExpired` : la condition à changer"
-    },
-    {
-     "nom": "internal/packages/sandbox/repository_postgres.go:79",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_postgres.go#L79",
-     "note": "`Create`, et les listes de colonnes autour"
-    },
-    {
-     "nom": "internal/packages/sandbox/repository_postgres.go:250",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_postgres.go#L250",
-     "note": "`scanSandbox`"
-    },
-    {
-     "nom": "internal/packages/sandbox/model.go:20",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/model.go#L20",
-     "note": "la structure `Sandbox`"
-    },
-    {
-     "nom": "internal/db/migrations/012_sandbox_liveness.sql:1",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/db/migrations/012_sandbox_liveness.sql#L1",
-     "note": "une migration à imiter"
-    },
-    {
-     "nom": "internal/packages/orchestrator/reap_sandbox_test.go:182",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/reap_sandbox_test.go#L182",
-     "note": "le test de TTL existant, à garder vert"
-    },
-    {
-     "nom": "internal/packages/orchestrator/event_repository_test.go:24",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/event_repository_test.go#L24",
-     "note": "un `INSERT` SQL brut dans `sandboxes`, à compléter"
-    }
-   ],
-   "notions": [
-    "reaper",
-    "ttl"
-   ],
-   "apres": "Une sandbox a une échéance stockée, visible dans l'API, et c'est elle que lit le reaper.",
-   "preuve": {
-    "commandes": "echo \"== suites d'intégration en entier\"\ngo test -tags integration -count=1 ./internal/packages/orchestrator ./internal/packages/sandbox 2>&1 | grep -E '^(ok|FAIL)'\necho \"== reaper : expires_at décide\"\ngo test -tags integration -count=1 -v -run 'TestReapSandbox_ExpiresAtDecides|TestReapSandbox_TTLIsInSeconds' ./internal/packages/orchestrator 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== API d'essai : expires_at = created_at + ttl\"\nid=$(f2 new '{\"runtime\":\"node\",\"ttl\":600}')\nb=$(f2 api GET /api/sandboxes/$id | head -n1)\nc=$(date -d \"$(jq -r .created_at <<<\"$b\")\" +%s); e=$(date -d \"$(jq -r .expires_at <<<\"$b\")\" +%s)\necho \"duree_s=$((e - c))\"\nf2 rm \"$id\"",
-    "avant": "La migration 015 est appliquée à la base de ton orchestrateur d'essai et l'API relancée. Docker tourne (les tests d'intégration démarrent un Postgres).",
-    "attendu": "Les paquets orchestrator et sandbox passent en entier, les deux tests du reaper passent, et une sandbox de 600 s a une `expires_at` située 600 s après sa `created_at`.",
-    "controles": [
-     {
-      "libelle": "les deux tests du reaper passent",
-      "compte": "^--- PASS: TestReapSandbox_(ExpiresAtDecides|TTLIsInSeconds)\\b",
-      "min": 2,
-      "max": 2,
-      "aide": "Un des deux tests manque, a un autre nom ou a échoué."
-     },
-     {
-      "libelle": "orchestrator et sandbox passent en entier, puis le sous-ensemble",
-      "compte": "^ok[ \\t]+github/nallanos/fire2/internal/packages/(orchestrator|sandbox)\\b",
-      "min": 3,
-      "aide": "Trois lignes ok sont attendues : orchestrator et sandbox en entier, puis orchestrator avec -run. Un autre test casse avec la nouvelle colonne : lis la ligne FAIL."
-     },
-     {
-      "libelle": "l'API renvoie une échéance 600 s après la création",
-      "motif": "^duree_s=(\\d+)$",
-      "min": 599,
-      "max": 601,
-      "aide": "expires_at manque dans la réponse (jq rend null), ou Create ne la calcule pas depuis ttl."
-     },
-     {
-      "libelle": "aucun échec",
-      "absent": "^(--- (FAIL|SKIP)|FAIL)",
-      "aide": "Un test échoue ou est sauté (Docker absent ?)."
-     }
-    ]
-   },
-   "question": {
-    "q": "Pourquoi stocker l'échéance au lieu de continuer à calculer `created_at + ttl`, et que devient le champ `ttl` ?",
-    "points": [
-     "Prolonger veut dire changer une valeur : avec `created_at + ttl`, il faudrait réécrire `created_at` (qui sert aussi à trier) ou falsifier `ttl`.",
-     "Une seule colonne indexable dit quand la sandbox meurt, pour le reaper comme pour l'API et, plus tard, pour la pause.",
-     "`ttl` reste la dernière durée demandée ; ce n'est plus lui qui décide.",
-     "Le plafond de 3153600000 s protège l'`interval` SQL et, en Go, `time.Duration`."
-    ]
-   },
-   "indices": [
-    "Ouvre `ClaimTTLExpired` dans `repository_reconcile.go` et la liste de colonnes de `Create` : tu changes les deux, plus `scanSandbox`.",
-    "Pour une colonne `NOT NULL` sur une table pleine : ajoute-la nullable, remplis-la, puis pose la contrainte. Dans quel ordre, et pourquoi pas en une seule instruction ?",
-    "Que fait `make_interval` d'un `ttl` énorme, et que ferait `time.Duration` en Go avec le même nombre ?"
-   ],
-   "exemple_sortie": "== suites d'intégration en entier\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t41.210s\nok  \tgithub/nallanos/fire2/internal/packages/sandbox\t12.480s\n== reaper : expires_at décide\n--- PASS: TestReapSandbox_TTLIsInSeconds (2.31s)\n--- PASS: TestReapSandbox_ExpiresAtDecides (2.18s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t6.402s\n== API d'essai : expires_at = created_at + ttl\nduree_s=600\nsuppression http=202",
-   "exemple_rate": "== suites d'intégration en entier\n--- FAIL: TestEventRepository_CreateSandboxEvent (1.02s)\nFAIL\tgithub/nallanos/fire2/internal/packages/orchestrator\t41.210s\nok  \tgithub/nallanos/fire2/internal/packages/sandbox\t12.480s\n== reaper : expires_at décide\n--- PASS: TestReapSandbox_TTLIsInSeconds (2.31s)\nFAIL\tgithub/nallanos/fire2/internal/packages/orchestrator [build failed]\n== API d'essai : expires_at = created_at + ttl\ndate: invalid date ‘null’\nduree_s=-1798224000\nsuppression http=202"
-  },
-  {
-   "id": "2.8",
-   "titre": "Prolonger le TTL, puis la démo",
-   "minutes": 105,
-   "piece": "o.api",
-   "deps": [
-    "2.6",
-    "2.7"
-   ],
-   "but": "`POST /api/sandboxes/{id}/timeout` repousse l'échéance à maintenant plus `ttl`, refuse proprement ce qui ne va pas, et le reaper laisse la sandbox prolongée tranquille.",
-   "pourquoi": "Sans prolongation, une sandbox meurt à l'heure pile même quand l'agent travaille encore dedans : aucune route ne change l'échéance. E2B fait de `POST /sandboxes/{id}/timeout` une prolongation qui repart de maintenant, et les snapshots auront besoin de cette échéance modifiable.",
-   "pas": [
-    "Tests du dépôt d'abord (`repository_test.go`, tag `integration`) : prolonger une sandbox `running` donne `expires_at` proche de maintenant plus `ttl`, même si `created_at` est vieux ; une sandbox `cleanup_pending`, ou encore `running` mais déjà échue, n'est pas modifiée.",
-    "Ajoute au dépôt une méthode `ExtendExpiry` faite d'un seul `UPDATE` gardé : `WHERE id = $1 AND status = 'running' AND expires_at > now()`, qui pose `ttl` et `expires_at = now() + ttl` et rend la ligne, ou aucune ligne. Un seul ordre SQL : si le reaper a déjà pris la ligne, il y a 0 ligne ; si l'`UPDATE` la verrouille en premier, le reaper la saute (`FOR UPDATE SKIP LOCKED`).",
-    "Dans `Routes()` de `http.go`, à côté de `exec`, ajoute `r.Post(\"/{id}/timeout\", h.setTimeout)`. Corps `{\"ttl\":900}`. Le handler charge la sandbox et vérifie son propriétaire comme `exec` (404 sinon), appelle `ExtendExpiry` et répond `200` avec la sandbox complète, donc `expires_at`.",
-    "Erreurs : `400` pour un JSON invalide ou un `ttl` hors de 1 à 3153600000, `404` pour une sandbox inconnue ou d'un autre compte, `409` quand `ExtendExpiry` ne trouve pas de ligne (arrêtée, ou échue). Jamais de `500` pour ces trois cas. Écris un test de route avec de fausses implémentations du dépôt, sur le modèle de `http_exec_test.go`.",
-    "Lance la démo. Elle attend 70 s pour laisser passer le reaper (une minute par défaut, `SANDBOX_REAPER_INTERVAL`) : avec l'intervalle par défaut la marge est de quelques secondes, donc mets `SANDBOX_REAPER_INTERVAL=10s` sur l'orchestrateur d'essai. Non vérifié ici : le passage jusqu'à `stopped`, que le contrôle accepte aussi sous la forme `cleanup_pending`."
-   ],
-   "ou": [
-    {
-     "nom": "internal/packages/orchestrator/http.go:58",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L58",
-     "note": "les routes de sandbox : ajoute la tienne ici"
-    },
-    {
-     "nom": "internal/packages/orchestrator/http.go:510",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L510",
-     "note": "le handler d'exec : l'ordre des contrôles à reprendre"
-    },
-    {
-     "nom": "internal/packages/sandbox/repository_postgres.go:140",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_postgres.go#L140",
-     "note": "`UpdateStatus` : un `UPDATE` gardé qui rend la ligne ou rien"
-    },
-    {
-     "nom": "internal/packages/sandbox/repository_reconcile.go:75",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_reconcile.go#L75",
-     "note": "`FOR UPDATE SKIP LOCKED` : ce que le reaper fait d'une ligne verrouillée"
-    },
-    {
-     "nom": "internal/app/config.go:114",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/config.go#L114",
-     "note": "`SANDBOX_REAPER_INTERVAL`"
-    }
-   ],
-   "notions": [
-    "reaper",
-    "ttl"
-   ],
-   "demo": "Une sandbox rend 6 Mio de sortie tronqués et annoncés, `sh -c 'sleep 60 & echo hi'` rend la main, et une sandbox prolongée vit encore après le passage du reaper pendant que sa jumelle, non prolongée, est arrêtée.",
-   "apres": "Une sandbox vit aussi longtemps que son `expires_at`, que tu peux repousser, et une sortie trop grosse ou un processus de fond ne casse plus l'appel.",
-   "preuve": {
-    "commandes": "st() { f2 api GET /api/sandboxes/$1 | head -n1 | jq -r .status; }\nid=$(f2 new)\necho \"== 6 Mio de sortie\"\nr=$(f2 api POST /api/sandboxes/$id/exec '{\"command\":[\"sh\",\"-c\",\"yes x | head -c 6291456\"]}')\necho \"${r%http=*}\" | jq -r '\"stdout_octets=\\(.stdout|length) stdout_tronque=\\(.stdout_truncated)\"'\necho \"== processus de fond\"\nf2 ms f2 run \"$id\" 'sleep 60 & echo hi'\necho \"== erreurs\"\necho \"ttl0=$(f2 api POST /api/sandboxes/$id/timeout '{\"ttl\":0}' | tail -n1)\"\necho \"inconnue=$(f2 api POST /api/sandboxes/00000000-0000-0000-0000-000000000000/timeout '{\"ttl\":60}' | tail -n1)\"\nf2 rm \"$id\"\nuntil [ \"$(st $id)\" = stopped ]; do sleep 1; done\necho \"== prolongation\"\na=$(f2 new '{\"runtime\":\"node\",\"ttl\":20}')\nb=$(f2 new '{\"runtime\":\"node\",\"ttl\":20}')\nsleep 12\nexp=$(f2 api POST /api/sandboxes/$b/timeout '{\"ttl\":90}' | head -n1 | jq -r .expires_at)\necho \"expires_dans=$(( $(date -d \"$exp\" +%s) - $(date +%s) ))s\"\nsleep 70\necho \"temoin=$(st $a) prolonge=$(st $b) exec=$(f2 run $b 'echo vivant' | head -n1)\"\necho \"arretee=$(f2 api POST /api/sandboxes/$a/timeout '{\"ttl\":60}' | tail -n1)\"\nf2 clean",
-    "avant": "Migration 015 appliquée, API d'essai relancée avec la route, worker d'essai de capacité d'au moins 3 (la suppression laisse la sandbox `cleanup_pending`, comptée par la capacité, d'où l'attente de `stopped` dans la démo), worker d'essai avec le plafond de sortie, rootfs de la tâche 2.6 importé. La démo garde deux sandboxes en parallèle et dure environ deux minutes.",
-    "attendu": "La sortie de 6 Mio revient sous 4 Mio et annoncée tronquée, `hi` revient vite, 400 puis 404 puis 409 pour les trois erreurs, l'échéance prolongée tombe environ 90 s après l'appel, la jumelle est arrêtée et la sandbox prolongée tourne encore et répond.",
-    "controles": [
-     {
-      "libelle": "6 Mio produits, moins de 4 Mio rendus, troncature annoncée",
-      "motif": "^stdout_octets=(\\d+) stdout_tronque=true$",
-      "min": 1,
-      "max": 4194303,
-      "aide": "Pas de stdout_truncated dans la réponse (null), ou la sortie n'est pas plafonnée : le worker d'essai n'a pas le code des tâches 2.3 et 2.4."
-     },
-     {
-      "libelle": "l'exec rend sa sortie, son code et vite malgré `sleep 60 &`",
-      "motif": "^hi\\nexit=0\\nms=(\\d+)$",
-      "max": 20000,
-      "aide": "L'ancien agent est dans la VM (voir la tâche 2.6), ou l'exec a échoué."
-     },
-     {
-      "libelle": "la prolongation repart de maintenant : environ 90 s",
-      "motif": "^expires_dans=(\\d+)s$",
-      "min": 84,
-      "max": 96,
-      "aide": "Hors de 84 à 96 s : environ 78 s veut dire que tu prolonges depuis `created_at`, une valeur négative que la route a échoué. Une horloge d'orchestrateur décalée de plus de 5 s fausse aussi ce chiffre."
-     },
-     {
-      "libelle": "la jumelle est arrêtée, la prolongée tourne et répond",
-      "motif": "^temoin=(stopped|cleanup_pending|cleaned_up) prolonge=running exec=vivant$",
-      "aide": "La jumelle est encore running (le reaper n'est pas passé : attends) ou la prolongée est morte (la prolongation n'a pas touché `expires_at`)."
-     },
-     {
-      "libelle": "ttl:0 donne 400",
-      "motif": "^ttl0=http=400$",
-      "aide": "Un autre code : la route n'existe pas (404) ou ne contrôle pas le `ttl` (200 ou 500)."
-     },
-     {
-      "libelle": "une sandbox inconnue donne 404",
-      "motif": "^inconnue=http=404$",
-      "aide": "Un autre code : la route cherche la sandbox après avoir fait autre chose, ou rend 500."
-     },
-     {
-      "libelle": "une sandbox arrêtée donne 409",
-      "motif": "^arretee=http=409$",
-      "aide": "Un autre code : `ExtendExpiry` ne refuse pas une sandbox arrêtée (200) ou la route rend 404 ou 500."
-     }
-    ]
-   },
-   "question": {
-    "q": "Pourquoi la prolongation repart-elle de maintenant, et pourquoi un seul `UPDATE` conditionnel plutôt qu'un `SELECT` puis un `UPDATE` ?",
-    "points": [
-     "Repartir de maintenant donne un sens simple (« encore 15 minutes à partir de maintenant »), comme `setTimeout` chez E2B ; repartir de l'ancienne échéance ferait dépendre le résultat d'un état que l'appelant ne voit pas.",
-     "Avec deux requêtes, le reaper peut réclamer la sandbox entre elles : on prolongerait une sandbox qui part déjà au nettoyage.",
-     "Un `UPDATE` gardé par `status = 'running' AND expires_at > now()` tranche en une instruction, verrou de ligne compris : 0 ligne veut dire 409."
-    ]
-   },
-   "indices": [
-    "Regarde `UpdateStatus` dans `repository_postgres.go` : un `UPDATE` gardé par un `WHERE` rend la ligne ou aucune ligne, et c'est ce que tu veux pour `ExtendExpiry`.",
-    "`FOR UPDATE SKIP LOCKED` dans `claimToCleanupSuffix` : le reaper saute une ligne qu'un autre verrouille. Ton `UPDATE` pose ce verrou.",
-    "Que se passe-t-il si tu lis `status`, puis écris `expires_at` dans deux requêtes, et que le reaper passe entre les deux ?"
-   ],
-   "exemple_sortie": "== 6 Mio de sortie\nstdout_octets=1048576 stdout_tronque=true\n== processus de fond\nhi\nexit=0\nms=1612\n== erreurs\nttl0=http=400\ninconnue=http=404\nsuppression http=202\n== prolongation\nexpires_dans=89s\ntemoin=stopped prolonge=running exec=vivant\narretee=http=409\nsuppression http=204\nsuppression http=202",
-   "exemple_rate": "== 6 Mio de sortie\njq: error (at <stdin>:1): Cannot index string with string \"stdout\"\n== processus de fond\nhi\nexit=0\nms=60155\n== erreurs\nttl0=http=404\ninconnue=http=404\nsuppression http=202\n== prolongation\nexpires_dans=-3s\ntemoin=stopped prolonge=stopped exec=\narretee=http=404\nsuppression http=204\nsuppression http=204"
   }
- ],
- "notions": {
-  "p95": {
-   "titre": "p50 et p95",
-   "texte": "Le p50 est la valeur du milieu d'une série triée, le p95 celle sous laquelle tombent 95 % des essais. Avec 15 essais, le rang du p95 est le 15e : c'est le maximum, un seul essai lent le déplace."
-  },
-  "pgid": {
-   "titre": "Groupe de processus",
-   "texte": "Un groupe de processus rassemble un processus et ses descendants. `kill(-pgid, SIGKILL)` envoie le signal à tout le groupe, pas seulement au chef. `Setpgid` fait de la commande le chef d'un groupe neuf."
-  },
-  "waitdelay": {
-   "titre": "WaitDelay (os/exec)",
-   "texte": "Par défaut `cmd.Wait` attend que les tubes de sortie soient fermés, donc qu'un processus descendant qui les a hérités soit sorti. `cmd.WaitDelay` borne cette attente et `Wait` rend alors `exec.ErrWaitDelay`.",
-   "lien": "https://pkg.go.dev/os/exec#Cmd"
-  },
-  "grpc4mio": {
-   "titre": "Limite de 4 Mio de gRPC",
-   "texte": "Un client gRPC refuse par défaut un message reçu de plus de 4 Mio (`MaxCallRecvMsgSize`) et répond `ResourceExhausted`. Le worker renvoie la sortie d'un exec en un seul message : au-delà, l'API répond 500."
-  },
-  "rootfs": {
-   "titre": "Rootfs",
-   "texte": "Le rootfs est l'image disque (un fichier ext4, un système de fichiers Linux) que la VM monte comme racine. L'agent de fire2 y est installé, donc un changement de l'agent n'arrive dans les VM qu'avec une nouvelle image."
-  },
-  "volbase": {
-   "titre": "Volume de base dm-thin",
-   "texte": "Le worker importe `rootfs.ext4` une fois dans le pool dm-thin comme volume de base, et chaque sandbox reçoit un snapshot de ce volume. Une sandbox déjà créée ne voit pas une image importée après elle."
-  },
-  "ttl": {
-   "titre": "TTL",
-   "texte": "Time to live : la durée de vie demandée à la création d'une sandbox, en secondes. Le reaper arrête la sandbox quand elle est écoulée."
-  },
-  "reaper": {
-   "titre": "Reaper",
-   "texte": "Le reaper est une tâche périodique de l'orchestrateur (une minute par défaut, `SANDBOX_REAPER_INTERVAL`) qui passe en `cleanup_pending` les sandboxes dont l'échéance est passée, puis lance leur nettoyage."
-  }
- }
 }
