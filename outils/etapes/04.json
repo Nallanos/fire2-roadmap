@@ -114,7 +114,7 @@
         ]
       },
       "indices": [
-        "`docs/ARCHITECTURE.md` lignes 27, 67 et 90, `ansible/roles/fire2_worker/defaults/main.yml` ligne 38, et la décision D7 de `recherche/83-architecture-cible.md` pour le critère et la règle de montée.",
+        "`docs/ARCHITECTURE.md` lignes 27, 67 et 90, `ansible/roles/fire2_worker/defaults/main.yml` ligne 38 du commit épinglé (cherche `firecracker_version`), et la décision D7 de `recherche/83-architecture-cible.md` pour le critère et la règle de montée.",
         "Une fonction pure qui prend la version épinglée et le contenu des fichiers, et rend une liste de fautes : les deux tests l'appellent, l'un sur les vrais fichiers, l'autre sur ceux de `t.TempDir()`.",
         "Une expression régulière avec un groupe capturant qui lit ce qui suit le marqueur, et `strings.HasPrefix(pinned, numéro)` pour accepter « 1.16 » devant « 1.16.1 »."
       ],
@@ -366,7 +366,7 @@
         ]
       },
       "indices": [
-        "`ansible/roles/fire2_worker/tasks/firecracker.yml` et `defaults/main.yml` lignes 38 et 39 ; la page de release de Firecracker donne la somme du tarball.",
+        "`ansible/roles/fire2_worker/tasks/firecracker.yml` et `defaults/main.yml` lignes 38 et 39 du commit épinglé (cherche `firecracker_version`) ; la page de release de Firecracker donne la somme du tarball.",
         "Un hôte a deux niveaux de binaire : le fichier installé et la copie qu'en fait le jailer dans le jail ; `/proc/<pid>/exe` montre ce que le processus exécute vraiment.",
         "Quelle commande lit la version du processus en cours, sans dépendre du nom du fichier sur le disque ?"
       ],
@@ -405,7 +405,7 @@
             "`-test.v` : sans lui, la trace n'a pas les lignes `--- PASS` que 4.8 compte.",
             "VM qui ne démarre pas : lis `firecracker.log`. Sans `xsave`, vois le pas 1 de la 4.3 et le pas 2 de cette tâche.",
             "Trace : la cible l'écrit elle-même par `{ echo \"firecracker: $(<--version de l'hôte>)\"; echo \"fire2: $(git rev-parse --short HEAD)\"; echo \"date: $(date -u +%F)\"; <suite>; } 2>&1 | tee docs/mesures/jailer-e2e-$(date -u +%F)-$(git rev-parse --short HEAD).txt`.",
-            "Code de sortie : la cible rend celui de la suite, pas celui de `tee` (`set -o pipefail`)."
+            "Code de sortie : la cible rend celui de la suite, pas celui de `tee` (`set -o pipefail`). `make` lance `sh` (dash), qui n'a pas `pipefail` : mets `SHELL := bash` en tête du Makefile, ou écris la recette dans un `bash -c`."
           ]
         },
         {
@@ -526,7 +526,7 @@
           ]
         },
         "Mets à jour `TestJailerLimits` (`vm_test.go` ligne 149) : son `FSizeBytes` devient la marge, et `j.FSize` doit valoir `(512+64)<<20` pour la VM de 512 Mio (elle attend aujourd'hui `64<<20`). Lance `go test ./internal/packages/sandboxmgr` en entier : il reste vert.",
-        "Mets à jour les textes qui disent « 64 Mio, à relever avant les snapshots » : le commentaire de `FSizeBytes` (`jailer.go` ligne 41), `defaults/main.yml` lignes 93 à 97, `docs/ARCHITECTURE.md` lignes 41 et 47, `cmd/worker/CLAUDE.md` ligne 39 et `internal/packages/sandboxmgr/CLAUDE.md` lignes 54 et 68.",
+        "Mets à jour les textes qui disent « 64 Mio, à relever avant les snapshots » : le commentaire de `FSizeBytes` (`jailer.go` ligne 41), `defaults/main.yml` lignes 93 à 97 (lignes du commit épinglé, déplacées par 3.8 et 4.3 : cherche `64 Mio` et `FIRE2_JAILER_FSIZE_MIB`), `docs/ARCHITECTURE.md` lignes 41 et 47, `cmd/worker/CLAUDE.md` ligne 39 et `internal/packages/sandboxmgr/CLAUDE.md` lignes 54 et 68.",
         "Relance `make jailer-e2e` : `TestJailerA15ConsoleFlood` doit rester vert, puisque c'est le plafond de la console dans le shim qui retient une inondation.",
         "Rejoue le déploiement d'essai de la tâche 4.3 (pas `make ansible-deploy`), crée une sandbox de 128 Mio et une de 256 Mio, et lis la ligne `Max file size` de `/proc/<pid>/limits` de chaque Firecracker."
       ],
@@ -656,10 +656,17 @@
           "points": [
             "Recommandation `mmio`, avec `pci=off` dans les arguments du noyau (`vm.go` ligne 54) : c'est ce que fire2 fait aujourd'hui, et Firecracker ne crée de périphériques PCI qu'avec `--enable-pci`.",
             "Choix `pci` : seulement pour brancher des périphériques à chaud. Le noyau doit alors avoir `CONFIG_PCI`, et la ligne de commande perd `pci=off`.",
-            "Ce choix précède le premier snapshot gardé (étape 12)."
+            "Ce choix précède le premier snapshot de mémoire gardé (la pause de l'étape 13 ; l'essai à la main de l'étape 5 n'est pas gardé)."
           ]
         },
-        "Installe ce noyau sur l'hôte d'essai : garde l'ancien `vmlinux` sous `vmlinux.avant` (la tâche 4.8 en a besoin), pose le 6.18 et sa `.config` sous `vmlinux` et `vmlinux.config` dans `/opt/fire2/firecracker/images/` (ou renseigne `firecracker_kernel_url` et `firecracker_kernel_sha256` dans Ansible et rejoue le déploiement d'essai de la tâche 4.3, pas `make ansible-deploy`). Les sandboxes déjà créées gardent l'ancien noyau : crée-en une neuve. Passe le script sur `vmlinux.config`."
+        {
+          "fais": "Installe ce noyau sur l'hôte d'essai : pose le 6.18 en `dist/vmlinux`, lance `~/fire2-essai.sh` (1.8), puis copie sa `.config` en `/opt/fire2/firecracker/images/vmlinux.config`.",
+          "points": [
+            "Ancien noyau : garde-le d'abord sous `dist/vmlinux.avant` (la tâche 4.8 en a besoin). Il est encore dans le dossier d'images de l'hôte tant que tu n'as pas lancé le script.",
+            "Sandboxes existantes : elles gardent l'ancien noyau, crée-en une neuve.",
+            "Contrôle : passe le script sur `vmlinux.config`."
+          ]
+        }
       ],
       "ou": [
         {
@@ -800,7 +807,14 @@
           ]
         },
         "Ajoute la cible `make rootfs-tools ROOTFS_BASE=<base>` qui rend `dist/base-tools.ext4` (`dist/` n'est pas suivi par git : garde ce fichier, 6.8 s'en sert ; s'il disparaît, refais-le par la même cible). Le reste de la chaîne ne change pas : `make rootfs ROOTFS_BASE=dist/base-tools.ext4` ajoute l'agent et retire les clés SSH d'hôte.",
-        "Pose l'image sur l'hôte d'essai sous `/opt/fire2/firecracker/images/rootfs.ext4` et lance `fire2-thinpool-import-base` (il imprime `imported` : la somme a changé). Les sandboxes déjà créées gardent l'ancien disque ; crée-en une neuve. Garde l'ancien `rootfs.ext4` sous `rootfs.ext4.avant` (la tâche 4.8 en a besoin)."
+        {
+          "fais": "Garde l'image en place, reconstruis `dist/rootfs.ext4` par les deux cibles du pas 5, puis lance `~/fire2-essai.sh` (1.8), qui la pose et l'importe dans le pool.",
+          "points": [
+            "Image en place : copie d'abord le `rootfs.ext4` de l'hôte (`/opt/fire2/firecracker/images/`) en `dist/rootfs.ext4.avant`, par `cp --sparse=always` : la tâche 4.8 en a besoin.",
+            "Contrôle : `f2h /usr/local/sbin/fire2-thinpool-import-base` répond `unchanged` après le script.",
+            "Les sandboxes déjà créées gardent l'ancien disque : crée-en une neuve."
+          ]
+        }
       ],
       "ou": [
         {
@@ -897,8 +911,8 @@
           "fais": "Ouvre le fichier `docs/mesures/AAAA-MM-JJ-<commit>.json` de l'étape 2 et lis ses clés `machine`, `commit` et `create_ms`.",
           "points": [
             "Si `machine` est l'hôte d'essai en 1.16.1, c'est ta ligne d'avant : copie le fichier sous `docs/mesures/avant-1.16.1.json` avant de relancer le banc, car le nom du jour pourrait l'écraser.",
-            "Si `machine` est autre : refais la ligne d'avant. Remets sur l'hôte `firecracker_version`, `firecracker_checksum_x86_64`, `firecracker_binary_sha256` et `firecracker_jailer_sha256` de la 1.16.1 (notés en 4.3), l'ancien noyau (`vmlinux.avant`) et l'ancienne image (`rootfs.ext4.avant`, puis `fire2-thinpool-import-base`).",
-            "Dans ce second cas, redéploie, mesure avec `-machine`, puis remets la pile à jour."
+            "Si `machine` est autre : refais la ligne d'avant, avec Firecracker 1.16.1, l'ancien noyau et l'ancienne image. `NOYAU=dist/vmlinux.avant ROOTFS=dist/rootfs.ext4.avant ~/fire2-essai.sh -e …` y suffit (1.8).",
+            "Les `-e` de ce second cas : `firecracker_version`, `firecracker_checksum_x86_64`, `firecracker_binary_sha256` et `firecracker_jailer_sha256` de la 1.16.1, notés en 4.3. Mesure avec `-machine`, puis relance `~/fire2-essai.sh` sans rien : la pile revient à jour."
           ]
         },
         "Écris ton pari sur la variation du p50 de `create_ms` avant de lancer.",

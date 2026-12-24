@@ -312,7 +312,7 @@ for (const [largeur, hauteur] of [[320, 640], [390, 844], [768, 1024], [1280, 72
   }, { viewport: { width: largeur, height: hauteur } });
 }
 
-await essai('toutes les fiches, sur un téléphone : lisibles, sans rien qui déborde', async page => {
+for (const largeur of [390, 320]) await essai(`toutes les fiches, à ${largeur} px de large : lisibles, sans rien qui déborde`, async page => {
   const textes = x => (typeof x === 'string' ? [x] : [x.fais, ...x.points]);
   await page.click('nav [data-vue=plan]');
   for (const t of taches) {
@@ -330,7 +330,7 @@ await essai('toutes les fiches, sur un téléphone : lisibles, sans rien qui dé
     vrai(vu.trop <= 0, `${t.id} : ${vu.trop} px de trop`);
   }
   return `${taches.length} fiches`;
-}, { viewport: { width: 390, height: 844 } });
+}, { viewport: { width: largeur, height: 844 } });
 
 await essai('navigateur en retard : le cadrage du schéma reste valable', async page => {
   await prendre(page, t1.id);

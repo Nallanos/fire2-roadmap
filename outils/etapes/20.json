@@ -1041,7 +1041,13 @@
             "Le heartbeat de 15.6 la liste dans un champ à part."
           ]
         },
-        "Sur la machine cible : télécharge ce qui manque dans le stockage, vérifie le sha256 de chaque fichier avant de l'utiliser, recrée un volume de la taille d'origine, range les fichiers comme ceux d'un snapshot local (même `lieux.sh`). Écris ce trajet comme une fonction que 20.13 rappellera pour reprendre une pause. Puis démarre comme n'importe quel clone.",
+        {
+          "fais": "Sur la machine cible : télécharge ce qui manque, vérifie le sha256 de chaque fichier, recrée un volume de la taille d'origine, range les fichiers comme ceux d'un snapshot local (même `lieux.sh`), puis démarre comme un clone.",
+          "points": [
+            "Écris ce trajet comme une fonction que 20.13 rappellera pour reprendre une pause.",
+            "`network` et `allow_domains` : l'orchestrateur les lit sur la ligne de la sandbox d'origine (19.2) et les passe dans l'appel, avec ce qu'il faut pour écrire la marque de la machine 2 (14.4). Un clone d'une sandbox fermée reste fermé."
+          ]
+        },
         "Lance la preuve avec deux machines enrôlées : un snapshot avec mémoire, repris sur la machine 2."
       ],
       "ou": [
@@ -1081,7 +1087,7 @@
           "`export FIRE2_HOTE_2=<nom ssh de la machine 2>`, puis `FIRE2_HOTE=$FIRE2_HOTE_2 f2 essai` une fois : `f2h` refuse une machine non déclarée, et `W2` ne vaudrait que le message d'erreur.",
           "Si le `worker_id` d'une machine n'est pas son nom d'hôte : `export FIRE2_ID_1=<…>` ou `export FIRE2_ID_2=<…>`."
         ],
-        "attendu": "Les deux tests passent, le fichier mémoire est absent de la machine 2 avant la création puis présent après, le clone tourne sur le worker 2 avec un compteur qui continue, le fichier a le même sha256 sur les deux machines, et le clone relève son compteur sans repartir de zéro.",
+        "attendu": "Le test de la copie de cache passe, le fichier mémoire est absent de la machine 2 avant la création puis présent après, le clone tourne sur le worker 2 avec un compteur qui continue, et le fichier a le même sha256 sur les deux machines.",
         "controles": [
           {
             "libelle": "Le test de la copie de cache passe (et n'est pas sauté)",
@@ -1354,8 +1360,8 @@
           "points": [
             "Transfert : l'état `resuming` le couvre. Quand le worker choisi n'est pas le détenteur, il reprend par le chemin de 20.10 : il télécharge mémoire et état et vérifie leur sha256.",
             "Disque et fichiers : le volume est recréé depuis l'objet `disque` (celui de la pause, envoyé en 20.7). Les fichiers vont dans le dossier de sa sandbox (piège 1), la marque de pause (13.3) en dernier. Si la machine 2 a déjà donné l'UID de la marque, décide son sort.",
-            "Reprise : `ResumeSandbox` (15.5, qui appelle la reprise de 13.9) crée jail et uid comme pour une reprise locale, puis ce que `network` et `allow_domains` demandent : netns, règles nft, ensemble de domaines, élément `resolvers` et résolveur.",
-            "`egress.json` de 19.7 : il est resté sur la machine 1. Envoie-le avec les objets, ou recalcule-le d'après `network` et `allow_domains`, qui voyagent avec le snapshot.",
+            "Reprise : `ResumeSandbox` (15.5, 13.9) crée jail et uid, puis netns, règles nft, domaines et résolveur selon `network` et `allow_domains`. L'orchestrateur lit ces valeurs sur la ligne de la sandbox (19.2) et les passe dans l'appel, avec de quoi écrire la marque de la machine 2 et recalculer `egress.json` (19.7).",
+            "Machine 1 : après le passage de `worker_id` à W2, elle doit retirer dossier de pause, volume `fire2-sb-<id>` et netns (13.9 les laisse vivre). `RemoveCheckpoint` (15.12) ne touche ni volume ni netns : décide si l'appel de reprise ou le job de 15.7 le fait, teste-le, et vérifie `sleep 15`.",
             "Base et appel : `worker_id` passe de W1 à W2 dans la même transaction que `resuming` vers `running`, et seulement alors. L'appel de reprise doit accepter le champ `worker` pour la démo : 16.14 le pose sur la création, ajoute-le à `resume`.",
             "Piège 1 : le dossier de la sandbox est nommé par son UUID, et le ménage du worker (`sandboxmgr/audit.go`, toutes les 30 s) supprime tout dossier UUID inconnu. Ne télécharge pas là avant que le worker connaisse la sandbox ; le chemin des clones (20.10) passe par `snapshots/`.",
             "Piège 2 : tant que la base dit W1, le heartbeat de W2 qui liste la sandbox restaurée la montre orpheline (`repository_reconcile.go` exige `worker_id` = l'émetteur), et `RemoveOrphanWorker` la supprime sans relire la base. Ajoute ce heartbeat au scénario du pas 1 ; écris dans `docs/decisions/snapshots-copie-locale.md` ce qui l'empêche.",

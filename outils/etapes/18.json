@@ -147,11 +147,10 @@
         },
         "Dans `cmd/agent/main.go`, ajoute `tunnelVsockPort = 1025` à côté de `vsockPort` (`main.go:13`), une seconde écoute `vsock.Listen` et un `go agent.ServeTunnel(...)` avant le serveur gRPC. Si l'écoute échoue, journalise et continue : l'`exec` ne doit pas dépendre du tunnel. Ajoute `port.tunnel` à `GetInfo` (8.1) : c'est ce que le worker vérifiera en 18.3.",
         {
-          "fais": "Reconstruis l'image dev avec `make image NAME=dev` (9.3), importe-la dans le pool du worker d'essai, puis redéploie le worker.",
+          "fais": "Reconstruis l'image dev avec `make image NAME=dev` (9.3), puis lance `~/fire2-essai.sh` (1.8) : il l'importe dans le pool et redéploie le worker.",
           "points": [
             "Raison : l'agent vit dans l'image, et un agent ancien n'annonce pas `port.tunnel`.",
-            "Import : copie `dist/images/dev.ext4` sur le worker d'essai à `/opt/fire2/firecracker/images/dev.ext4` (comme en 9.6), puis lance `f2h '/usr/local/sbin/fire2-thinpool-import-base dev /opt/fire2/firecracker/images/dev.ext4'`. Il doit afficher `imported`, sinon les VM gardent l'ancien agent.",
-            "Redéploiement : `~/fire2-essai.sh` (1.8). Les sandboxes déjà créées gardent l'ancien agent : crée-en une neuve.",
+            "Les sandboxes déjà créées gardent l'ancien agent : crée-en une neuve.",
             "Hôte : installe `netcat-openbsd` s'il manque (`nc -U`). Demande d'abord, car c'est un changement du système de la machine."
           ]
         },
@@ -607,7 +606,7 @@
           "fais": "Écris d'abord `internal/packages/preview/proxy_test.go`, avec de faux `Resolver` et `Dialer`.",
           "points": [
             "`TestProxyForwards` : le `Dialer` rend un `net.Pipe` relié à un `httptest.Server` ; la requête porte un jeton valide, attendu `200` et le corps.",
-            "`TestProxyStatusMapping` : les erreurs de l'aperçu sont en texte brut, par `http.Error`, jamais en JSON. Sandbox inconnue `404` ; worker `inactive` `503` avec `Retry-After` ; port fermé `502`, avec le corps `nothing listens on port N in the sandbox`.",
+            "`TestProxyStatusMapping` : les erreurs de l'aperçu sont en texte brut, par `http.Error`, jamais en JSON. Sandbox inconnue `404` ; worker `inactive` `503` avec `Retry-After` ; port fermé `502` (le `Dialer` rend `preview.ErrPortClosed`), avec le corps `nothing listens on port N in the sandbox`.",
             "Même test, statut autre que `running` : `409`. Une VM en pause (statut des étapes 13 et 15) accepte la connexion vsock et ne répond jamais : l'aperçu ne la reprend pas.",
             "`TestProxyNonPreviewHostGoesNext` : le domaine seul, avec et sans port (`localhost`, `localhost:8081`), arrive à `next` et le `Resolver` n'est pas appelé.",
             "`TestProxyHostRewrite` : le serveur voit `Host: localhost:<port>`, `X-Forwarded-Host` et `X-Forwarded-Proto`.",
@@ -783,8 +782,8 @@
       "but": "Une requête dont l'hôte est `<port>-<id>.<domaine>` arrive à l'API, est reconnue par son jeton, suit `sandboxes.worker_id` jusqu'au worker, traverse le tunnel et rend la réponse du serveur de la VM.",
       "pourquoi": "La base sait déjà où est chaque VM (`sandboxes.worker_id`, puis l'adresse du worker, comme `exec` à `http.go:555`) : un seul écouteur public suffit, sans Redis ni second proxy. Sans ce relais, le jeton de 18.5 ne sert à rien et la page de la VM reste invisible.",
       "pas": [
-        "Dans `internal/packages/orchestrator/preview.go`, écris le `Resolver` (lit `sandboxRepo.GetByID` et `workerRepo.Get`, comme `exec`) et le `Dialer` : il ouvre `TunnelPort` par `WorkerClient` (`worker_pool.go:56`) et enveloppe le flux dans `preview.NewStreamConn` (18.6). Il traduit `ResourceExhausted` en `preview.ErrTooManyTunnels` (18.7).",
-        "Dans `internal/app/app.go`, fais que `Router()` (`app.go:68`) rende le handler d'aperçu devant le routeur chi : un hôte d'aperçu ne passe ni par le CORS ni par `RequireAuth`. Passe-lui le domaine et le secret de 18.5 ; mets à jour les tests qui construisent l'application.",
+        "Dans `internal/packages/orchestrator/preview.go`, écris le `Resolver` (lit `sandboxRepo.GetByID` et `workerRepo.Get`, comme `exec`) et le `Dialer` : il ouvre `TunnelPort` par `WorkerClient` (`worker_pool.go:56`) et enveloppe le flux dans `preview.NewStreamConn` (18.6). Il traduit `ResourceExhausted` en `preview.ErrTooManyTunnels` (18.7). Il lit le premier message de la réponse (18.4) : `port fermé` devient `preview.ErrPortClosed` (18.6), que le proxy rend en `502`.",
+        "Dans `internal/app/app.go`, fais que `Router()` (`app.go:68`) rende le handler d'aperçu devant le routeur chi : un hôte d'aperçu ne passe ni par le CORS ni par `RequireAuth`. Passe-lui toute la configuration d'aperçu de 18.5 (domaine, secret, schéma, durée), `PREVIEW_URL_SCHEME` compris ; mets à jour les tests qui construisent l'application.",
         "Redéploie le worker d'essai par `~/fire2-essai.sh` (1.8) : il porte `TunnelPort` (18.4) et le plafond (18.7). Relance l'API d'essai avec les variables de 18.5.",
         "Lance la preuve : le serveur de la VM est lié à `127.0.0.1`, la sandbox n'a pas Internet."
       ],

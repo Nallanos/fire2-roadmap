@@ -473,7 +473,7 @@
         "Un tableau de contrôles indépendants où chacun rend un résultat, jamais une erreur qui sort de la boucle",
         "Que doit afficher le `FIX:` pour qu'on puisse le corriger sans ouvrir le code ?"
       ],
-      "exemple_sortie": "== doctor sur une machine factice\nFAIL kvm : /dev/kvm absent\nFIX: sur une machine virtuelle, active la virtualisation imbriquée chez ton hébergeur ; sur un serveur, active VT-x ou AMD-V dans le firmware\nFAIL cgroup2 : /sys/fs/cgroup/cgroup.controllers absent\nFIX: démarre avec systemd.unified_cgroup_hierarchy=1\nFAIL dm_thin_pool : module absent\nFIX: installe les modules du noyau, puis modprobe dm_thin_pool\nWARN xsave : absent de proc/cpuinfo\nFIX: Firecracker ne démarre sans xsave que par un script de lancement (créé en 1.8, hors dépôt) ; restaurer un snapshot échouerait\nFAIL nft : commande absente\nFIX: installe le paquet nftables\nFAIL ip : commande absente\nFIX: installe le paquet iproute2\nFAIL nft_table : création de la table d'essai impossible\nFIX: lance le doctor en root, ou charge le module nf_tables\nFAIL tools : absents : dmsetup, losetup, thin_check, thin_dump, mke2fs, e2fsck, debugfs, file, docker\nFIX: apt install dmsetup thin-provisioning-tools e2fsprogs file docker.io docker-compose-v2\nFAIL os : famille Debian absente (ID_LIKE=\"rhel fedora\")\nFIX: utilise Debian ou Ubuntu\nFAIL veth : la plage 10.200.0.0/19 recouvre la route 10.200.0.0/16\nFIX: change FIRE2_NET_VETH_CIDR pour une plage libre\nWARN smt : le multithreading simultané est actif\nFIX: echo off > /sys/devices/system/cpu/smt/control si des locataires ne se font pas confiance\nWARN ksm : la fusion de pages est active\nFIX: echo 0 > /sys/kernel/mm/ksm/run\nWARN swap : un swap est actif\nFIX: swapoff -a, puis retire-le de /etc/fstab\ntous_les_echecs_ont_un_fix=oui\n== tests\n--- PASS: TestDoctorEmptyRootReportsEveryFailure (0.00s)\n--- PASS: TestDoctorOneFixPerFailure (0.00s)\n--- PASS: TestDoctorHostSecurityWarns (0.00s)\n--- PASS: TestDoctorVethRangeOverlap (0.00s)",
+      "exemple_sortie": "== doctor sur une machine factice\nFAIL kvm : /dev/kvm absent\nFIX: sur une machine virtuelle, active la virtualisation imbriquée chez ton hébergeur ; sur un serveur, active VT-x ou AMD-V dans le firmware\nFAIL cgroup2 : /sys/fs/cgroup/cgroup.controllers absent\nFIX: démarre avec systemd.unified_cgroup_hierarchy=1\nFAIL dm_thin_pool : module absent\nFIX: installe les modules du noyau, puis modprobe dm_thin_pool\nWARN xsave : absent de proc/cpuinfo\nFIX: Firecracker 1.19 refuse de démarrer toute VM sans xsave, sauf derrière le script de lancement hors dépôt (créé en 1.8), que fire2 install ne pose pas\nFAIL nft : commande absente\nFIX: installe le paquet nftables\nFAIL ip : commande absente\nFIX: installe le paquet iproute2\nFAIL nft_table : création de la table d'essai impossible\nFIX: lance le doctor en root, ou charge le module nf_tables\nFAIL tools : absents : dmsetup, losetup, thin_check, thin_dump, mke2fs, e2fsck, debugfs, file, docker\nFIX: apt install dmsetup thin-provisioning-tools e2fsprogs file docker.io docker-compose-v2\nFAIL os : famille Debian absente (ID_LIKE=\"rhel fedora\")\nFIX: utilise Debian ou Ubuntu\nFAIL veth : la plage 10.200.0.0/19 recouvre la route 10.200.0.0/16\nFIX: change FIRE2_NET_VETH_CIDR pour une plage libre\nWARN smt : le multithreading simultané est actif\nFIX: echo off > /sys/devices/system/cpu/smt/control si des locataires ne se font pas confiance\nWARN ksm : la fusion de pages est active\nFIX: echo 0 > /sys/kernel/mm/ksm/run\nWARN swap : un swap est actif\nFIX: swapoff -a, puis retire-le de /etc/fstab\ntous_les_echecs_ont_un_fix=oui\n== tests\n--- PASS: TestDoctorEmptyRootReportsEveryFailure (0.00s)\n--- PASS: TestDoctorOneFixPerFailure (0.00s)\n--- PASS: TestDoctorHostSecurityWarns (0.00s)\n--- PASS: TestDoctorVethRangeOverlap (0.00s)",
       "exemple_rate": "== doctor sur une machine factice\nFAIL kvm : /dev/kvm absent\nFIX: sur une machine virtuelle, active la virtualisation imbriquée chez ton hébergeur ; sur un serveur, active VT-x ou AMD-V dans le firmware\nWARN smt : le multithreading simultané est actif\nFIX: echo off > /sys/devices/system/cpu/smt/control si des locataires ne se font pas confiance\ntous_les_echecs_ont_un_fix=non\n== tests\n--- PASS: TestDoctorOneFixPerFailure (0.00s)"
     },
     {
@@ -486,7 +486,13 @@
       "pas": [
         "Écris `test/install/verify.sh` d'abord : il construit une release locale, la sert sur `127.0.0.1`, lance `install.sh` en `FIRE2_VERIFY_ONLY=1` sur l'archive intacte (succès), sur une archive dont un octet a changé (refus), puis sur une archive remplacée avec un `SHA256SUMS` réécrit pour elle (refus). Il est rouge tant que `install.sh` n'existe pas.",
         "Écris `deploy/install.sh` en `sh` POSIX, une centaine de lignes : refus hors x86_64 et hors root (sauf `FIRE2_VERIFY_ONLY=1`) ; téléchargement de l'archive et de `SHA256SUMS` depuis `FIRE2_BASE_URL` (par défaut l'URL de la release GitHub de `FIRE2_VERSION`) dans un dossier temporaire ; calcul du sha256 de l'archive.",
-        "La somme attendue ne vient pas du serveur de fichiers : `release-dist` l'écrit dans la copie d'`install.sh` publiée avec la release (remplacement de `@ARCHIVE_SHA256@`). Une archive modifiée, ou une archive et un `SHA256SUMS` réécrits ensemble, se heurtent à la somme que l'utilisateur a lue dans le script.",
+        {
+          "fais": "La somme attendue ne vient pas du serveur de fichiers : `release-dist` l'écrit dans la copie d'`install.sh` publiée avec la release.",
+          "points": [
+            "`@ARCHIVE_SHA256@` : remplacé par la somme de l'archive. `@VERSION@` : remplacé de même, c'est la valeur par défaut de `FIRE2_VERSION` dans la copie publiée ; la variable d'environnement la remplace pour les tests.",
+            "Une archive modifiée, ou une archive et un `SHA256SUMS` réécrits ensemble, se heurtent à la somme que l'utilisateur a lue dans le script."
+          ]
+        },
         "Vérifie avant d'extraire. En cas d'écart : une ligne `FIX:`, code de sortie 1, rien d'écrit hors du dossier temporaire, qui est supprimé. `FIRE2_ROOT` préfixe tous les chemins d'installation, pour les tests. Avec `FIRE2_VERIFY_ONLY=1`, le script affiche `verified <archive>` et s'arrête ; sinon il extrait et lance `bin/fire2 install --from <dossier extrait>` (tâches 11.6 à 11.10 ; `--from` vaut par défaut le dossier parent de `bin/`).",
         "Dans le README, donne deux commandes : télécharger `install.sh`, puis `sudo sh install.sh`, avec « lis-le entre les deux ». Pas de `curl | sh` comme forme principale. Fais envoyer `install.sh` par le workflow avec l'archive et `SHA256SUMS`.",
         "Ne pousse aucun tag ici : un tag ne bouge jamais (`docs/releases.md`), et l'archive ne contient pas encore l'installateur. Le premier tag, `v0.1.0-rc.1`, sort à la tâche 11.10."
@@ -593,7 +599,8 @@
             "Jeton : il vient de l'opérateur de l'orchestrateur (`cmd/workertoken`, tâche 3.5) ; le rôle `all` le calcule lui-même (tâche 11.9). Une ligne de commande se lit dans `ps` : `FIRE2_WORKER_TOKEN` donne le même jeton par l'environnement, et il prime.",
             "`WORKER_PORT=7002` dans `worker.env` : le port que 3.8 fixe dans Ansible et que 16.15 demande d'ouvrir. Sans lui, le worker écoute sur un port tiré au hasard (`cmd/worker/main.go` : `WORKER_PORT` vide donne `0`).",
             "`WORKER_ID` dans `worker.env` : le nom d'hôte, ou la valeur déjà écrite, qui n'est jamais changée.",
-            "Ordre : `doctor --pre-install` (un échec arrête avant toute écriture), `/opt/fire2` en `root:root` 0755, `worker`, `fire2-shim` et `fire2` dans `/opt/fire2`, le lien `/usr/local/bin/fire2`, `worker.env` (0600), l'unité, `daemon-reload`.",
+            "Ordre : `doctor --pre-install` (un échec arrête avant toute écriture), `/opt/fire2` en `root:root` 0755, `worker`, `fire2-shim` et `fire2` dans `/opt/fire2`, le lien `/usr/local/bin/fire2`, `worker.env` (0600), l'unité, `/etc/sysctl.d/99-fire2.conf` (`net.ipv4.ip_forward=1`, 0644, puis `sysctl --system` ; le worker ne le pose qu'au démarrage, tâche 7.3, ceci le rend persistant), `daemon-reload`.",
+            "`--no-start` : pose tous les fichiers (et, avec 11.7, Firecracker, le pool et les images) mais n'écrit ni `ORCHESTRATOR_GRPC_ADDR` ni `WORKER_TOKEN` et n'active pas `fire2-worker` ; `--orchestrator` et `--worker-token` y sont facultatifs. `fire2 worker join` (tâche 16.15) les écrit et démarre le service.",
             "Unité : mêmes `After=` et `Requires=` que celle d'Ansible, plus `tailscaled.service` dans `After=` et `Wants=`. Sans `WORKER_ADVERTISED_HOST`, le worker lit l'IP Tailscale au démarrage (`cmd/worker/main.go:51-58`) et `CheckBind` refuse une adresse vide. Non mesuré ici : le temps de démarrage de `tailscaled`."
           ]
         },
@@ -612,7 +619,7 @@
           "points": [
             "Champs : `path`, `kind` (`file`, `link` ou `unit`), `sha256` (fichiers et unités) et `already-existed`.",
             "`already-existed` : booléen, `true` pour ce qui préexistait ; la valeur est conservée au second passage.",
-            "Rôle worker : au moins 6 entrées, soit `worker`, `fire2-shim`, `fire2`, `worker.env`, le lien `/usr/local/bin/fire2` et l'unité.",
+            "Rôle worker : au moins 7 entrées, soit `worker`, `fire2-shim`, `fire2`, `worker.env`, le lien `/usr/local/bin/fire2`, l'unité et `99-fire2.conf`.",
             "Usage : la désinstallation en option (tâche 11.11) ne retirera que ces entrées ; sans elle, c'est la liste de ce qu'il faut enlever à la main."
           ]
         }
@@ -836,7 +843,7 @@
         {
           "fais": "Crée `deploy/.env.example`, puis déplace le `docker-compose.yml` de la racine en `deploy/compose.dev.yaml` sans le supprimer.",
           "points": [
-            "`.env.example` : `POSTGRESQL_VERSION` (la version majeure que tu testes), `POSTGRES_PASSWORD` et `FIRE2_CONTROL_SEED` vides, `FIRE2_API_PORT`, `FIRE2_GRPC_PORT`, `FIRE2_PG_PORT`.",
+            "`.env.example` : `POSTGRESQL_VERSION` (la version majeure que tu testes), `POSTGRES_PASSWORD` et `FIRE2_CONTROL_SEED` vides, `FIRE2_API_PORT=8081`, `FIRE2_GRPC_PORT=7001`, `FIRE2_PG_PORT=5432` (les ports que le doctor de 11.4 et les preuves de 11.9 à 11.13 attendent).",
             "Ancien fichier : il sert la base `temporal:temporal@localhost/temporal` (`internal/app/config.go:75`) que `make sandbox-up` et tout le banc des étapes 8 à 10 utilisent.",
             "Développement : garde `POSTGRESQL_VERSION` défini dans ton `.env` et fais pointer `make sandbox-up` (`make/sandbox.mk:28-29`) vers `deploy/compose.dev.yaml`.",
             "Production : `deploy/compose.yaml` vit à côté, avec un autre nom de projet et son propre volume."
@@ -959,7 +966,15 @@
             "Second passage : il garde les valeurs existantes. Une nouvelle graine invaliderait le jeton, un nouveau mot de passe contredirait celui que le volume Postgres a gardé."
           ]
         },
-        "Installe `dbmate` à somme épinglée (`deploy/pins.env`), copie `deploy/compose.yaml`, `Dockerfile.api` et `bin/api` dans `/opt/fire2/deploy`, puis lance `docker compose up -d --wait postgres`, `dbmate --migrations-dir … --no-dump-schema up` (sans cette option, `dbmate` appelle `pg_dump`, absent d'une machine vierge), `docker compose up -d --wait api`, et seulement ensuite la partie worker. En racine factice, `docker` et `dbmate` sont remplacés par l'enregistreur.",
+        {
+          "fais": "Installe `dbmate` à somme épinglée (`deploy/pins.env`), copie `deploy/compose.yaml`, `Dockerfile.api` et `bin/api` dans `/opt/fire2/deploy`, puis lance la pile dans l'ordre.",
+          "points": [
+            "Ordre : `docker compose up -d --wait postgres`, `dbmate --migrations-dir … --no-dump-schema up`, `docker compose up -d --wait api`, et seulement ensuite la partie worker.",
+            "`--no-dump-schema` : sans cette option, `dbmate` appelle `pg_dump`, absent d'une machine vierge.",
+            "En racine factice, `docker` et `dbmate` sont remplacés par l'enregistreur.",
+            "`--offline DIR` doit aussi fournir `dbmate` : complète `test/install/fausses-entrees.sh` pour qu'il crée un `dbmate` factice et sa somme dans le `pins.env` de `DIR`, vérifiés comme le reste."
+          ]
+        },
         {
           "fais": "Complète `fire2.env` avec les variables de `deploy/.env.example` et lance chaque `docker compose` avec `--env-file /etc/fire2/fire2.env`.",
           "points": [
@@ -1220,7 +1235,7 @@
             "Pool : pool `fire2-pool`, périphériques loop (`losetup -d`), puis tout `/var/lib/fire2/thinpool`. Une fois le pool détruit, les `base-*.env` et les liens de checkpoint n'ont plus de sens.",
             "Réseau : tables nft `inet fire2_guard` et `ip fire2_nat` (`nft delete table`), puis ancres `/run/netns/fire2-*`.",
             "Unités : `disable`, suppression du fichier, `daemon-reload`, jamais `stop` pour le pool.",
-            "Fichiers : `/opt/fire2`, `/usr/local/bin/fire2`, `/srv/jailer` (il porte aussi les fichiers de pause, tâche 13.5), cgroup `fire2`, Firecracker et jailer, `dbmate`.",
+            "Fichiers : `/opt/fire2`, `/usr/local/bin/fire2`, `/srv/jailer` (le jail ne garde les fichiers de pause que le temps de la capture, tâche 13.5 ; ceux qu'on garde sont dans le dossier des sandboxes, sous `/opt/fire2`), cgroup `fire2`, Firecracker et jailer, `dbmate`.",
             "Images Docker que l'installateur a tirées ou construites : `docker image rm`."
           ]
         },
@@ -1228,7 +1243,7 @@
           "fais": "Ne retire que les entrées du manifeste, en vérifiant à chaque fois que le fichier est encore celui qu'on a posé (somme).",
           "points": [
             "Exception : l'état que le worker crée lui-même (tables nft, ancres `/run/netns/fire2-*`, dossier du pool), que `--force` retire après `-reap-all`.",
-            "Dossier : il ne part que s'il est vide.",
+            "Dossier : il ne part que s'il est vide. Après le retrait des entrées, remonte les parents devenus vides (`/var/lib/fire2`, `/opt/fire2/firecracker/…`) ; le dossier des sandboxes, vidé par `-reap-all`, part avec l'état du worker.",
             "`ip_forward` : `/etc/sysctl.d/99-fire2.conf` part avec le manifeste, mais `uninstall` ne remet pas `ip_forward` à sa valeur d'avant (aucun pas ne la note) ; il retombe au redémarrage.",
             "`FIRE2_SNAPSHOT_STORE=dir:<chemin>` (étape 20) : ce dossier est choisi par l'opérateur et absent du manifeste, il reste.",
             "Manifeste : l'objet `{\"entries\":[…]}` de la tâche 11.6 ; il est réécrit avec les seules entrées gardées et ne disparaît que quand il est vide."

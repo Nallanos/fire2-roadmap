@@ -373,7 +373,7 @@
           "points": [
             "`has_sandboxes` : compte les lignes `sandboxes` qui référencent le worker, quel que soit leur statut, et répond `{\"error\":\"has_sandboxes\",\"count\":N}` en 409.",
             "`has_snapshots` : même compte sur les lignes `snapshots` (tâche 12.6), quel que soit leur état, et répond `{\"error\":\"has_snapshots\",\"count\":N}` en 409.",
-            "Raison du compte des snapshots : le seul exemplaire d'un checkpoint est sur cette machine, et sans ce compte la ligne `worker` disparaît sous des snapshots `ready` dont un `from` échouerait. Une clé étrangère de 12.6 donnerait un 500 : non vérifié ici.",
+            "Raison du compte des snapshots : le seul exemplaire d'un checkpoint est sur cette machine, et sans ce compte la ligne `worker` disparaît sous des snapshots `ready` dont un `from` échouerait. 12.6 ne met pas de clé étrangère sur `snapshots.worker_id` : ce compte est la seule garde.",
             "`still_heartbeating` : refus d'un worker dont l'état n'est pas `inactive`.",
             "403 si `authedByAPIKey(ctx)` est vrai, même garde que `POST /api/workers/tokens`.",
             "Un `DELETE` refusé tant que des nettoyages tournent est normal : le job de nettoyage efface `worker_id` même à sa dernière tentative (`cleanup_sandbox_worker.go:62`, `ClearWorker`), donc le refus tombe de lui-même. Un `failed` qui garde son `worker_id` n'a pas été trouvé dans le code, non essayé ici."
@@ -1563,8 +1563,8 @@
       "preuve": {
         "avant": [
           "Les tâches 16.1, 16.6 et 16.14 sont déployées sur ton orchestrateur d'essai, qui tourne avec la version de cette tâche (elle ajoute `orchestrator_grpc_addr` à `enroll`).",
-          "`FIRE2_HOTE_2` est une seconde machine KVM, jointe par ssh, sans aucune ligne dans `GET /api/workers`. `fire2 install --role worker --no-start --orchestrator <hôte:port> --worker-token <valeur d'attente>` y a tout posé et laissé `fire2-worker` arrêté (11.6 exige ces deux options, et `join` réécrit les deux lignes).",
-          "`--no-start` est une option que cette tâche suppose pour 11.6 et 11.7 : ajoute-la si elle manque. Déclare la machine une fois avec `FIRE2_HOTE=<cette machine> f2 essai`.",
+          "`FIRE2_HOTE_2` est une seconde machine KVM, jointe par ssh, sans aucune ligne dans `GET /api/workers`. `fire2 install --role worker --no-start --orchestrator <hôte:port> --worker-token <valeur d'attente>` y a tout posé et laissé `fire2-worker` arrêté (`--no-start` les rend facultatives ; on les donne ici pour que le service posé soit complet, `join` réécrit les deux lignes).",
+          "`--no-start` est l'option de 11.6 ; si elle manque encore, finis 11.6 d'abord. Déclare la machine une fois avec `FIRE2_HOTE=<cette machine> f2 essai`.",
           "Ne lance jamais `join` sur la machine de ton worker d'essai (`FIRE2_HOTE`) : il réécrit `WORKER_ID`, `WORKER_TOKEN` et `ORCHESTRATOR_GRPC_ADDR` dans `/opt/fire2/worker.env` de la machine où il tourne, et la tâche 16.6 refuse un jeton pour un nom déjà inscrit.",
           "Exporte `FIRE2_API_VU_DU_WORKER` : `hôte:port` de l'API tel que la machine du worker le voit (`localhost:8081` ne marche pas depuis une autre machine ; `f2.sh` ne le connaît pas).",
           "Dans `~/fire2-api-essai.sh` (étape 1.7), remplace la ligne `ORCHESTRATOR_GRPC_BIND_HOST=127.0.0.1` par l'adresse tailnet de l'orchestrateur d'essai, puis relance-le. Une exportation dans le terminal ne suffit pas : la valeur écrite devant la commande dans le script l'écrase, et l'enrôlement rendrait `orchestrator_grpc_addr=127.0.0.1:7001` (ou rien).",

@@ -280,8 +280,8 @@
       "but": "Le worker d'essai importe `dev.ext4` comme volume de base : une sandbox y trouve ses outils, voit un disque de plus de 7 Gio, et le pool ne consomme que ce que l'image contient vraiment.",
       "pourquoi": "`BASE_SECTORS` vient de la taille du fichier importé (`fire2-thinpool-import-base:32`) et rien ne redimensionne ensuite : le disque de la VM a la taille de l'image. Reste à voir que la VM le voit, que l'import ne remplit pas le pool de 20 Gio avec des zéros, et que les outils tournent dans la VM, pas seulement dans le fichier.",
       "pas": [
-        "Copie `dist/images/dev.ext4` sur la machine du worker d'essai dans `/opt/fire2/firecracker/images/rootfs.ext4` (par Ansible avec `FIRECRACKER_ROOTFS_URL` et `FIRECRACKER_ROOTFS_SHA256`, ou à la main).",
-        "Lance `/usr/local/sbin/fire2-thinpool-import-base` : il répond `imported` ; relancé, il répond `unchanged`.",
+        "Note `f2h 'dmsetup status fire2-pool'`, puis change dans `~/fire2-essai.sh` (1.8) la valeur par défaut de `ROOTFS` en `dist/images/dev.ext4` et lance-le : il pose l'image dev comme `rootfs.ext4` du worker d'essai et l'importe dans le pool.",
+        "Vérifie l'import : `f2h /usr/local/sbin/fire2-thinpool-import-base` répond `unchanged`, car le rôle vient de le faire.",
         "Lis `dmsetup status fire2-pool` avant et après l'import : le champ des blocs de données utilisés (`utilisés/total`, blocs de 64 Kio) dit ce que l'import a consommé.",
         "Crée une sandbox, lance la boucle d'outils et `df` dedans ; si un outil manque alors que `check-image.sh` le voyait (PATH, lien cassé, bibliothèque), corrige la recette de 9.2.",
         "Teste la limite du disque avec `fallocate` : sur ext4 il réserve des blocs sans les écrire, donc le pool ne bouge pas (non vérifié ici : `fallocate` dans l'image, il vient de `util-linux`).",
@@ -321,7 +321,7 @@
       "apres": "Une sandbox démarre sur l'image dev avec ses outils et un disque de 8 Gio, et le pool n'a payé que le contenu de l'image.",
       "preuve": {
         "commandes": "id=$(f2 new)\necho \"== outils dans la VM\"\nf2 run \"$id\" 'for t in git curl node npm python3 pip3 cc make rg jq gh; do command -v $t >/dev/null && echo \"outil_ok=$t\" || echo \"outil_absent=$t\"; done'\necho \"== disque vu par la VM\"\nf2 run \"$id\" 'df -BM --output=size,avail / | tail -n 1 | tr -d M | { read s a; echo \"disque_mib=$s libre_mib=$a\"; }'\necho \"== limite du disque\"\nf2 run \"$id\" 'l=$(df -BM --output=avail / | tail -n 1 | tr -dc 0-9); fallocate -l $((l-512))M /home/user/dans_la_limite && echo \"alloue_dans_la_limite=oui\"; fallocate -l $((l+1024))M /home/user/hors_limite 2>&1 | grep -qi \"no space\" && echo \"hors_limite_refuse=oui\"; rm -f /home/user/dans_la_limite /home/user/hors_limite'\necho \"== pool\"\nf2h 'dmsetup status fire2-pool'\necho \"== import répété\"\nf2h '/usr/local/sbin/fire2-thinpool-import-base'\nf2 clean",
-        "avant": "Le worker d'essai tourne, `f2h` marche, et `dist/images/dev.ext4` est copié dans `/opt/fire2/firecracker/images/rootfs.ext4` puis importé. Les sandboxes de ce worker démarrent sur cette image. Le pool est neuf, sans autre sandbox : lis `dmsetup status fire2-pool` juste avant l'import, les bornes du contrôle du pool valent pour cet état.",
+        "avant": "Le worker d'essai tourne, `f2h` marche, et `~/fire2-essai.sh` a posé et importé `dist/images/dev.ext4` (pas 1) : les sandboxes de ce worker démarrent sur cette image. Le pool est neuf, sans autre sandbox : lis `dmsetup status fire2-pool` juste avant l'import, les bornes du contrôle du pool valent pour cet état.",
         "attendu": "Les 11 outils répondent dans la VM, `df` voit au moins 7 Gio, `fallocate` accepte ce qui tient et refuse ce qui dépasse, le pool a consommé bien moins que 8 Gio, et un second import répond `unchanged`.",
         "controles": [
           {
@@ -383,8 +383,8 @@
       "pourquoi": "Le pool ne connaît qu'une base : `loadBase` lit un seul `base.env` (`internal/packages/thin/pool.go:80`) et `CreateVolume` n'a pas de paramètre d'image. Le champ `image` de l'API ne peut rien choisir tant que le pool ne sait pas en garder deux.",
       "pas": [
         "Écris d'abord trois tests rouges dans `internal/packages/thin/pool_test.go`, sur le modèle de `TestLoadPoolAndBase` : `TestLoadBaseByName` (lit `base-dev.env` et `base-minimal.env`, refuse `../x`, le vide et les majuscules), `TestImagesListsTheImported` (la liste triée des noms importés) et `TestCreateVolumeUnknownImage` (`errors.Is(err, ErrUnknownImage)` ; `loadBase` passe avant l'ouverture du contrôleur device-mapper, donc pas besoin de root).",
-        "Change le code : `loadBase(image)`, `Images()`, `ErrUnknownImage`, `CreateVolume(sandboxID, image)` avec une regex de nom comme `validSandboxID`.",
-        "Suis les appelants : `vm.go:309` passe une nouvelle constante `DefaultImage = \"dev\"` de `sandboxmgr` (la tâche 9.8 la garde comme repli quand le champ est vide), `pool_test.go:121` et `:140` et `jailer_e2e_test.go:603` passent `\"dev\"`.",
+        "Change le code : `loadBase(image)`, `Images()`, `ErrUnknownImage`, `CreateVolume(sandboxID, image)` avec une regex de nom comme `validSandboxID`, mais en minuscules seulement (`^[a-z0-9][a-z0-9_-]{0,31}$`).",
+        "Suis les appelants : `vm.go:309` passe une nouvelle constante `DefaultImage = \"dev\"` de `sandboxmgr` (la tâche 9.8 la garde comme repli quand le champ est vide), `pool_test.go:121` et `:140` et `jailer_e2e_test.go:603` passent `\"dev\"`. `TestLoadPoolAndBase` (`pool_test.go:36-50`) appelle `loadBase()` : passe-lui `dev` et écris `base-dev.env`.",
         "Si `TestPoolCreateRemove` (`pool_test.go:109`, qui lit un vrai pool par `FIRE2_TEST_THINPOOL_CONF`) a un `base.env` dans son modèle de configuration, écris `base-dev.env` à la place. Sans cette variable le test est sauté, et la preuve ne l'exige pas."
       ],
       "ou": [
@@ -481,16 +481,22 @@
         "Au premier import nommé, renomme l'ancien `base.env` en `base-dev.env` si celui-ci n'existe pas encore : la tâche 9.4 y a mis l'image dev, et les volumes déjà créés gardent leur base.",
         "Côté Ansible, remplace `firecracker_rootfs_url` par une liste `firecracker_images` (`name`, `url`, `sha256`, le sha256 est obligatoire) qui télécharge `NOM.ext4` et appelle le script pour chaque image.",
         {
-          "fais": "Reconstruis `minimal` avec le même agent que `dev`, copie les deux images sur le worker d'essai, installe le script d'import à jour, puis importe les deux.",
+          "fais": "Reconstruis `minimal` avec le même agent que `dev`.",
           "points": [
             "Commandes : `make agent`, puis `make rootfs ROOTFS_BASE=<ta base>` et `make image NAME=dev` dans la foulée, sur le même `dist/agent`.",
-            "Pourquoi le même agent : sinon `minimal` garde l'agent de la dernière reconstruction de `make rootfs` et n'annonce ni `file.read`, `file.write`, `file.list`, `exec.secrets` ni `port.tunnel`. Une sandbox `minimal` rendrait alors un 400 sur les fichiers au lieu de les servir.",
-            "Copie de `minimal` : `dist/rootfs.ext4` vers `/opt/fire2/firecracker/images/minimal.ext4`.",
-            "Copie de `dev` : `dist/images/dev.ext4` vers `/opt/fire2/firecracker/images/dev.ext4`."
+            "Pourquoi le même agent : sinon `minimal` garde l'agent de la dernière reconstruction de `make rootfs` et n'annonce pas les capacités ajoutées depuis (`process.*` de l'étape 8). Les étapes 10 et 18 en ajouteront d'autres : reconstruis alors `minimal` et `dev`."
           ]
         },
-        "Mets à jour `~/fire2-essai.sh` (1.8) : retire `-e firecracker_kernel_url`, `-e firecracker_rootfs_url` et les deux `-e firecracker_*_sha256`, qui n'ont plus d'effet, et passe `-e @images-essai.json` (la liste `firecracker_images` avec `name`, `url`, `sha256` de chaque image ; le serveur d'images de 1.8 doit tourner, ou les sha256 doivent correspondre aux fichiers déjà posés).",
-        "Déploie le worker de 9.5 seulement après ces imports : sans `base-dev.env`, il refuse toute création."
+        {
+          "fais": "Mets à jour `~/fire2-essai.sh` (1.8) pour qu'il pose les deux images et écrive leur liste.",
+          "points": [
+            "Fichiers : à la place de `ROOTFS`, il pose `dist/rootfs.ext4` en `minimal.ext4` et `dist/images/dev.ext4` en `dev.ext4`, par la même copie que le noyau.",
+            "`images-essai.json` : il l'écrit à chaque lancement, avec `sha256sum`. C'est la liste `firecracker_images` : `name`, `url` (toujours une adresse morte) et `sha256` de chaque image.",
+            "Variables : `-e @images-essai.json` remplace `-e firecracker_rootfs_url` et `-e firecracker_rootfs_sha256`. Garde les deux `-e firecracker_kernel_*`.",
+            "La règle de 1.8 tient toujours : une image reconstruite, dans la suite, se pose en relançant ce script."
+          ]
+        },
+        "Lance `~/fire2-essai.sh` : le rôle installe le script d'import, importe les deux images, puis seulement après redémarre le worker de 9.5, qui refuse toute création sans `base-dev.env`."
       ],
       "ou": [
         {
@@ -524,7 +530,7 @@
       "apres": "Le pool du worker d'essai garde `minimal` et `dev`, chacune avec son ID de base.",
       "preuve": {
         "commandes": "f2h 'd=/var/lib/fire2/thinpool; for n in minimal dev; do /usr/local/sbin/fire2-thinpool-import-base $n /opt/fire2/firecracker/images/$n.ext4; done; n=$(ls $d | grep -c \"^base-.*\\.env$\"); u=$(cat $d/base-*.env | grep -h BASE_THIN_ID | sort -u | wc -l); echo \"images_dans_le_pool=$n\"; [ \"$n\" = \"$u\" ] && echo \"ids_distincts=oui\"'",
-        "avant": "Sur le worker d'essai, `/opt/fire2/firecracker/images/` contient `minimal.ext4` (copie de `dist/rootfs.ext4`) et `dev.ext4` (copie de `dist/images/dev.ext4`), et le script d'import à jour est installé dans `/usr/local/sbin`.",
+        "avant": "`~/fire2-essai.sh` a posé `minimal.ext4` et `dev.ext4` dans `/opt/fire2/firecracker/images/` et installé le script d'import à jour dans `/usr/local/sbin`.",
         "attendu": "Chaque import répond `imported`, ou `unchanged` si `dev` est déjà l'image de 9.4. Le pool garde ensuite deux fichiers `base-*.env` avec deux IDs de base différents.",
         "controles": [
           {
@@ -1316,8 +1322,9 @@
           "fais": "Prépare le worker d'essai : réseau de l'étape 7, image dev importée, budget d'au moins 2 vCPU et 1472 Mio de mémoire.",
           "points": [
             "1472 Mio = 1024 plus 64 de marge plus 384 de réserve.",
-            "Budget : celui de la machine (`MemTotal` et nombre de cœurs), ou `WORKER_CPU_BUDGET` et `WORKER_MEM_BUDGET` de `worker.env`.",
-            "Retire `WORKER_MAX_SANDBOXES` de `worker.env` s'il y est : il plafonne le nombre de sandboxes.",
+            "Budget : celui de la machine (`MemTotal` et nombre de cœurs), ou `-e worker_cpu_budget=2 -e worker_mem_budget=1472` dans `~/fire2-essai.sh` (Ansible réécrit `worker.env` à chaque déploiement).",
+            "`WORKER_MAX_SANDBOXES` : il plafonne le nombre de sandboxes et n'est pas dans le modèle `worker.env.j2` ; ne l'ajoute pas.",
+            "Redéploie le worker par `~/fire2-essai.sh` (1.8) et relance l'API d'essai : ils doivent porter le code de 9.10 à 9.13, sinon la création de 2 vCPU et 1 Gio rend un 400.",
             "Fais `export F2_DELAI=230` pour que `f2 run` attende une commande longue (plafond d'exec de 4 minutes, `client.go:82`)."
           ]
         },

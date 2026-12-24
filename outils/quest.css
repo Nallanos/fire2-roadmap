@@ -134,6 +134,7 @@ textarea::placeholder, input::placeholder { color: #8fb0ab; opacity: 1; }
 .carte p { margin-top: 6px; }
 .points { padding-left: 18px; margin-top: 8px; }
 
+.fiche { overflow-wrap: anywhere; }
 .fiche > * + * { margin-top: 13px; }
 .fiche > h3 { margin-top: 26px; margin-bottom: -4px; }
 .meta { display: flex; flex-wrap: wrap; gap: 2px 16px; margin-top: 6px; color: var(--doux); font-size: .92rem; }

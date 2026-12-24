@@ -693,7 +693,8 @@
             "Réécriture : `Host` devient `preview.HostLabel(49983, uuid)` plus le domaine ; `X-Fire2-Preview` vaut `preview.Mint([]byte(secret), uuid, 49983, time.Now().Add(10*time.Minute))`, posé à chaque requête. Le jeton d'aperçu est lié au port 49983 ; un HMAC coûte peu, donc pas de cache à invalider.",
             "`ModifyResponse` : ne traduis un `404` ou un `409` que s'il n'est pas en `application/json`, comparé par préfixe (`envd` écrit `application/json; charset=utf-8`, `error.go:10`).",
             "Raison : `envd` rend toutes ses erreurs en JSON, alors que l'aperçu de 18.6 rend les siennes en texte brut (`http.Error`).",
-            "Flux : `FlushInterval: -1`, aucun délai de réponse."
+            "Flux : `FlushInterval: -1`, aucun délai de réponse.",
+            "Entrée interne : expose aussi une fonction qui relaie une requête vers une sandbox donnée, sans filtre de route ni jeton client. 21.9 s'en sert pour `/init` ; le handler HTTP du relais ne s'en sert jamais."
           ]
         },
         "Lis `FIRE2_E2B_PREVIEW_DOMAIN` et `FIRE2_E2B_PREVIEW_SECRET` dans `main.go` : mêmes valeurs que `PREVIEW_DOMAIN` et `PREVIEW_SECRET` de l'API (`18.5`). Refuse de démarrer si le secret a moins de 32 octets. Écris dans un commentaire la conséquence : l'adaptateur sait signer l'aperçu de n'importe quelle sandbox, donc il tourne sur la même machine de confiance que l'API, jamais exposé tel quel.",
@@ -783,10 +784,17 @@
       "but": "`rootfs/fetch-envd.sh` rend le binaire `envd` vérifié par sa somme, et l'image des sandboxes contient `envd` et un compte `user`.",
       "pourquoi": "Aujourd'hui l'image n'a pas `envd` : le relais de 21.7 répond « port is not open ». Un binaire téléchargé sans vérification de somme, dans une image que toutes les sandboxes partagent, ouvre une porte à tous. `/init` demandera le compte `user`, que l'étape 8 (tâche 8.12) crée à l'uid et au gid 1001 dans cette même recette.",
       "pas": [
-        "Écris `rootfs/fetch-envd.sh <dossier>` : il lit `rootfs/envd.lock` (ou le fichier de `ENVD_LOCK`), télécharge si le fichier `<dossier>/envd` manque (nom fixe, sans version), vérifie `sha256sum`, imprime son chemin sur la sortie standard (les messages sur l'erreur) et sort en erreur sans écraser un fichier présent dont la somme diffère du lock ; le message dit de le supprimer à la main pour passer à une autre version.",
+        {
+          "fais": "Écris `rootfs/fetch-envd.sh <dossier>` : il lit `rootfs/envd.lock` (ou le fichier de `ENVD_LOCK`) et rend le chemin du binaire `envd` vérifié.",
+          "points": [
+            "Dossier : il le crée s'il manque (`mkdir -p`) et télécharge seulement si `<dossier>/envd` manque (nom fixe, sans version).",
+            "Sortie : il vérifie `sha256sum` et imprime le chemin sur la sortie standard, les messages sur l'erreur.",
+            "Somme différente : il sort en erreur sans écraser le fichier présent ; le message dit de le supprimer à la main pour passer à une autre version."
+          ]
+        },
         "Dans `rootfs/install-agent.sh` (`l.85` : le motif `write` puis `set_inode_field`), ajoute un quatrième argument optionnel (9.3 l'appelle avec la base, l'agent et la sortie) qui copie `envd` dans `/usr/local/bin/envd`, mode `0755`, root. Ajoute une cible `envd` au `Makefile`, dont dépend `image` (9.3), et passe son fichier à `install-agent.sh` dans `rootfs/build-image.sh`.",
         "Vérifie que l'image a déjà le compte `user` : `getent passwd user` doit rendre l'uid 1001 et le home `/home/user`, et `/home/user` doit appartenir à ce compte (8.12 les crée dans `rootfs/install-agent.sh`). Ne recrée rien ; si le compte manque, c'est que 8.12 n'est pas déployée.",
-        "Reconstruis l'image (`make image NAME=dev`), copie `dist/images/dev.ext4` sur la machine d'essai et importe-la comme en 9.6 (`fire2-thinpool-import-base dev <fichier>`), puis lance la preuve : les sandboxes déjà créées gardent l'ancienne image."
+        "Reconstruis l'image (`make image NAME=dev`), lance `~/fire2-essai.sh` (1.8), qui la pose et l'importe, puis lance la preuve. Les sandboxes déjà créées gardent l'ancienne image."
       ],
       "ou": [
         {
@@ -876,7 +884,7 @@
         {
           "fais": "Dans `POST /v2/sandboxes`, après le `201` natif, lance `envd` par `POST /api/sandboxes/{uuid}/processes` avec la clé de l'appelant.",
           "points": [
-            "Corps : `id` `envd`, `user` `root`, arguments de 21.3 sans `-verbose`.",
+            "Corps : `id` `envd`, `user` `root`, `command` : `/usr/local/bin/envd` (posé par 21.8) suivi des arguments de 21.3 sans `-verbose`, soit `-isnotfc -no-cgroups -port 49983`.",
             "`timeout_s` et `log_max` négatifs : sans échéance ni plafond de journal. Sinon l'agent tue `envd` au bout de 3600 s (8.3) ou à 16 Mio de journal (`FIRE2_AGENT_LOG_MAX`, 8.4).",
             "`409` : `envd` tourne déjà, continue.",
             "Agent redémarré : sa table est vide alors qu'`envd` vit encore (8.5). Le `POST` rend `201`, le second `envd` sort faute de pouvoir prendre le port 49983, et le premier reste en service (non vérifié ici)."
@@ -895,7 +903,7 @@
           "fais": "Compare `X-Envd-Version` à `EnvdVersion`. Si l'un des deux appels échoue, fais un `DELETE` natif puis rends `502`.",
           "points": [
             "Fais la même chose dans `connect`, où le lancement d'`envd` rend `409` puisque le processus existe déjà.",
-            "`connect` : si `/init` rend « port is not open » sur une sandbox `running`, `envd` est mort (crash, ou redémarrage de l'agent). Relance-le par le même `POST …/processes`, puis refais `/init`."
+            "`connect` : si `/init` rend « port is not open » sur une sandbox `running`, `envd` est mort (crash du processus, ou VM redémarrée). Relance-le par le même `POST …/processes`, puis refais `/init`."
           ]
         },
         "Écris `test/e2bsdk/bonjour.mjs` (le vrai SDK) : `Sandbox.create()`, `commands.run('echo hello')`, puis `kill()` dans un `finally`. Il imprime `stdout=` (la sortie rendue) et `code_ok=` (le code de sortie).",
@@ -963,7 +971,7 @@
       "but": "Le vrai SDK lance des commandes dans une sandbox fire2 : sortie, code de sortie, utilisateur `user`, commande de plus de 60 s et délai court ; le temps de la première commande est mesuré.",
       "pourquoi": "`commands.run` envoie `Connect-Timeout-Ms: 60000` : une commande longue est un piège qu'un `echo` ne montre pas. Et sans `defaultUser` correct dans `/init`, les commandes tournent en `root` alors que le SDK suppose `/home/user`.",
       "pas": [
-        "Écris `test/e2bsdk/commande.mjs` (le vrai SDK) : `commands.run('echo hello')` ; une commande qui écrit sur l'erreur et sort avec `3` (`CommandExitError`) ; `whoami` et `pwd` ; `sleep 70 && echo fin` avec `timeoutMs: 0` ; `sleep 30` avec `timeoutMs: 5000`, qui doit lever une erreur en moins de 20 s. Il mesure aussi le temps entre l'appel à `Sandbox.create()` et la fin de la première commande.",
+        "Écris `test/e2bsdk/commande.mjs` (le vrai SDK) : `commands.run('echo hello')` ; `echo err >&2; exit 3` (`CommandExitError`) ; `whoami` et `pwd` ; `sleep 70 && echo fin` avec `timeoutMs: 0` ; `sleep 30` avec `timeoutMs: 5000`, qui doit lever une erreur en moins de 20 s. Il mesure aussi le temps entre l'appel à `Sandbox.create()` et la fin de la première commande.",
         "Il imprime, calculées d'après ce que le SDK a rendu : `stdout=`, `code_ok=`, `code_echec=` et `stderr_echec=` (lus dans le `CommandExitError`), `utilisateur=` et `dossier=` (sorties de `whoami` et `pwd`), `longue_70s=fin` si la commande de 70 s rend `fin`, `timeout_court=erreur` si celle de 5 s lève une erreur en moins de 20 s, et `premiere_commande_ms=`. Il tue sa sandbox dans un `finally`.",
         "Réponds d'abord à la prédiction, puis lance la preuve. Elle dure un peu plus d'une minute et demie à cause de la commande de 70 s."
       ],
@@ -1126,12 +1134,12 @@
           "fais": "Écris `test/e2bsdk/conformance_test.go` (tag `e2bsdk`, paquet `e2bsdk`) : il monte tout en local, lance `suite.mjs` de 21.11 et crée un sous-test par ligne (`t.Run`).",
           "points": [
             "`envd` local : binaire `FIRE2_ENVD_BIN`, arguments `-isnotfc -no-cgroups -port 49983`, sous `sudo -n -E` sauf si le test est déjà root. `envd` pose les groupes de l'utilisateur sur chaque processus (`spawn_unix.go:50`), ce que Linux refuse sans root.",
-            "Fausse API native en `httptest` : création, liste, lecture, suppression, `timeout` et `processes` répondent comme l'étape 8, sans rien lancer. La création rend toujours le même UUID.",
+            "Fausse API native en `httptest` : création, liste, lecture, suppression, `timeout` et `processes` répondent comme l'étape 8, sans rien lancer, et rendent `401` pour toute clé autre que celle du test. La création rend toujours le même UUID.",
             "Un seul UUID pour les douze cas : un seul `envd` les sert, avec un seul jeton d'accès (HMAC de l'identifiant). Sans MMDS (`-isnotfc`), il accepte un premier `/init`, puis refuse en `401` tout autre jeton (`validateInitAccessToken`, `init.go:49`) : un UUID neuf par cas ferait échouer le deuxième.",
             "Relais : le vrai `preview.NewHandler(cfg, resolver, dialer, next)` de 18.6, avec un faux `Resolver` et un `Dialer` qui ouvre `127.0.0.1:49983`. Puis l'adaptateur, en mémoire.",
             "Réglages de l'adaptateur : `FIRE2_E2B_DEFAULT_USER` égal à `user.Current()`, `FIRE2_E2B_DEFAULT_WORKDIR` égal à un `t.TempDir()`. Le `/home/user` de la VM n'existe pas sur un runner, et `envd` y ferait un `chdir` (`handler.go:218`).",
             "Exécution : `node test/e2bsdk/suite.mjs` avec `FIRE2_E2B_EXPECT_USER` égal au même utilisateur. Le test échoue sur chaque `pas ok` et sur moins de douze cas.",
-            "Le test saute avec `t.Skip` quand `FIRE2_ENVD_BIN` est vide : la CI le fournit."
+            "Le test saute avec `t.Skip` quand `FIRE2_ENVD_BIN` est vide : la CI le fournit (21.13)."
           ]
         },
         "Écris `TestSDKPinned` dans `test/e2bsdk/epingle_test.go` (le fichier de `TestPythonPinned` en 21.14 ; crée-le s'il n'existe pas encore) : la dépendance `e2b` de `test/e2bsdk/package.json` n'a ni `^` ni `~`, et le lockfile dit `2.68.0`. L'épinglage de `requirements.txt` est testé en 21.14.",
@@ -1224,7 +1232,15 @@
       "pourquoi": "Une suite que personne ne lance ne protège rien, et une suite qui ne devient jamais rouge ne prouve rien : la contre-épreuve montre qu'elle voit une vraie casse.",
       "pas": [
         "Écris `test/e2bsdk/README.md` : comment monter la version du SDK (changer l'épingle, relancer le test, lire le CHANGELOG) ; 21.14 le recopie dans `docs/E2B.md`.",
-        "Dans `.github/workflows/ci.yml` (étape 1), ajoute un job `e2b-sdk` : `actions/setup-go`, `actions/setup-node` avec `node-version: 22.19` au moins (le SDK l'exige), un cache de `~/.cache/fire2/envd` indexé sur `hashFiles('rootfs/envd.lock')`, `npm ci --prefix test/e2bsdk`, `rootfs/fetch-envd.sh`, puis `go test -tags e2bsdk -count=1 -v ./test/e2bsdk/`. Les runners GitHub ont `sudo` sans mot de passe. Ne rends pas le job obligatoire avant dix passages verts de suite.",
+        {
+          "fais": "Dans `.github/workflows/ci.yml` (étape 1), ajoute un job `e2b-sdk` qui lance `TestSDKConformance`.",
+          "points": [
+            "Préparation : `actions/setup-go`, `actions/setup-node` avec `node-version: 22.19` au moins (le SDK l'exige), un cache de `~/.cache/fire2/envd` indexé sur `hashFiles('rootfs/envd.lock')`, puis `npm ci --prefix test/e2bsdk`.",
+            "Test : `E=$(rootfs/fetch-envd.sh \"$HOME/.cache/fire2/envd\")`, puis `FIRE2_ENVD_BIN=\"$E\" go test -tags e2bsdk -count=1 -v ./test/e2bsdk/`. Le job échoue si la sortie de `go test` contient `--- SKIP`.",
+            "Les runners GitHub ont `sudo` sans mot de passe.",
+            "Ne rends pas le job obligatoire avant dix passages verts de suite."
+          ]
+        },
         "Contre-épreuve : dans `server.go`, retire `envdAccessToken` de la réponse de création, relance le test (plusieurs cas doivent passer au rouge), puis remets-le. Refais avec `x-next-token` renommé. La preuve en fait la première moitié toute seule.",
         "Commite tout, puis lance la preuve : elle modifie un fichier un instant et le restaure."
       ],
@@ -1296,7 +1312,8 @@
             "Champs de création refusés en 21.5, aussi `not supported` : `metadata`, `volumeMounts`, `network`, `iam`, `mcp`, `autoPause`, `autoResume`.",
             "`cpuCount` et `memoryMB` sont listés avec leurs bornes.",
             "`TestCoverageDocIsCurrent` : la section de `docs/E2B.md` entre `<!-- coverage:start -->` et `<!-- coverage:end -->` égale la sortie de la sous-commande.",
-            "`TestEverySDKRouteIsCovered` : chaque ligne de `test/e2bsdk/routes.txt` est dans la table, ni `not supported` ni absente."
+            "`TestEverySDKRouteIsCovered` : chaque ligne de `test/e2bsdk/routes.txt` est dans la table, ni `not supported` ni absente.",
+            "`main.go` traite `coverage` avant d'appeler `ConfigFromEnv` : cette sous-commande ne lit aucune variable."
           ]
         },
         {

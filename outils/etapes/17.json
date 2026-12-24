@@ -917,7 +917,7 @@
           "points": [
             "Noms exacts, lus par la preuve : `unauthenticated` (401), `invalid_request` (400) et `not_found` (404), tous non réessayables.",
             "Réessayables avec `Retry-After: 30` : `cluster_full` (503, `http.go:236`), `worker_unreachable` (503) et `worker_full` (503).",
-            "`snapshot_incompatible` : 503, non réessayable, sans `Retry-After`, car le refus dure jusqu'au retour du noyau d'origine (15.3 pas 4). 15.10 lui avait mis `Retry-After: 30` : retire-le.",
+            "`snapshot_incompatible` : 503, non réessayable, sans `Retry-After`, car le refus dure jusqu'au retour du noyau d'origine (15.3 pas 4). 15.10 ne lui en pose déjà pas : vérifie seulement que `writeError` n'en ajoute pas.",
             "`quota_exceeded` : 429, non réessayable, car il ne cède qu'après une suppression ou une expiration (3.4 si tu l'as faite). Autres exemples : `conflict` (409, non réessayable) et `internal` (500, non réessayable).",
             "Reprends les noms de 15.10 : ses trois refus (`worker_unreachable`, `worker_full`, `snapshot_incompatible`) rendent déjà `error_code` et `message` mais pas `retryable` : fais-les passer par `writeError`."
           ]
@@ -1356,7 +1356,7 @@
         {
           "fais": "Mets `iperf3` dans l'image `dev` et importe-la sur le worker d'essai.",
           "points": [
-            "Ajoute `iperf3` aux paquets de `rootfs/images/dev/Dockerfile` (9.2) et, si la recette lit `rootfs/tools.txt`, la ligne `iperf3 /usr/bin/iperf3`. Puis `make image NAME=dev` (9.3) et l'import comme en 9.6.",
+            "Ajoute `iperf3` aux paquets de `rootfs/images/dev/Dockerfile` (9.2) et la ligne `iperf3 /usr/bin/iperf3` dans `rootfs/images/dev/tools.txt` (9.1). Puis `make image NAME=dev` (9.3) et `~/fire2-essai.sh` (1.8).",
             "Serveur : sur une machine à toi qui a une adresse publique, de préférence dans le même réseau local que l'hôte (sinon le chiffre mesure le lien de l'hôte et sa gigue, pas fire2), lance `iperf3 -s -D` et ouvre le port 5201 en TCP.",
             "Une adresse privée ne marche pas : une sandbox `internet` refuse l'hôte, le tailnet et les plages privées (étape 7).",
             "`FIRE2_NET_TX_MBIT` (7.7, option, 100 par défaut) borne le débit : relève-le pour la mesure, ou note-le dans `docs/BENCH.md`.",

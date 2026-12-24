@@ -28,10 +28,10 @@
         "Supprime la sandbox et attends que `GET /api/sandboxes/{id}` rende un état terminal (`stopped`, `failed` ou `cleaned_up`) ou un 404, avec une borne de 60 s, avant l'essai suivant, pour que deux essais ne se chevauchent pas. Un essai raté (création refusée, 60 s sans exec) est compté dans `echecs`, jamais retiré des chiffres, et le programme sort avec un code non nul.",
         "Calcule p50 et p95 au rang le plus proche (indice `ceil(p * n) - 1` dans la série triée) et imprime `create_ms p50=… p95=… n=…` puis `exec_ms p50=… p95=… n=…`, en millisecondes entières. `n` est le nombre d'essais réussis. Imprime ensuite `premier_exec_503=N`, avec N le nombre d'essais, pas le nombre de réponses.",
         {
-          "fais": "Commite d'abord `cmd/fire2-bench`, puis lance-le sur ton worker d'essai et écris `docs/mesures/AAAA-MM-JJ-<7 premiers caractères du commit>.json`, que tu commites ensuite.",
+          "fais": "Commite d'abord `cmd/fire2-bench`, puis lance-le sur ton worker d'essai ; le programme écrit lui-même `docs/mesures/AAAA-MM-JJ-<7 premiers caractères du commit>.json`, que tu commites ensuite.",
           "points": [
             "`dirty` : calculé au démarrage, vrai si `git status --porcelain --untracked-files=no` n'est pas vide. Seuls les fichiers suivis comptent : `docs/mesures/` et tes fichiers locaux non suivis ne le rendent pas vrai. Il doit valoir `false`.",
-            "Clés : `date` (UTC), `commit` (`git rev-parse HEAD`), `dirty`, `echecs`, `premier_exec_503`, `machine`, `go`.",
+            "Clés : `date` (RFC 3339 en UTC, par exemple 2026-12-24T19:02:11Z), `commit` (`git rev-parse HEAD`), `dirty`, `echecs`, `premier_exec_503`, `machine`, `go`.",
             "Séries : pour `create_ms` et `exec_ms`, un objet `{p50, p95, n, brut}`.",
             "Suite : les étapes 14 et 17 étendront ce format."
           ]
@@ -421,17 +421,16 @@
             "Image perdue : repars de l'Ubuntu 24.04 de Firecracker avec systemd, non versionnée dans le dépôt."
           ]
         },
-        "Copie `dist/rootfs.ext4` dans le dossier d'images de ton worker d'essai (`FIRECRACKER_IMAGE_DIR`) sous un nom temporaire, puis `mv` dessus `rootfs.ext4`.",
-        "Sur cette machine, en root : `/usr/local/sbin/fire2-thinpool-import-base`. Il imprime `imported` quand le sha256 de l'image a changé, `unchanged` sinon. Les sandboxes déjà lancées gardent l'ancien agent : supprime tes sandboxes d'essai (`f2 clean`).",
+        "Pose-la sur ton worker d'essai avec `~/fire2-essai.sh` (1.8) : il copie `dist/rootfs.ext4` dans le dossier d'images, puis le rôle l'importe dans le pool et redéploie le worker, qui porte le plafond de sortie des tâches précédentes.",
+        "Vérifie l'import : `f2h /usr/local/sbin/fire2-thinpool-import-base` répond `unchanged`, car le rôle vient d'importer cette image (`imported` veut dire qu'il ne l'avait pas fait). Les sandboxes déjà lancées gardent l'ancien agent : supprime tes sandboxes d'essai (`f2 clean`).",
         {
-          "fais": "Relance l'API d'essai avec `bash ~/fire2-api-essai.sh`, puis redéploie le worker d'essai avec le script `~/fire2-essai.sh` de la tâche 1.8.",
+          "fais": "Relance l'API d'essai avec `bash ~/fire2-api-essai.sh` (1.7).",
           "points": [
             "API : le script (écrit en 1.7) lit `.env`, remplace l'API en cours et la reconstruit depuis ton clone. Elle tourne avec le code des tâches 2.2 à 2.4, et `curl -s localhost:8081/health` répond.",
-            "Worker : le plafond de sortie est dans le worker, pas dans la VM.",
             "Garde : tout se passe sur ta machine d'essai, ne lance ni `make ansible-deploy` ni une cible `*-prod`."
           ]
         },
-        "Crée une sandbox et lance la preuve. Si `ms` dépasse une minute, l'ancien agent tourne encore : revois le `imported` du pas 3."
+        "Crée une sandbox et lance la preuve. Si `ms` dépasse une minute, l'ancien agent tourne encore : revois les pas 1 à 3."
       ],
       "ou": [
         {
@@ -469,7 +468,7 @@
             "libelle": "la commande rend sa sortie et son code, vite",
             "motif": "^hi\\nexit=0\\nms=(\\d+)$",
             "max": 20000,
-            "aide": "Plus de 20 s : l'ancien agent tourne dans la VM. Vérifie que `fire2-thinpool-import-base` a dit `imported` et que la sandbox est neuve."
+            "aide": "`f2 run: sandbox unavailable` (un 503) : défaut corrigé par 2.7, relance la preuve. Plus de 20 s : l'ancien agent tourne. Relance `~/fire2-essai.sh` après `make rootfs`, puis crée une sandbox neuve."
           },
           {
             "libelle": "le processus de fond n'a pas été tué",

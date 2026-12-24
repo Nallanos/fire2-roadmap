@@ -229,7 +229,7 @@
     "8.2"
    ],
    "but": "`SignalProcess` envoie TERM, KILL, INT ou HUP au groupe du processus, et `timeout_s` tue le groupe à l'échéance. Après un kill, plus aucun membre du groupe ne vit.",
-   "pourquoi": "Aujourd'hui l'annulation ne vise que le processus direct : `npm run dev` lancé par `sh` laisse `node` vivant (aucun `Setpgid` dans `cmd/agent` ni dans `internal/packages/agent`). Un kill qui laisse `node` vivant garde le port 3000 occupé : le serveur relancé échoue.",
+   "pourquoi": "Depuis 2.4, `exec` tue le groupe à l'échéance, mais un processus de fond lancé par `exec` n'est ni suivi ni signalable après coup. `SignalProcess` et `timeout_s` doivent viser le groupe d'un processus que la table connaît. Un kill qui laisse `node` vivant garde le port 3000 occupé : le serveur relancé échoue.",
    "pas": [
     {
      "fais": "Écris `TestSignalKillsTheWholeGroup`, avec un helper `groupMembers(pgid)` qui lit `/proc/*/stat`, et vois-le échouer sans le code.",
@@ -343,7 +343,7 @@
     ]
    },
    "indices": [
-    "`internal/packages/agent/service.go` ligne 45 : rien ne pose `Setpgid` ; `man 2 kill` dit ce que fait un pid négatif.",
+    "`createCommandContext` (2.4) pose déjà `Setpgid` pour `exec` : lis-le avant d'écrire le tien, qui n'utilise pas `CommandContext` ; `man 2 kill` dit ce que fait un pid négatif.",
     "Un groupe de processus, un zombie qui répond encore à `kill(pid, 0)` : l'état `Z` de `/proc/<pid>/stat` est à ignorer dans ton helper.",
     "Dans `/proc/<pid>/stat`, le nom du programme est entre parenthèses et peut contenir des espaces : où commence le champ 5 (le pgrp) ?"
    ],
@@ -672,7 +672,7 @@
    "but": "Le worker expose `StartProcess`, `ListProcesses`, `SignalProcess` et `ReadProcessLog` en gRPC, les relaie à l'agent sans les interpréter, et refuse un agent trop ancien avec un message d'action.",
    "pourquoi": "Le worker n'a qu'un appel unaire `ExecInSandbox` (`worker.proto:15`) qui accumule toute la sortie. Tant que le worker ne relaie pas ces appels, aucun client ne peut lancer un processus de fond.",
    "pas": [
-    "Dans `proto/worker/v1/worker.proto`, ajoute les quatre appels. Chaque requête porte `sandbox_id` ; les champs reprennent ceux du proto de l'agent (même nom, même sens, `cursor` et `next` en octets ; `lost` et `exit_known` de 8.5 y compris). Lance `make proto`.",
+    "Dans `proto/worker/v1/worker.proto`, ajoute les quatre appels. Chaque requête porte `sandbox_id` ; les champs reprennent ceux du proto de l'agent (même nom, même sens, sauf `user`, que 8.12 fait traverser, et `open_stdin`, que 8.9 ajoute ; `cursor` et `next` en octets ; `lost` et `exit_known` de 8.5 y compris). Lance `make proto`.",
     "Dans `internal/packages/runtime/client.go`, sors l'ouverture de connexion de `Exec` dans une fonction commune (une connexion neuve par appel, comme aujourd'hui) et ajoute les quatre méthodes. `execTimeout` ne les concerne pas : la durée vient du contexte de l'appelant et, pour `ReadLog`, de `wait_ms`.",
     "Avant chaque appel `process.*`, appelle `GetInfo` de l'agent (mets le résultat en cache par client) : sans la capacité, rends `FailedPrecondition` avec un texte du genre `sandbox agent api_level 1 has no process.detach: rebuild the rootfs`, sans lancer rien. Test d'acceptation : `TestProcessCallsRefuseAnAgentWithoutTheCapability` avec un faux agent qui ne l'annonce pas, réponse en moins de 100 ms.",
     {
@@ -681,7 +681,7 @@
       "Une traite : si tu t'arrêtes entre l'interface et `FakeVMs`, `go vet -tags integration ./test/divergence/` ne compile plus.",
       "Couches : `vm` (`vm.go`), `Manager` (comme `Exec`, `manager.go:266`), `WorkerService` (`worker/sandbox.go:58`, la couche que le serveur gRPC du worker appelle par `s.service`), l'interface `SandboxManager` du worker et `FakeVMs` (`test/divergence/fakevms.go`).",
       "Faux écrits à la main : `sandboxManagerStub` de `worker/monitoring_test.go`, ceux de `worker/grpc_client_test.go` et ceux de `sandboxmgr/manager_test.go` reçoivent aussi les verbes ; le compilateur les liste.",
-      "`grpc_client.go` : chaque méthode commence par `checkSandboxID`.",
+      "`worker/grpc_client.go` : chaque méthode commence par `checkSandboxID`.",
       "`processError` : cette fonction garde les codes `InvalidArgument`, `NotFound`, `AlreadyExists`, `FailedPrecondition` et `ResourceExhausted` avec le message de l'agent. Tout le reste devient `Internal` sans détail."
      ]
     },
@@ -792,7 +792,7 @@
    "but": "L'API lance, liste, signale et lit un processus : `POST` et `GET /api/sandboxes/{id}/processes`, `GET .../{pid}/logs?cursor=N`, `POST .../{pid}/signal`. Une lecture par curseur rend la suite, sans doublon, même après une coupure du client.",
    "pourquoi": "L'unique route d'exec (`http.go:58`) rend une réponse JSON à la fin de la commande et tue la commande quand le client part (`http.go:580`). Sans routes de processus, aucun client HTTP ni outil MCP ne peut lancer un serveur de dev.",
    "pas": [
-    "Sors du handler `exec` (`http.go:510`) la partie commune : lire l'utilisateur, trouver la sandbox, vérifier qu'il est à lui et `running`, ouvrir le client du worker. Les routes de processus la réutilisent, et `exec` garde exactement son comportement.",
+    "Sors du handler `exec` (`http.go:510`) la partie commune : lire l'utilisateur, trouver la sandbox, vérifier qu'il est à lui et `running`, ouvrir le client du worker. Les routes de processus la réutilisent, et `exec` garde son comportement. Ajoute les quatre méthodes à `Client` de `internal/packages/orchestrator/grpc_client.go` (modèle : `Exec`, ligne 74) ; 8.10 y ajoute `FollowProcessLog`.",
     {
      "fais": "Ajoute les quatre routes ; `{pid}` dans l'URL est l'`id` du processus rendu à la création.",
      "points": [
@@ -824,14 +824,10 @@
      ]
     },
     {
-     "fais": "Reconstruis l'image avec `make rootfs ROOTFS_BASE=<ton ext4 de base>` (`Makefile:126`), importe-la dans le pool, relance les services d'essai et crée une nouvelle sandbox.",
+     "fais": "Reconstruis l'image avec `make rootfs ROOTFS_BASE=dist/base-tools.ext4` (4.7), lance `~/fire2-essai.sh` (1.8), relance l'API d'essai et crée une nouvelle sandbox.",
      "points": [
-      "Pool : refaire le fichier ne change pas les VM. Elles démarrent sur le volume de base du pool dm-thin, que seul `fire2-thinpool-import-base` remplace (tâche Ansible `Import rootfs.ext4`).",
-      "Copie : copie `dist/rootfs.ext4` sur le worker d'essai à `<fire2_install_dir>/firecracker/images/rootfs.ext4`, par Ansible. Change aussi `firecracker_rootfs_sha256` : sans somme neuve, `get_url` ne retélécharge pas un fichier déjà présent.",
-      "Import : lance `f2h '/usr/local/sbin/fire2-thinpool-import-base'` ; il doit afficher `imported` (`unchanged` veut dire que l'image est la même qu'avant).",
-      "Relance : relance le worker et l'orchestrateur d'essai. Le worker lit son répertoire d'images dans `FIRECRACKER_IMAGE_DIR`, par défaut `<fire2_install_dir>/firecracker/images` par Ansible ; `FC_IMAGE_DIR` ne sert qu'au test de fumée du Makefile.",
+      "Pool : refaire le fichier ne change pas les VM. Elles démarrent sur le volume de base du pool dm-thin, que l'import du script remplace.",
       "Nouvelle sandbox : crée-en une, car celles déjà créées gardent l'ancien agent.",
-      "Non vérifié ici : ta commande exacte de déploiement.",
       "Preuve : elle vérifie d'abord que l'agent de la VM est le nouveau, puis que l'ancien `exec` marche comme avant."
      ]
     }
@@ -1406,7 +1402,7 @@
     {
      "fais": "Dans `cmd/mcp/tools.go`, ajoute `start_process`, `read_process_output` et `kill_process`, avec des lectures bornées à 30 000 caractères.",
      "points": [
-      "`start_process` : avec `timeout_s`, il crée le processus, fait une seule lecture longue de 20 s par défaut et rend `id`, `output`, `next` et `state`.",
+      "`start_process` : entrées `id` de la sandbox, `command`, `env`, `cwd` (défaut `/home/user`) et `timeout_s`, comme `exec_command` plus `timeout_s` ; il crée le processus, fait une seule lecture longue de 20 s par défaut et rend `id`, `output`, `next` et `state`.",
       "`read_process_output` : avec `cursor` et `wait_ms` (au plus 25 s), il rend `next` et l'état.",
       "`kill_process` : il tue le processus.",
       "Sortie : chaque lecture passe `max_bytes=30000`, donc la sortie rendue ne dépasse pas 30 000 caractères. `next` dit où reprendre, et la description dit que le reste se lit à l'appel suivant.",

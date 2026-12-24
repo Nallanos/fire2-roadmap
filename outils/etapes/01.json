@@ -737,24 +737,23 @@
       "pas": [
         "Prérequis de cette partie : `python3-virtualenv` (`make ansible-install` lance `python3 -m virtualenv`, `Makefile:57`), `sudo` sans mot de passe et une machine Debian ou Ubuntu (le rôle installe ses paquets avec `apt`, `tasks/thinpool.yml:15`). Le rôle installe aussi Tailscale sur la machine s'il manque, par `curl | sh` (`tasks/tailscale.yml`), et ne la fait rejoindre ton réseau que si `TAILSCALE_AUTHKEY` est défini : décide avant de continuer si tu l'acceptes sur cette machine.",
         {
-          "fais": "Prépare : `make ansible-install`, `make ansible-build`, puis pose `vmlinux` et `rootfs.ext4` dans un dossier servi par `python3 -m http.server 8000 --bind 127.0.0.1`.",
+          "fais": "Prépare : `make ansible-install`, puis mets le noyau `vmlinux` et l'image `rootfs.ext4` dans `dist/`, à la racine du clone (git ignore ce dossier).",
           "points": [
-            "`make ansible-build` : le rôle copie `dist/worker` et `dist/fire2-shim` (`ansible/roles/fire2_worker/tasks/binary.yml`).",
-            "Images : télécharge-les avec un simple `curl -O` en lecture, depuis les adresses `FIRECRACKER_KERNEL_URL` et `FIRECRACKER_ROOTFS_URL` de ton `.env` (le stockage des images, pas une machine en ligne).",
-            "Rootfs : il se refait aussi avec `make rootfs ROOTFS_BASE=<rootfs de base>` (`Makefile:122-128`)."
+            "Images : télécharge-les avec un simple `curl -fo dist/<nom>` en lecture, depuis les adresses `FIRECRACKER_KERNEL_URL` et `FIRECRACKER_ROOTFS_URL` de ton `.env` (le stockage des images, pas une machine en ligne).",
+            "Rootfs : `make rootfs ROOTFS_BASE=<rootfs de base>` (`Makefile:122-128`) le refait et l'écrit au même endroit, `dist/rootfs.ext4`.",
+            "`make ansible-build` écrit aussi dans `dist/` : le rôle copie de là `worker` et `fire2-shim` (`ansible/roles/fire2_worker/tasks/binary.yml`)."
           ]
         },
         {
           "fais": "Installe le worker avec le rôle `fire2_worker` seul, par un playbook, un inventaire et une commande `ansible-playbook` que tu écris dans `~/fire2-essai.sh`, hors du dépôt.",
           "points": [
             "Playbook et inventaire : `ansible/essai.yml` (`hosts: workers`, `become: true`, `roles: [fire2_worker]`) et `ansible/inventaire-essai.ini` (`[workers]` puis `localhost ansible_connection=local`). Ajoute les deux chemins à `.git/info/exclude` : git ne les suit pas.",
-            "Commande : écris `make ansible-build` puis `.venv/bin/ansible-playbook ansible/essai.yml -i ansible/inventaire-essai.ini -e …`, avec tous tes `-e`, dans `~/fire2-essai.sh`.",
+            "Commande : `make ansible-build`, puis `.venv/bin/ansible-playbook ansible/essai.yml -i ansible/inventaire-essai.ini -e …` avec tous tes `-e`, et `\"$@\"` à la fin pour en ajouter à l'appel.",
             "Adresses : `-e orchestrator_grpc_addr=127.0.0.1:7001 -e orchestrator_ts_ip=127.0.0.1 -e worker_advertised_host=127.0.0.1`. `orchestrator_ts_ip` est exigée depuis 1.4 et sans effet avant. Sans les autres `-e`, ton worker s'enregistrerait auprès de l'orchestrateur en ligne.",
-            "Images : `-e firecracker_kernel_url=http://127.0.0.1:8000/vmlinux -e firecracker_rootfs_url=http://127.0.0.1:8000/rootfs.ext4`.",
-            "Sommes : `-e firecracker_kernel_sha256=$(sha256sum <dossier servi>/vmlinux | cut -d' ' -f1) -e firecracker_rootfs_sha256=$(sha256sum <dossier servi>/rootfs.ext4 | cut -d' ' -f1)`.",
-            "Effet des sommes : chaque redéploiement évite un GET sur `127.0.0.1:8000` (`defaults/main.yml:49-53`), donc le serveur peut s'arrêter une fois les images posées. Sans elles, un serveur arrêté fait échouer tous les redéploiements.",
-            "Piège : si une tâche pose un autre `vmlinux` ou `rootfs.ext4` directement dans le dossier d'images du worker, copie-le aussi dans `<dossier servi>`, pour que la somme du script suive. Sinon le redéploiement télécharge l'ancien fichier, ou échoue si le serveur est arrêté.",
-            "Redéploiements : les tâches 2.5, 2.7, 3.12, 4.3 (que 4.5 et 4.6 rejouent), 6.8, 6.11, 12.3, 12.7, 12.8, 12.10, 18.2 et 18.8 redéploient en lançant ce script."
+            "Fichiers : le script se place dans ton clone (`cd`), puis pose `NOYAU=${NOYAU:-dist/vmlinux}` et `ROOTFS=${ROOTFS:-dist/rootfs.ext4}`. Quand l'un diffère (`cmp -s`) de `vmlinux` ou `rootfs.ext4` dans `/opt/fire2/firecracker/images`, il l'y pose : `sudo cp --sparse=always` sous un nom temporaire, puis `sudo mv`.",
+            "Variables : `-e firecracker_kernel_url=http://127.0.0.1:9/vmlinux -e firecracker_rootfs_url=http://127.0.0.1:9/rootfs.ext4`, et leurs sommes `-e firecracker_kernel_sha256=$(sha256sum \"$NOYAU\" | cut -d' ' -f1)`, de même `firecracker_rootfs_sha256` avec `$ROOTFS`.",
+            "Adresses mortes exprès : `get_url` ne télécharge rien quand le fichier posé a la bonne somme (essayé avec ansible-core 2.21). Une adresse vide, elle, ferait sauter l'import dans le pool (`tasks/thinpool.yml:70`).",
+            "Règle pour toute la suite : une image ou un noyau neuf se met dans `dist/`, puis tu lances `~/fire2-essai.sh`. Il le pose, le rôle l'importe dans le pool et redéploie le worker."
           ]
         },
         {

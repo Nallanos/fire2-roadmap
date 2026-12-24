@@ -385,8 +385,8 @@
    "preuve": {
     "avant": [
      "Reconstruis l'image `dev` avec l'agent de ton arbre : `make image NAME=dev` (tâche 9.3).",
-     "Copie `dist/images/dev.ext4` sur la machine du worker dans `/opt/fire2/firecracker/images/dev.ext4`, puis importe-la avec `fire2-thinpool-import-base dev /opt/fire2/firecracker/images/dev.ext4` (tâche 9.6). Sans cet import, le worker lance l'ancien agent sans le savoir.",
-     "Relance le worker et l'orchestrateur d'essai avec le code de cette tâche.",
+     "Lance `~/fire2-essai.sh` (1.8, 9.6) : il pose et importe l'image, puis redéploie le worker avec le code de cette tâche. Sans cela, la VM garde l'ancien agent sans le dire.",
+     "Relance l'API d'essai avec `bash ~/fire2-api-essai.sh` (1.7).",
      "Non vérifié ici : que `make image` embarque bien l'agent de ton arbre, et que le script remplace une base de même nom (il doit répondre `imported`, pas `unchanged`)."
     ],
     "commandes": "echo \"== tests Go\"\ngo test -count=1 -v -run '^(TestFilesGetAnswers404BeforeAnyByte|TestFilesGetOfAnEmptyFileAnswers200|TestFilesMapsGRPCCodesToHTTP)$' ./internal/packages/orchestrator/ 2>&1 | grep -E '^(--- |FAIL|panic)'\nID=$(f2 new)\necho \"== lecture d'un fichier d'environ 200 Ko qui n'est pas de l'UTF-8\"\nSHA=$(f2 run $ID \"head -c 200000 /dev/urandom | tr -d '\\000\\n\\r' > /home/user/bin.dat; sha256sum < /home/user/bin.dat\" | head -n 1 | cut -d' ' -f1)\nf2 api GET \"/api/sandboxes/$ID/files?path=/home/user/bin.dat\" > /tmp/f2-sortie\ntail -n 1 /tmp/f2-sortie | sed 's/^/get /'\n[ \"$(head -n -1 /tmp/f2-sortie | head -c -1 | sha256sum | cut -d' ' -f1)\" = \"$SHA\" ] && echo lecture_identique=oui\necho \"== cas limites\"\nf2 run $ID ': > /home/user/vide' > /dev/null\nf2 api GET \"/api/sandboxes/$ID/files?path=/home/user/vide\" | tail -n 1 | sed 's/^/vide /'\nf2 api GET \"/api/sandboxes/$ID/files?path=/home/user/absent\" | tail -n 1 | sed 's/^/absent /'\nf2 api GET \"/api/sandboxes/$ID/files?path=relatif\" | tail -n 1 | sed 's/^/relatif /'\nf2 clean",
@@ -1577,11 +1577,11 @@
     {
      "fais": "Écris les neuf étapes du test, chacune journalisée `etape=<nom> ok` seulement après avoir vérifié son résultat.",
      "points": [
-      "`clone` : crée la sandbox (image `dev`, `network` `internet`), puis `git clone --depth 1 --branch essai-v5.3.0`. `git rev-parse HEAD` vaut `cf6722bf…`. Fais ensuite `chown -R user:user <dépôt>` : un processus de fond (`user`, 8.12) ne peut pas écrire dans ce que `exec` (root) a créé, par exemple `node_modules/.cache`.",
-      "`installation` : `npm install` sort avec 0 (le `.npmrc` d'Express pose `package-lock=false`). `ecriture_fond` : `start_process` lance `sh -c 'touch .cache-q10 && echo ok'` dans le dépôt, et la sortie lue vaut `ok`.",
+      "`clone` : crée la sandbox (image `dev`, `network` `internet`), puis `git clone --depth 1 --branch essai-v5.3.0`. `git rev-parse HEAD` vaut `cf6722bf…`.",
+      "`installation` : `npm install` sort avec 0. Puis `chown -R user:user <dépôt>` : un processus de fond (`user`, 8.12) ne peut pas écrire dans ce que `exec` (root) a créé. `ecriture_fond` : `start_process` lance `sh -c 'touch .cache-q10 && echo ok'` dans le dépôt, et la sortie lue vaut `ok`.",
       "`git_apres_fond` : un `start_process` fait `git init` dans un dossier neuf de `/home/user`. Puis `git -C <dossier> status` par `exec_command` réussit, grâce à `-c safe.directory=<dossier>` ou à `runuser -l user -c '…'`, et non `fatal: detected dubious ownership`.",
       "`tests_verts` : `npm test`, sortie qui finit par `passing`, avec `secrets` à `CANARY`. `serveur_appele` : `start_process` lance `node examples/hello-world/index.js`, `curl -fsS localhost:3000` rend `Hello World`, `kill_process`, puis le même `curl` échoue.",
-      "`commit` : `read_file` puis `write_file` de `Readme.md` avec une ligne de plus, `git switch -c`, puis `git -c safe.directory=<dépôt> -c user.name=agent -c user.email=agent@sandbox.invalid commit -am …`. L'image `dev` n'a pas d'identité git globale.",
+      "`commit` : `read_file` puis `write_file` de `Readme.md` avec une ligne de plus, `git -c safe.directory=<dépôt> switch -c <branche>`, puis `git -c safe.directory=<dépôt> -c user.name=agent -c user.email=agent@sandbox.invalid commit -am …`. Tout `git` de `exec_command` dans le dépôt porte `-c safe.directory=<dépôt>`. L'image `dev` n'a pas d'identité git globale.",
       "`push` : outil `git_push_branch` avec `base_branch` `essai-v5.3.0`, puis `git ls-remote` sur l'hôte doit lister la branche. Journal : `etape=push ok branche=<nom> pr=<adresse>`, où l'adresse est le `pr_url` de la réponse et finit par `/compare/<nom>?expand=1`.",
       "`balayage` : exec de `../../test/secrets/sweep.sh`, lu sur l'hôte (le test s'exécute dans `cmd/mcp`). Il doit finir par `balayage=propre` ; journal `etape=balayage ok propre`.",
       "Durée du balayage : mesure-la après `npm install`. Si elle dépasse 80 s, ajoute aux exclusions du script le `node_modules` du clone et le cache npm (`npm config get cache`, un `.npm` du dossier personnel), et note dans `docs/secrets.md` que ces dossiers ne sont plus balayés."

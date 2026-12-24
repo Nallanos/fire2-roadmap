@@ -1052,7 +1052,7 @@
             "Où l'installer : `testutil/fakeworker.go:161`, `app_integration_test.go:277`, `test/minimal_config_test.go:52` et `worker_pool_test.go:175`.",
             "`simworker.go:127` et `legacy.go:54` : ils connaissent leur id et prennent `WorkerServerOptions`.",
             "`simworker.go:127` construit aujourd'hui son serveur avec `grpc.UnaryInterceptor(w.intercept)` : passe `w.intercept` par `grpc.ChainUnaryInterceptor`, après le contrôle d'authentification. En `grpc.UnaryInterceptor` il s'exécuterait avant le contrôle et simulerait la partition, le délai ou la réponse perdue avant tout refus.",
-            "`TestMain` : chaque paquet de test qui passe par `WorkerClient` appelle `SetWorkerAuth(testutil.ControlSeed)`, et `newCluster` aussi."
+            "`TestMain` : chaque paquet de test qui passe par `WorkerClient` appelle `SetWorkerAuth(testutil.ControlSeed)`, et `newCluster` aussi. Le paquet `test/` passe par `NewClient` (`minimal_config_test.go`) et n'a pas de `TestMain` : crée-en un qui appelle aussi `SetWorkerAuth`."
           ]
         },
         "Dans la section de `docs/ARCHITECTURE.md` écrite à la tâche 3.6, ajoute que ce changement vient en dernier : workers ensuite, une fois l'orchestrateur de 3.9 déployé. Pour livrer 3.8 et 3.11 ensemble sur une flotte qui tourne, passe par l'état intermédiaire avec `FIRE2_CONTROL_AUTH=off` côté worker, puis retire-le."
@@ -1086,7 +1086,7 @@
       "apres": "Les deux sens du plan de contrôle sont authentifiés, y compris dans les serveurs des bancs de test.",
       "preuve": {
         "avant": "Docker tourne (le banc démarre un Postgres par scénario).",
-        "commandes": "echo \"== banc de divergence\"\ngo test -tags integration -timeout 20m -count=1 -v -run 'TestF4_|TestA1_|TestB3_|TestC1_' ./test/divergence/ 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== paquets sans Docker\"\ngo test -count=1 ./internal/packages/orchestrator/ ./internal/packages/worker/ ./internal/packages/controlauth/ 2>&1 | grep -E '^(ok|FAIL|---)'\n",
+        "commandes": "echo \"== banc de divergence\"\ngo test -tags integration -timeout 20m -count=1 -v -run 'TestF4_|TestA1_|TestB3_|TestC1_' ./test/divergence/ 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== paquets sans Docker\"\ngo test -count=1 ./internal/packages/orchestrator/ ./internal/packages/worker/ ./internal/packages/controlauth/ ./test/ 2>&1 | grep -E '^(ok|FAIL|---)'\n",
         "attendu": "F4 passe avec A1, B3 et C1 (création, redémarrage, remplacement), et les paquets de l'orchestrateur, du worker et de `controlauth` passent avec les faux serveurs authentifiés.",
         "controles": [
           {
@@ -1098,7 +1098,7 @@
           {
             "libelle": "les paquets sans Docker passent",
             "compte": "^ok[ \\t]",
-            "min": 4,
+            "min": 5,
             "aide": "Un paquet ne compile plus (signature de `WorkerClient`) ou échoue avec `Unauthenticated` : `SetWorkerAuth` manque dans un `TestMain`."
           },
           {
@@ -1122,8 +1122,8 @@
         "Notion : `FIRE2_CONTROL_AUTH=off` retire l'exigence côté serveur seulement ; l'envoi du jeton de 3.8 reste.",
         "Pourquoi un faux serveur de test qui ne connaît pas son id peut-il vérifier quand même le jeton ? Que garde-t-il de la vérification réelle ?"
       ],
-      "exemple_sortie": "== banc de divergence\n--- PASS: TestF4_WorkerRefusesCallsWithoutTheOrchestratorToken (2.05s)\n--- PASS: TestA1_WorkerCrashesAndComesBack (4.71s)\n--- PASS: TestB3_StaleProcessCannotModifyAnything (3.42s)\n--- PASS: TestC1_LostCreateResponseBootsOneVM (3.96s)\nok  \tgithub/nallanos/fire2/test/divergence\t9.870s\n== paquets sans Docker\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.612s\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.804s\nok  \tgithub/nallanos/fire2/internal/packages/controlauth\t0.066s",
-      "exemple_rate": "== banc de divergence\n--- PASS: TestF4_WorkerRefusesCallsWithoutTheOrchestratorToken (2.05s)\n--- FAIL: TestA1_WorkerCrashesAndComesBack (4.71s)\n--- PASS: TestB3_StaleProcessCannotModifyAnything (3.42s)\n--- FAIL: TestC1_LostCreateResponseBootsOneVM (3.96s)\nFAIL\nFAIL\tgithub/nallanos/fire2/test/divergence\t9.870s\n== paquets sans Docker\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.612s\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.804s\nok  \tgithub/nallanos/fire2/internal/packages/controlauth\t0.066s",
+      "exemple_sortie": "== banc de divergence\n--- PASS: TestF4_WorkerRefusesCallsWithoutTheOrchestratorToken (2.05s)\n--- PASS: TestA1_WorkerCrashesAndComesBack (4.71s)\n--- PASS: TestB3_StaleProcessCannotModifyAnything (3.42s)\n--- PASS: TestC1_LostCreateResponseBootsOneVM (3.96s)\nok  \tgithub/nallanos/fire2/test/divergence\t9.870s\n== paquets sans Docker\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.612s\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.804s\nok  \tgithub/nallanos/fire2/internal/packages/controlauth\t0.066s\nok  \tgithub/nallanos/fire2/test\t0.210s",
+      "exemple_rate": "== banc de divergence\n--- PASS: TestF4_WorkerRefusesCallsWithoutTheOrchestratorToken (2.05s)\n--- FAIL: TestA1_WorkerCrashesAndComesBack (4.71s)\n--- PASS: TestB3_StaleProcessCannotModifyAnything (3.42s)\n--- FAIL: TestC1_LostCreateResponseBootsOneVM (3.96s)\nFAIL\nFAIL\tgithub/nallanos/fire2/test/divergence\t9.870s\n== paquets sans Docker\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.612s\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.804s\nok  \tgithub/nallanos/fire2/internal/packages/controlauth\t0.066s\nok  \tgithub/nallanos/fire2/test\t0.210s",
       "deps": [
         "3.9"
       ]

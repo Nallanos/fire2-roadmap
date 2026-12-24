@@ -220,7 +220,7 @@
       "Contenu : les faits qui décideront plus tard si la reprise est permise, soit tout ce qui doit être identique entre la capture et le rechargement.",
       "Où chercher ces faits : `docs/snapshotting/versioning.md` et « Where can I resume my snapshots? » de la doc Firecracker ; `firecracker --snapshot-version` donne le format.",
       "Transport virtio : la marque contient celui décidé en 4.6. Avec virtio-mmio, les disques et le réseau se présentent à la VM comme des zones de mémoire, pas comme des périphériques PCI ; un snapshot pris ainsi se recharge ainsi.",
-      "Réseau : la marque contient le mode `network` de la sandbox (étape 7), pour qu'aucune reprise ne le change."
+      "Réseau : la marque contient le mode `network` de la sandbox (étape 7) et sa liste `allow_domains` (étape 19, vide si absente), pour qu'aucune reprise ne les change."
      ]
     },
     {
@@ -788,7 +788,7 @@
     {
      "fais": "Écris `Pause` de `firecrackerVM` (`vm.go`) à partir du client de 13.7, du mode API de 13.6 et des fichiers de 13.5.",
      "points": [
-      "Refus avant contact : un refus qui arrive avant que la VM ait été touchée (disque trop petit, hôte sans `xsave` : voir 13.9, pas 5) la laisse en marche.",
+      "Refus avant contact : un refus qui arrive avant que la VM ait été touchée (disque trop petit) la laisse en marche.",
       "Capture qui échoue avec un message de Firecracker : la VM reste en pause sans effet de bord (`snapshot-support.md`, « on failure: no side-effects »). Remets-la en marche sur place et retire les fichiers à moitié écrits, sans la tuer.",
       "Appel qui dépasse son délai : ne le rejoue pas, car on ne sait pas dans quel état est le processus. Tente une reprise sur place avec un délai court.",
       "Reprise muette : si elle ne répond pas, tue le cgroup ; la sandbox passe en échec."
@@ -938,7 +938,7 @@
      "fais": "Écris `Resume` de `firecrackerVM` : elle repart de la paire mémoire et état dans un processus et un jail neufs, avec l'UID, le volume et le réseau d'avant.",
      "points": [
       "Réseau : le netns a survécu à la pause ; la reprise le réutilise avec le mode `network` de la marque, elle ne le recrée pas.",
-      "Sandbox avec `egress.json` (étape 19) : à la reprise, même ordre qu'au premier démarrage, soit règles, élément `resolvers`, résolveur, écouteur du coffre, puis VM (19.7).",
+      "Sandbox avec `egress.json` (étape 19) : le netns, ses règles, l'élément et le résolveur survivent à la pause et sont reposés par `Recover` après un redémarrage (19.7). La reprise ne les recrée pas : elle vérifie qu'ils sont là (ordre de démarrage : 19.5).",
       "Avant de coder : note dans `docs/ARCHITECTURE.md` ce que `Create` acquiert (`vm.go:298`), ce que `Resume` doit refaire ou garder, puis l'ordre que tu choisis et pourquoi.",
       "Client : réutilise celui de 13.7 avec ses délais ; un appel qui dépasse son délai tue le cgroup, comme à 13.8."
      ]
@@ -964,7 +964,7 @@
      "fais": "Vérifie d'abord l'hôte, déploie le worker, puis joue la preuve : le compteur tourne, tu mets en pause, tu attends huit secondes, tu reprends.",
      "points": [
       "Processeur : `xsave=` dans la preuve. XSAVE est l'extension du processeur qui sauve l'état des registres vectoriels ; `grep -c -w xsave /proc/cpuinfo` rend 0 si elle manque.",
-      "Sans XSAVE : la capture passe mais le chargement échoue, et ce n'est pas un bug de ton code. `Pause` refuse donc sur un hôte sans `xsave`, avant de geler la VM (`FailedPrecondition` côté API, 15.5).",
+      "Sans XSAVE : la capture passe mais le chargement échoue, et ce n'est pas un bug de ton code. Ce refus s'écrit en 15.5 (`PauseSandbox` répond `FailedPrecondition` avant de geler la VM) : ici, vérifie `xsave` à la main.",
       "Firecracker : `firecracker --version` du binaire du worker doit annoncer 1.16.2 ou plus (l'étape 4 monte à 1.18 ou 1.19).",
       "Version 1.16.1 : une connexion ouverte par l'hôte après la reprise peut se bloquer (ticket #6100, non reproduit ici). La reprise « réussit » et le premier exec pend.",
       "Blocage : la preuve s'arrête au bout de deux minutes environ (chaque appel après la reprise est borné à 15 s) ; vérifie alors d'abord la version de Firecracker.",
@@ -1312,7 +1312,7 @@
      ]
     },
     "Dans `Resume`, après l'attente de l'agent (13.11), donne-lui l'heure de l'hôte. Si le canal que tu as choisi n'existe pas dans l'agent de la sandbox (image plus ancienne : avec un appel gRPC, l'agent répond `Unimplemented`), la reprise réussit quand même, avec un avertissement dans le journal du worker : ne refuse pas la sandbox. Écris `TestResumeSucceedsWhenTheAgentLacksTheClockCall` sur une fausse VM dont l'agent répond `Unimplemented`.",
-    "L'agent vit dans le rootfs : reconstruis l'image `dev` avec `make agent` puis `make image NAME=dev` (9.3, qui passe par `rootfs/install-agent.sh`). Réimporte-la dans le pool, sinon les sandboxes neuves tournent avec l'ancien agent : copie `dist/images/dev.ext4` sur l'hôte d'essai sous `/opt/fire2/firecracker/images/dev.ext4`, puis `f2h '/usr/local/sbin/fire2-thinpool-import-base dev /opt/fire2/firecracker/images/dev.ext4'` (9.6), qui doit afficher `imported`. Redéploie ensuite le worker par le script de 1.8. Une sandbox créée avant la réimportation garde l'ancien agent.",
+    "L'agent vit dans le rootfs : reconstruis l'image `dev` avec `make agent` puis `make image NAME=dev` (9.3), puis lance `~/fire2-essai.sh` (1.8) : il l'importe dans le pool et redéploie le worker. Une sandbox créée avant garde l'ancien agent.",
     "Rejoue la preuve : un cycle d'échauffement, qui absorbe un éventuel décalage de départ, puis le cycle mesuré. Écris dans `docs/ARCHITECTURE.md` le seuil que tu as choisi et pourquoi."
    ],
    "ou": [

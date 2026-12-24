@@ -103,8 +103,8 @@
      "points": [
       "`TestParsePoolStatus` : lit une ligne de statut du pool (blocs de métadonnées, blocs de données, mode, options).",
       "`TestPoolRoomRefuses` : assez de place, juste au seuil, sous le seuil, mode `out_of_data_space`, mode `ro`, `needs_check`.",
-      "`TestCreateVolumeRefusesUnderLowWater` : la lecture du statut est injectée. Donne à `CreateVolume` une ligne fabriquée sous le seuil et attends `errors.Is(err, ErrPoolLow)`.",
-      "Sans pool réel : ce dernier test écrit un `base.env` dans un dossier temporaire, comme `TestLoadPoolAndBase`."
+      "`TestCreateVolumeRefusesUnderLowWater` : la lecture du statut est injectée. Donne à `CreateVolume(id, \"dev\")` une ligne fabriquée sous le seuil et attends `errors.Is(err, ErrPoolLow)`.",
+      "Sans pool réel : ce dernier test écrit un `base-dev.env` dans un dossier temporaire, comme `TestLoadPoolAndBase` (sans lui, `CreateVolume` rend `ErrUnknownImage`, 9.5), et appelle `CreateVolume(id, \"dev\")`."
      ]
     },
     "Ajoute à `dm.go` la lecture du statut d'un périphérique (le même appel que `table`, sans le drapeau qui demande la table), et une fonction pure qui découpe la chaîne obtenue.",
@@ -352,8 +352,8 @@
     "idempotence"
    ],
    "preuve": {
-    "avant": "Sur la machine KVM du worker d'essai (`FIRE2_HOTE=local`), dans un clone de fire2, avec le pool du worker redéployé après la tâche 12.3 (nouvelle borne dans `/etc/fire2/thinpool.conf`). Le test crée et supprime des volumes `test-*` dans le pool réel : lance-le sur un worker au repos.",
-    "commandes": "sudo -E env \"PATH=$PATH\" FIRE2_TEST_THINPOOL_CONF=/etc/fire2/thinpool.conf go test -count=1 -v -run 'TestPoolCheckpointRoundTrip' ./internal/packages/thin/",
+    "avant": "`FIRE2_HOTE` vise la machine KVM du worker d'essai et `FIRE2_SRC` son clone de fire2 (comme en 9.9), avec le pool du worker redéployé après la tâche 12.3 (nouvelle borne dans `/etc/fire2/thinpool.conf`). Le test crée et supprime des volumes `test-*` dans le pool réel : lance-le sur un worker au repos.",
+    "commandes": "f2h \"cd ${FIRE2_SRC:?exporte FIRE2_SRC, le chemin du clone sur la machine KVM} && export PATH=\\$PATH:/usr/local/go/bin && FIRE2_TEST_THINPOOL_CONF=/etc/fire2/thinpool.conf go test -count=1 -v -run 'TestPoolCheckpointRoundTrip' ./internal/packages/thin/ 2>&1\"",
     "attendu": "Le test passe : le volume rouvert contient le motif écrit avant le gel, pas celui écrit après, et le checkpoint reste ouvrable quand l'origine est supprimée. Non vérifié ici : le comportement après un redémarrage de la machine.",
     "controles": [
      {
@@ -407,13 +407,13 @@
     {
      "fais": "Écris d'abord, rouge, `TestJailerCheckpointConsistent` (étiquette `jailer_e2e`), près de `TestJailerCreateExecDeleteLoop`.",
      "points": [
-      "Worker : `fire2-worker` doit être arrêté sur le worker d'essai, car son audit de 30 s détruit toute sandbox du dossier qu'il ne suit pas.",
+      "Worker : `fire2-worker` doit être arrêté sur le worker d'essai pendant le test, car son audit de 30 s détruit toute sandbox du dossier qu'il ne suit pas ; relance le service après le test.",
       "Déroulé : le test crée une sandbox, écrit dans l'invité un fichier de contenu connu, prend le checkpoint et le rouvre dans un volume temporaire.",
       "Vérifications : il lance `e2fsck -fn` sur ce volume, relit le fichier avec `debugfs -R cat`, puis vérifie que la sandbox répond encore à un `exec`.",
       "Journal : il journalise `checkpoint: fsck_gelee=0 fichier=ok sandbox_repond=oui`."
      ]
     },
-    "Regarde ce que l'invité sait faire pour empêcher ses propres écritures pendant que l'hôte copie, et vérifie que l'outil existe dans l'image que le test démarre (`FIRECRACKER_IMAGE_DIR`, non vérifié ici). S'il manque, rebâtis l'image (`make image NAME=dev`, tâche 9.3) et réimporte-la dans le pool (tâche 9.6). `Manager.Exec` lance les commandes en root (seuls les processus de fond passent sous `user`, tâche 8.12) : aucune option d'utilisateur à ajouter.",
+    "Regarde ce que l'invité sait faire pour empêcher ses propres écritures pendant que l'hôte copie, et vérifie que l'outil existe dans l'image que le test démarre (`FIRECRACKER_IMAGE_DIR`, non vérifié ici). S'il manque, rebâtis l'image (`make image NAME=dev`, tâche 9.3) et relance `~/fire2-essai.sh` (1.8). `Manager.Exec` lance les commandes en root (seuls les processus de fond passent sous `user`, tâche 8.12) : aucune option d'utilisateur à ajouter.",
     "Ajoute `Manager.Checkpoint`. Décide qui l'exécute : l'acteur de la sandbox (une commande à la fois) ou l'appelant. `Manager.Exec` appelle la VM sans passer par l'acteur : regarde ce que cela implique pendant le gel.",
     "Écris la prise du checkpoint dans l'ordre que ton test rouge justifie. Borne chaque attente, et remets en état ce que tu as modifié même en cas d'échec ou d'annulation du contexte.",
     "Ajoute un second cas au test : une sandbox arrêtée par `Manager.Stop` (une coupure de courant), checkpoint, `e2fsck -fn`. Écris en commentaire ce que dit `e2fsck` et pourquoi un checkpoint de sandbox en marche vaut mieux.",
@@ -464,12 +464,12 @@
    ],
    "preuve": {
     "avant": [
-     "Sur la machine KVM, en root, dans un clone de fire2.",
-     "Dans ce terminal : `set -a; . /opt/fire2/worker.env; set +a` (`fire2_install_dir` vaut `/opt/fire2` dans `ansible/roles/fire2_worker/defaults/main.yml`), puis `export FIRE2_THINPOOL_CONF=/etc/fire2/thinpool.conf` (absent de `worker.env`).",
+     "`FIRE2_HOTE` vise la machine KVM du worker d'essai et `FIRE2_SRC` son clone de fire2 (comme en 9.9).",
+     "La commande charge elle-même `/opt/fire2/worker.env` (`fire2_install_dir` vaut `/opt/fire2` dans `ansible/roles/fire2_worker/defaults/main.yml`) ; `FIRE2_THINPOOL_CONF` garde sa valeur par défaut.",
      "L'hôte doit avoir `e2fsck` et `debugfs`.",
-     "Arrête le worker avant le test (`f2h 'systemctl stop fire2-worker'` : les VM survivent, `KillMode=process`) et relance-le après (`systemctl start fire2-worker`) : son audit de 30 s détruirait les VM du test."
+     "La commande arrête le worker (`systemctl stop fire2-worker` : les VM survivent, `KillMode=process`) puis le relance : son audit de 30 s détruirait les VM du test."
     ],
-    "commandes": "sudo -E env \"PATH=$PATH\" go test -count=1 -v -tags jailer_e2e -run 'TestJailerCheckpointConsistent' ./internal/packages/sandboxmgr/",
+    "commandes": "f2h 'systemctl stop fire2-worker'\nf2h \"cd ${FIRE2_SRC:?exporte FIRE2_SRC, le chemin du clone sur la machine KVM} && set -a && . /opt/fire2/worker.env && set +a && export PATH=\\$PATH:/usr/local/go/bin && go test -count=1 -v -tags jailer_e2e -run 'TestJailerCheckpointConsistent' ./internal/packages/sandboxmgr/ 2>&1\"\nf2h 'systemctl start fire2-worker'",
     "attendu": "Le test passe. Le système de fichiers du checkpoint est propre (`e2fsck -fn` rend 0), le fichier écrit avant le checkpoint y est, et la sandbox répond encore ensuite. Non vérifié ici : le résultat du cas « sandbox arrêtée », qui dépend de ton noyau.",
     "controles": [
      {
@@ -616,7 +616,7 @@
    "pourquoi": "Le checkpoint est un volume du pool de ce worker : la ligne `snapshots` est la seule trace côté orchestrateur, et l'ordre entre elle et le volume décide ce qu'un échec en route laisse derrière lui.",
    "pas": [
     "Écris d'abord, rouge, `TestCheckpointSandboxRoute` sur le modèle de `http_exec_test.go` avec un faux worker : 404 pour une sandbox inconnue ou d'un autre utilisateur, 400 si elle ne tourne pas, et pour une sandbox qui tourne une ligne `ready` avec `image`, `vcpu_count` et `mem_size_mib` copiés de la sandbox.",
-    "Ajoute `CheckpointSandbox` à `proto/worker/v1/worker.proto`, régénère avec `make proto`, puis ajoute la méthode à `WorkerService`, à `WorkerGRPCServer` et à l'interface `SandboxManager`. Étends `FakeVMs` (`test/divergence/fakevms.go`) pour que `go vet -tags integration ./...` compile.",
+    "Ajoute `CheckpointSandbox` à `proto/worker/v1/worker.proto`, régénère avec `make proto`, puis ajoute la méthode à `WorkerService`, à `WorkerGRPCServer` et à l'interface `SandboxManager`. Étends `FakeVMs` (`test/divergence/fakevms.go`) pour que `go vet -tags integration ./...` compile. Ajoute aussi `CheckpointSandbox` à `Client` (`orchestrator/grpc_client.go`, sur le modèle de `Exec`) et un `CheckpointFunc` à `FakeWorkerServer` (`internal/testutil/fakeworker.go`, sur le modèle de `ExecFunc`) pour le test du handler.",
     "Écris le handler : la réponse du `POST` porte `snapshot_id` et `status`. Il écrit en base et appelle le worker ; décide dans quel ordre, et ce que verra le balayage de la tâche 12.9 si l'orchestrateur tombe entre les deux. Donne à l'appel un délai et décide ce que l'API répond s'il est dépassé alors que le worker a fini.",
     "Applique la migration à la base d'essai avec `make sandbox-migrate` (le `.env` de 1.7 vise la base de ton orchestrateur d'essai, jamais la production), puis relance l'API d'essai avec `bash ~/fire2-api-essai.sh` (1.7) et redéploie le worker d'essai avec `~/fire2-essai.sh` (1.8). Ne lance pas `make orchestrator-deploy` : il vise la production. Joue ensuite la preuve."
    ],
@@ -707,7 +707,14 @@
     "Écris d'abord, rouges, dans `create_sandbox_worker_test.go` : `TestCreateFromCheckpointKeepsItsWorker` (une ligne `scheduling` avec `worker_id` passe à `assigned` sur ce worker, sans en choisir un autre) et `TestCreateFromCheckpointWorkerFull` (worker plein : l'échec est `ErrClusterFull`, sans repli sur un autre worker). Le fichier porte déjà `//go:build integration` et demande Docker : la preuve passe `-tags integration`.",
     "Passe l'identifiant du checkpoint au worker : champ de `CreateSandboxRequest` dans `worker.proto`, puis `CreateInput`, puis `firecrackerVM.Create`, qui rouvre le checkpoint (tâche 12.4) au lieu de faire un instantané de la base. Fais-le avant d'ouvrir `from` à l'API : ainsi aucun état intermédiaire n'accepte un `from` que le worker ignorerait.",
     "Dans `stepAssign`, pour un `worker_id` déjà posé en `scheduling`, appelle `AssignWorker` avec ce worker : le checkpoint n'existe que dans son pool, donc sur `ErrWorkerFull` n'en choisis pas un autre mais finis par `ErrClusterFull`.",
-    "Ajoute la colonne `sandboxes.source_snapshot_id` (nullable, sans défaut, dans une migration seule, appliquée avec `make sandbox-migrate`) et le champ `from` de `createSandboxRequest`. Dans `createSandbox`, valide `from` : 404 pour un checkpoint inconnu ou d'un autre utilisateur, 409 s'il n'est pas `ready`, 400 si `image` est aussi donnée (recommandé : un checkpoint porte déjà son image). Crée la ligne avec le `worker_id`, l'`image`, `vcpu_count` et `mem_size_mib` de la ligne `snapshots`.",
+    {
+     "fais": "Ajoute la colonne `sandboxes.source_snapshot_id` (nullable, sans défaut, dans une migration seule, appliquée avec `make sandbox-migrate`) et le champ `from` de `createSandboxRequest`.",
+     "points": [
+      "Dans `createSandbox`, valide `from` : 404 pour un checkpoint inconnu ou d'un autre utilisateur, 409 s'il n'est pas `ready`, 400 si `image` est aussi donnée (recommandé : un checkpoint porte déjà son image).",
+      "Teste `image` tel que reçu, avant `resolveImage` (9.7) : sinon le `dev` par défaut le remplit toujours et `from` seul répond 400.",
+      "Crée la ligne avec le `worker_id`, l'`image`, `vcpu_count` et `mem_size_mib` de la ligne `snapshots`."
+     ]
+    },
     "Vérifie qu'une création sans `from` se comporte comme avant : `go test -tags integration ./test/divergence/` reste vert. Déploie sur l'essai (`make sandbox-migrate`, `bash ~/fire2-api-essai.sh`, `~/fire2-essai.sh`, jamais `make orchestrator-deploy`) et joue la preuve."
    ],
    "ou": [

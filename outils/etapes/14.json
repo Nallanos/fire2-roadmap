@@ -19,7 +19,7 @@
      "fais": "Crée `tools/clones/sonde.sh` en `sh` (pas de bash) : une ligne `nom=valeur` par mesure, dans l'ordre des points.",
      "points": [
       "`boot_id` : le contenu de `/proc/sys/kernel/random/boot_id`.",
-      "`machine_id` : le contenu de `/etc/machine-id`, ou `absent`.",
+      "`machine_id` : le contenu de `/etc/machine-id`, ou `absent` si le fichier manque ou est vide.",
       "`hostname` : le nom de la machine.",
       "`heure` : `date +%s`.",
       "`alea` : 8 octets de `/dev/urandom` en hexadécimal, avec `od`. `od` vient de coreutils, que l'image de base (une Ubuntu, d'après `rootfs/install-agent.sh`) contient ; non vérifié ici, cette image n'est pas dans le dépôt.",
@@ -138,7 +138,7 @@
       "Test : il relit que le volume figé et la marque existent encore après la suppression de l'origine."
      ]
     },
-    "Fais lire au test les propriétaires et les modes avec `stat`, puis fais-lui tenter une écriture dans la mémoire du snapshot depuis un processus lancé sous l'uid de l'origine. Il imprime ensuite, par `t.Logf`, les lignes de la preuve, chacune calculée ; `snapshot_survit_a_origine=oui` n'est imprimée que si les fichiers existent encore, sous le dossier écrit dans `docs/clones.md`, après la suppression de l'origine.",
+    "Fais lire au test les propriétaires et les modes avec `stat`, puis fais-lui tenter une écriture dans la mémoire du snapshot depuis un processus lancé sous l'uid de l'origine. Il imprime d'abord `uid_origine=N`, puis, par `t.Logf`, les autres lignes de la preuve, chacune calculée ; `snapshot_survit_a_origine=oui` n'est imprimée que si les fichiers existent encore, sous le dossier écrit dans `docs/clones.md`, après la suppression de l'origine.",
     {
      "fais": "Ajoute au test le cas du lien dur de 13.5 : pause, `Resume`, nouvelle pause, puis clone du premier snapshot gardé.",
      "points": [
@@ -666,11 +666,11 @@
      "points": [
       "Raison : un clone ne repasse pas par `setupMachine` (`cmd/agent/init_linux.go`). Sa mémoire est restaurée, donc le nom reste celui de l'origine.",
       "Modèle : l'heure en 13.12. Déclare l'appel dans `proto/agent/v1/agent.proto`, puis lance `make proto`. Prévois un repli quand l'agent répond `Unimplemented` (image ancienne).",
-      "Déploiement : reconstruis l'image `dev` (`make image NAME=dev`, 9.3), réimporte-la dans le pool (9.6, comme en 13.12), puis redéploie le worker.",
+      "Déploiement : reconstruis l'image `dev` (`make image NAME=dev`, 9.3), puis lance `~/fire2-essai.sh` (1.8), comme en 13.12.",
       "Origine du nom : décide-la pour qu'un journal de l'hôte retrouve le nom. L'agent ne le tire jamais au hasard."
      ]
     },
-    "Lance la sonde sur l'image : si `machine_id` vaut `absent`, décide si le clone doit le créer ou si l'image doit l'avoir (recette de l'étape 9), et écris ce choix dans `docs/clones.md`. Le clone a son nom et son `machine_id` à lui dès sa première commande.",
+    "Lance la sonde sur l'image : si `machine_id` vaut `absent` (fichier absent ou vide), décide si le clone doit le créer ou si l'image doit l'avoir (recette de l'étape 9), et écris ce choix dans `docs/clones.md`. Le clone a son nom et son `machine_id` à lui dès sa première commande.",
     "Note ce qui reste identique sans réglage de ta part (`boot_id`), puis choisis : le documenter, ou masquer le fichier. Écris la raison dans `docs/clones.md`.",
     "Vérifie que le nom et le `machine_id` sont toujours là dans un second `exec`, puis après l'arrêt du processus de l'agent (l'init le relance)."
    ],

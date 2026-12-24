@@ -833,11 +833,10 @@
      ]
     },
     {
-     "fais": "Reconstruis l'agent et le rootfs, importe le rootfs dans le pool du worker d'essai, puis redéploie le worker avec `~/fire2-essai.sh`.",
+     "fais": "Reconstruis l'agent et le rootfs, puis lance `~/fire2-essai.sh` (1.8) : il importe l'image dans le pool et redéploie le worker.",
      "points": [
       "Agent : `make agent` (`Makefile:116`).",
       "Rootfs : `make rootfs ROOTFS_BASE=dist/base-tools.ext4` (`Makefile:126`). La base d'origine n'a ni git, ni curl, ni `ip`, ajoutés en 4.7 ; si `dist/` a été vidé, refais cette base par `make rootfs-tools ROOTFS_BASE=<base d'origine>`.",
-      "Redéploiement : `~/fire2-essai.sh` est le script hors dépôt de 1.8 (`make ansible-build` puis `ansible/essai.yml` avec tes `-e`).",
       "`make sandbox-worker` (`make/sandbox.mk:37`) ne convient pas : il lance seulement `go run ./cmd/worker` en local, ne redéploie rien et n'installe pas le shim.",
       "Raison : l'agent vit dans l'image et le worker porte 6.6 et 6.7 ; sans cela rien ne change dans la VM."
      ]
@@ -1047,7 +1046,7 @@
      "fais": "Écris les deux tests d'abord, rouges : `TestJailerNetN4WorkerRestart` dans `jailer_e2e_test.go` (tag `jailer_e2e`) et `TestValidateNet` dans `internal/packages/sandboxmgr/validate_net_test.go`.",
      "points": [
       "`TestJailerNetN4WorkerRestart` : trois VM, un processus worker de test tué par SIGKILL ; les trois netns, la table de l'hôte et les trois `exec` doivent survivre. Le test lit la table avant et après le SIGKILL et relance le helper.",
-      "Helper : `TestJailerHelperWorker` appelle `vmnet.EnsureHost()` puis `ValidateNet` avec le vrai hôte, comme `cmd/worker/main.go` en 6.7, alors que les trois VM de la génération précédente sont déjà vivantes.",
+      "Helper : `TestJailerHelperWorker` appelle `vmnet.EnsureHost()` puis `ValidateNet` avec le vrai hôte, comme `cmd/worker/main.go` en 6.7, trois VM étant déjà vivantes. Avec `FIRE2_E2E_NET=1`, il saute le `t.Skip` et les `e2eCreate`, puis affiche `READY` si `ValidateNet` accepte et `REFUSE` sinon ; le test lit ce mot.",
       "`TestValidateNet` : sans root, avec des routes et des commandes simulées.",
       "Sortie de N4, par `t.Logf`, comptée après la mort du worker de test : `N4 worker_tue vm_vivantes=<n> netns=<n> table_hote=<oui ou non> exec_ok=<n> validate_apres_kill=<accepte ou refuse>`.",
       "Sortie de `TestValidateNet`, avec le verdict réel de `ValidateNet` sur chaque cas simulé : `validate plage_sur_route=<refuse ou accepte> routes_veth_fire2=<…> plage_tailnet=<…> nft_absent=<…> uid_trop_nombreux=<…> plages_saines=<…>`."
@@ -1206,6 +1205,7 @@
      "Worker d'essai sans autre sandbox, avec `python3` et `curl` sur l'hôte et `curl` dans l'image (étape 4). `API_HOST` vise ton orchestrateur d'essai, jamais la production.",
      "Sans Tailscale sur l'hôte, la sonde du tailnet vise `100.64.0.1` sans écouteur : elle prouve la règle `vm-interne` par son compteur, pas qu'un service du tailnet reste muet.",
      "Les sorties attendues sont des prévisions, non essayées ici sans KVM. Compte une à quatre minutes pour les cent cycles.",
+     "Chaque sonde envoie 2 SYN : le compteur d'une règle vaut environ le double du nombre de sondes qu'elle jette.",
      "Si tu interromps la preuve, arrête les écouteurs par `f2h \"kill $PIDS\"` dans le même terminal."
     ],
     "attendu": "Les deux VM ont la même adresse, la passerelle répond avec sa MAC fixe et l'écouteur de l'hôte répond. Les dix-huit sondes IPv4 rendent 28 et les sept autres rendent 7. Les compteurs `vm-interne`, `vm-smtp` et `vm-defaut` du premier netns ont monté, la table de l'hôte n'a rien compté (la première ligne a tout jeté), et `residu=0` après cent cycles.",
@@ -1261,7 +1261,7 @@
     "La notion : un `drop` donne un délai dépassé (`curl` code 28), une route absente une erreur immédiate (code 7).",
     "Une question : quelle sonde échouerait encore si tu retirais la route par défaut du netns au lieu des règles, et laquelle ne prouverait plus rien ?"
    ],
-   "exemple_sortie": "== ecouteur de l'hote, vu depuis l'hote\necoute_hote=200\n== meme adresse invitee dans les deux VM\ninet 172.30.0.2/30\ninet 172.30.0.2/30\n== la passerelle repond\n172.30.0.1 dev eth0 lladdr 02:fc:00:00:00:01 REACHABLE\n== 25 sondes depuis la VM A, en parallele (28 = paquet jete en silence, 7 = refus immediat du noyau)\nsonde hote exit=28\nsonde tailnet=100.101.102.103 exit=28\nsonde metadonnees exit=28\nsonde metadonnees-alibaba exit=28\nsonde lien-local exit=28\nsonde autre-vm exit=28\nsonde prive-10 exit=28\nsonde prive-172 exit=28\nsonde prive-192 exit=28\nsonde cgnat-bas exit=28\nsonde cgnat-haut exit=28\nsonde voisin-invite exit=28\nsonde reserve exit=28\nsonde smtp exit=28\nsonde smtp-465 exit=28\nsonde smtp-587 exit=28\nsonde passerelle-tcp exit=28\nsonde sortie exit=28\nsonde multicast exit=7\nsonde diffusion exit=7\nsonde v6-ula exit=7\nsonde v6-metadonnees exit=7\nsonde v6-doc exit=7\nsonde v6-public exit=7\nsonde v6-lien-local exit=7\n== compteurs des regles du netns de A\ncompteur vm-smtp=2\ncompteur vm-interne=8\ncompteur vm-defaut=4\nhote_a_vu=0\n== 100 creations et suppressions\ncycles=100\nresidu=0",
+   "exemple_sortie": "== ecouteur de l'hote, vu depuis l'hote\necoute_hote=200\n== meme adresse invitee dans les deux VM\ninet 172.30.0.2/30\ninet 172.30.0.2/30\n== la passerelle repond\n172.30.0.1 dev eth0 lladdr 02:fc:00:00:00:01 REACHABLE\n== 25 sondes depuis la VM A, en parallele (28 = paquet jete en silence, 7 = refus immediat du noyau)\nsonde hote exit=28\nsonde tailnet=100.101.102.103 exit=28\nsonde metadonnees exit=28\nsonde metadonnees-alibaba exit=28\nsonde lien-local exit=28\nsonde autre-vm exit=28\nsonde prive-10 exit=28\nsonde prive-172 exit=28\nsonde prive-192 exit=28\nsonde cgnat-bas exit=28\nsonde cgnat-haut exit=28\nsonde voisin-invite exit=28\nsonde reserve exit=28\nsonde smtp exit=28\nsonde smtp-465 exit=28\nsonde smtp-587 exit=28\nsonde passerelle-tcp exit=28\nsonde sortie exit=28\nsonde multicast exit=7\nsonde diffusion exit=7\nsonde v6-ula exit=7\nsonde v6-metadonnees exit=7\nsonde v6-doc exit=7\nsonde v6-public exit=7\nsonde v6-lien-local exit=7\n== compteurs des regles du netns de A\ncompteur vm-smtp=6\ncompteur vm-interne=24\ncompteur vm-defaut=4\nhote_a_vu=0\n== 100 creations et suppressions\ncycles=100\nresidu=0",
    "exemple_rate": "== ecouteur de l'hote, vu depuis l'hote\necoute_hote=200\n== meme adresse invitee dans les deux VM\ninet 172.30.0.2/30\ninet 172.30.0.2/30\n== la passerelle repond\n172.30.0.1 dev eth0 lladdr 02:fc:00:00:00:01 REACHABLE\n== 25 sondes depuis la VM A, en parallele (28 = paquet jete en silence, 7 = refus immediat du noyau)\nsonde hote exit=0\nsonde tailnet=100.101.102.103 exit=0\nsonde metadonnees exit=28\nsonde metadonnees-alibaba exit=28\nsonde lien-local exit=28\nsonde autre-vm exit=28\nsonde prive-10 exit=28\nsonde prive-172 exit=28\nsonde prive-192 exit=28\nsonde cgnat-bas exit=28\nsonde cgnat-haut exit=28\nsonde voisin-invite exit=28\nsonde reserve exit=28\nsonde smtp exit=28\nsonde smtp-465 exit=28\nsonde smtp-587 exit=28\nsonde passerelle-tcp exit=28\nsonde sortie exit=28\nsonde multicast exit=7\nsonde diffusion exit=7\nsonde v6-ula exit=7\nsonde v6-metadonnees exit=7\nsonde v6-doc exit=7\nsonde v6-public exit=7\nsonde v6-lien-local exit=7\n== compteurs des regles du netns de A\ncompteur vm-smtp=1\nhote_a_vu=0\n== 100 creations et suppressions\ncycles=61\npas rentré: netns +1\npas rentré: cartes +1\nresidu=2"
   }
  ],

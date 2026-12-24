@@ -141,7 +141,7 @@
       ],
       "apres": "`allow_domains` se valide, se normalise et se relit ; la liste est écrite mais pas encore appliquée : sans `FIRE2_EGRESS_FILTER=1`, l'API la refuse en `501` jusqu'à la fin de 19.5.",
       "preuve": {
-        "commandes": "echo \"== API\"\nA=$(f2 new '{\"runtime\":\"node\",\"ttl\":600,\"network\":\"internet\",\"allow_domains\":[\"@npm\",\"Registry.YarnPkg.com.\",\"*.github.com\",\"@npm\"]}')\necho \"liste=$(f2 api GET /api/sandboxes/$A | sed '/^http=/d' | jq -c '.allow_domains')\"\necho \"joker_large=$(f2 api POST /api/sandboxes '{\"runtime\":\"node\",\"ttl\":60,\"network\":\"internet\",\"allow_domains\":[\"*\"]}' | tail -n 1)\"\necho \"ip_litterale=$(f2 api POST /api/sandboxes '{\"runtime\":\"node\",\"ttl\":60,\"network\":\"internet\",\"allow_domains\":[\"1.1.1.1\"]}' | tail -n 1)\"\necho \"sans_internet=$(f2 api POST /api/sandboxes '{\"runtime\":\"node\",\"ttl\":60,\"allow_domains\":[\"pypi.org\"]}' | tail -n 1)\"\necho \"== guide\"\nd=non; grep -q 'Politique de sortie par domaine' docs/egress.md && grep -q 'voie A' docs/egress.md && grep -q 'voie B' docs/egress.md && d=oui\necho \"doc_voies=$d\"\nf2 clean",
+        "commandes": "echo \"== API\"\nA=$(f2 new '{\"runtime\":\"node\",\"ttl\":600,\"network\":\"internet\",\"allow_domains\":[\"@npm\",\"Registry.YarnPkg.com.\",\"*.github.com\",\"@npm\"]}')\necho \"liste=$(f2 api GET /api/sandboxes/$A | sed '/^http=/d' | jq -c '.allow_domains')\"\necho \"joker_large=$(f2 api POST /api/sandboxes '{\"runtime\":\"node\",\"ttl\":60,\"network\":\"internet\",\"allow_domains\":[\"*\"]}' | tail -n 1)\"\necho \"ip_litterale=$(f2 api POST /api/sandboxes '{\"runtime\":\"node\",\"ttl\":60,\"network\":\"internet\",\"allow_domains\":[\"1.1.1.1\"]}' | tail -n 1)\"\necho \"sans_internet=$(f2 api POST /api/sandboxes '{\"runtime\":\"node\",\"ttl\":60,\"allow_domains\":[\"pypi.org\"]}' | tail -n 1)\"\necho \"== guide\"\nd=non; grep -q 'Politique de sortie par domaine' docs/egress.md && grep -qi 'voie A' docs/egress.md && grep -qi 'voie B' docs/egress.md && d=oui\necho \"doc_voies=$d\"\nf2 clean",
         "avant": "L'API d'essai de 1.7 tourne avec le code de cette tâche, sa migration appliquée et `FIRE2_EGRESS_FILTER=1` dans son environnement (sans elle, la liste reçoit `501` : la sandbox serait ouverte alors que la liste dit le contraire).",
         "attendu": "La liste relue est étendue, normalisée et triée, les trois demandes mal formées reçoivent `400`, et `docs/egress.md` porte les deux voies.",
         "controles": [
@@ -310,7 +310,7 @@
             "Pas de slot ici : la table est commune. Le worker y ajoutera un élément par slot (19.5).",
             "Ensemble `resolvers` (`type ifname . ipv4_addr . inet_service`) et règle `iifname . ip daddr . th dport @resolvers accept`, pour UDP et TCP.",
             "Non vérifié ici : la syntaxe d'une règle sur ensemble concaténé (manuel nft).",
-            "Non vérifié ici : une chaîne étrangère (ufw, Docker) peut encore jeter en `input`. Le contrôle de 7.5 ne regarde que `forward` ; 19.5 le traite pour `input`."
+            "Non vérifié ici : une chaîne étrangère (ufw, Docker) peut encore jeter en `input`. Le contrôle `input` du doctor est écrit en 7.5 ; 19.5 ajoute seulement la sonde faite à la création, après le `bind`."
           ]
         },
         "Écris l'ajouteur d'adresses, `AddAllowed(netns, adresses, bail)`, avec les mêmes moyens que l'étape 6 pour parler à nft dans un netns (voir `docs/adr/0001-schema-reseau.md`). Les adresses viennent d'un amont non fiable : `netip.ParseAddr`, jamais un shell.",
@@ -412,7 +412,7 @@
             "`TestStartOrder` (`sandboxmgr`, avec les faux de `manager_test.go`) : règles du netns, puis élément de l'hôte, puis résolveur, puis VM. Une erreur à l'une des trois premières étapes empêche la VM de démarrer."
           ]
         },
-        "Branche `OnAnswer` du résolveur sur `AddAllowed` (19.4), avec le bail du test. Retire la garde `FIRE2_EGRESS_FILTER` de 19.2 : la liste est maintenant appliquée, l'API la reçoit sans drapeau. `OnRefuse` écrit une ligne `slog` pour l'instant : 19.6 (option) y met le journal.",
+        "Branche `OnAnswer` du résolveur sur `AddAllowed` (19.4), avec le bail du test. Retire la garde `FIRE2_EGRESS_FILTER` de 19.2 : la liste est maintenant appliquée. Retire aussi de `TestCreateSandbox_AllowDomains` le cas qui attend `501`. `OnRefuse` écrit une ligne `slog` pour l'instant : 19.6 (option) y met le journal.",
         {
           "fais": "À la création, dans l'ordre du test, pose les règles et l'ensemble du netns, puis l'élément de l'hôte, puis lance le résolveur, puis démarre la VM.",
           "points": [
@@ -425,7 +425,14 @@
           ]
         },
         "Pour la VM, `/etc/resolv.conf` ne contient que `172.30.0.1` : même chemin que 7.6 (l'agent l'écrit), avec cette adresse à la place des résolveurs de 7.6 (l'argument `fire2.dns=`). Elle est la même dans toutes les VM, donc une VM reprise ou clonée dans un autre slot (étapes 13 à 15) garde un `resolv.conf` juste ; le DNAT de 19.4 la mène au résolveur du slot.",
-        "À la suppression : ferme le résolveur et retire l'élément de l'hôte, par le même rappel que le réseau (`removeNet` de 6.9), pour que l'audit et le balayage d'une VM tuée libèrent aussi le `bind` et l'élément avant que le slot serve de nouveau ; l'ensemble et les règles partent avec le netns. Reconstruis le worker, redéploie-le sur l'hôte d'essai, puis lance la preuve."
+        {
+          "fais": "À la suppression, ferme le résolveur et retire l'élément de l'hôte, par le même rappel que le réseau (`removeNet` de 6.9) ; l'ensemble et les règles partent avec le netns.",
+          "points": [
+            "Raison : l'audit et le balayage d'une VM tuée libèrent ainsi le `bind` et l'élément avant que le slot serve de nouveau.",
+            "N7 : ajoute cette série à la section réseau de `docs/state-divergence.md` (test rouge `TestJailerNetN7FilteredSlotReuse`, tag `jailer_e2e`) : VM filtrée tuée par `cgroup.kill`, audit, nouvelle VM filtrée au même slot, `bind` du résolveur réussi.",
+            "Ensuite : reconstruis le worker, redéploie-le sur l'hôte d'essai, puis lance la preuve."
+          ]
+        }
       ],
       "ou": [
         {
@@ -521,7 +528,13 @@
         "Écris `journal.go` : des entrées `{name, reason, count, first_seen, last_seen}` agrégées par nom, en mémoire ; branche `OnRefuse` du résolveur (19.3) dessus. Ne passe jamais le nom à un shell.",
         "Dans `worker.proto`, ajoute `rpc GetEgressJournal(GetEgressJournalRequest) returns (GetEgressJournalResponse)` ; côté `WorkerGRPCServer`, vérifie l'id avec `checkSandboxID` et rends les erreurs sur le modèle d'`execError` (`grpc_client.go:155`). Le RPC rend l'état en mémoire : un refus se voit tout de suite (le journal vit dans la mémoire du worker : il repart vide quand le worker redémarre, et la description de l'outil le dit).",
         "Le maillon de l'orchestrateur : une méthode `GetEgressJournal` sur le `Client` (`orchestrator/grpc_client.go`, comme `Exec` à la ligne 74), dans l'interface que `http.go` utilise et dans `testutil/fakeworker.go`. Sans elle, ni la route ni son test ne compilent.",
-        "Dans l'orchestrateur, `GET /api/sandboxes/{id}/egress` : même chaîne que `exec` (session, propriétaire avec `404` pour un autre utilisateur, statut `running`, sinon `400`). La réponse porte `allow_domains` et `refused` (liste d'entrées) ; une sandbox sans liste rend deux tableaux vides.",
+        {
+          "fais": "Dans l'orchestrateur, écris `GET /api/sandboxes/{id}/egress`, avec la même chaîne que `exec` : session, propriétaire (`404` pour un autre utilisateur), statut `running`, sinon `400`.",
+          "points": [
+            "Réponse : `allow_domains` et `refused` (liste d'entrées) ; une sandbox sans liste rend deux tableaux vides.",
+            "Erreurs : `writeError` (17.8), car la route vit dans `http.go` ; un `http.Error(` rend `TestNoPlainHTTPError` rouge."
+          ]
+        },
         "Ajoute l'outil MCP `sandbox_egress` dans `cmd/mcp/tools.go`. Sa description dit à l'agent quoi faire : si un téléchargement échoue avec « could not resolve host », lire ce journal ; un nom qui y figure a été refusé par la liste, pas par le réseau, et la liste ne se change qu'en créant une autre sandbox."
       ],
       "ou": [
@@ -833,6 +846,7 @@
             "`PUT /api/vault/{name}` : `400` avant toute requête SQL si le nom ne suit pas `^[a-z0-9][a-z0-9_-]{0,39}$`. Corps `{\"value\":\"…\"}` de 1 à 4096 octets, 8 Kio au plus par `http.MaxBytesReader`. Rend `204` et remplace une valeur existante.",
             "`GET /api/vault` : rend `[{\"name\",\"created_at\"}]`. Une liste vide se rend `[]`, jamais `null` : en Go, initialise la tranche avec `make([]entry, 0)`.",
             "`DELETE /api/vault/{name}` : `204`, ou `404` si le nom n'existe pas pour cet utilisateur.",
+            "Erreurs : `writeError` (17.8), codes `invalid_request` et `not_found`. Un `http.Error(` dans `vault_http.go` rend `TestNoPlainHTTPError` rouge.",
             "`AllowedMethods` (`app.go:37`) : ajoute `\"PUT\"`, sinon le front navigateur ne peut pas écrire un secret."
           ]
         },
@@ -954,7 +968,7 @@
             "En-têtes : seuls `Authorization` et `X-Api-Key` sont acceptés ; `Host`, `Cookie` et `Proxy-Authorization` sont refusés.",
             "`ttl` : 0 prend la durée de la sandbox ; au-delà de cette durée, il est refusé.",
             "Garde `501` : tant que 19.13 n'est pas fait, personne ne pose l'en-tête, donc une liste `vault` non vide reçoit `501` (`vault not enforced yet`) sauf si `FIRE2_VAULT_PROXY=1` est posée sur l'orchestrateur (éteinte par défaut). Ajoute ce cas au test ; 19.13 retire la garde.",
-            "Preuve de 19.10 et de 19.11 : relance l'API d'essai de 1.7 avec `FIRE2_VAULT_PROXY=1`, sans quoi `f2 new` échoue sur le `501`."
+            "Preuve de 19.10 et de 19.11 : relance l'API d'essai avec `FIRE2_VAULT_PROXY=1` en gardant `FIRE2_VAULT_KEY` de 19.9, sans quoi `f2 new` échoue sur le `501`."
           ]
         },
         "Écris `internal/packages/vault/rules.go` : `ParseVaultRules(règles, noms du coffre de l'utilisateur, allow_domains, durée de la sandbox)` rend les règles bornées (`rule_id`, `expires_at`) ou une erreur qui nomme la règle fautive.",
@@ -1231,7 +1245,7 @@
         "Écris d'abord les tests, rouges. `TestVaultRedirectRendering` (`vmnet`) : le texte du netns redirige `198.51.100.1:7110` vers l'adresse hôte du veth et l'accepte avant `vm-interne` ; l'ensemble `resolvers` de l'hôte reçoit un élément pour le port 7110, jamais un autre port. `TestJournalVaultUse` (`egress`, `journal_test.go`) : un appel au proxy ajoute `{kind: \"vault\", domain, method, status, rule_id}` au journal de 19.6, sans le chemin de requête ni la valeur.",
         "Dans `vmnet`, ajoute la redirection (DNAT dans la chaîne `dns_redirect` de 19.4) et l'accept avant `vm-interne` ; pour l'hôte, un élément de plus dans `resolvers` (veth, adresse, 7110) : même exception étroite que pour le port 53, rien d'autre.",
         "À la création d'une sandbox qui porte des règles, après le résolveur de 19.5 : un écouteur par VM sur l'adresse hôte du veth, port `FIRE2_VAULT_PORT` (7110 par défaut), jamais `0.0.0.0`, qui sert le proxy avec un `Resolver` du worker fondé sur `ResolveVaultRule` (19.11). Retire tout à la suppression, et relance l'écouteur dans `Recover` d'après `egress.json`.",
-        "Ajoute chaque appel au journal de 19.6 (champ `vault_uses` à ajouter à `GetEgressJournalResponse` dans `worker.proto`, puis à la réponse de `GET /egress`). Lance la preuve : elle compare le contenu des dossiers de la VM où une valeur peut tomber (`/tmp /root /home /etc /var /run /srv`). Retire la garde `FIRE2_VAULT_PROXY` de 19.10."
+        "Ajoute chaque appel au journal de 19.6 (champ `vault_uses` à ajouter à `GetEgressJournalResponse` dans `worker.proto`, puis à la réponse de `GET /egress`). Lance la preuve : elle compare le contenu des dossiers de la VM où une valeur peut tomber (`/tmp /root /home /etc /var /run /srv`). Retire la garde `FIRE2_VAULT_PROXY` de 19.10 et le cas `501` de son test."
       ],
       "ou": [
         {
