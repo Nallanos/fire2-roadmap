@@ -104,8 +104,8 @@
     "La notion : `/proc/sys/kernel/random/boot_id` est tiré une fois par démarrage du noyau.",
     "Une question qui débloque : quelle commande de l'image te donne 8 octets d'aléa sans rien installer ?"
    ],
-   "exemple_sortie": "== premier démarrage\nboot_id=3b1f0c2e-8d4a-4a7e-9c11-5e2f7a6d9b10\nmachine_id=absent\nhostname=sandbox\nheure=1766500112\nalea=9a41c07d3be85f12\nip=172.30.0.2\nexit=0\n== second démarrage\nboot_id=c7d2e9a4-1f60-4b3b-a8d5-0e93b4c1f7a2\nmachine_id=absent\nhostname=sandbox\nheure=1766500113\nalea=02be7f19c4d6a830\nip=172.30.0.2\nexit=0\n== comparaison\nboot_id_distincts=oui\nalea_distincts=oui\necart_hote_s=-1\nsuppression http=204\nsuppression http=204",
-   "exemple_rate": "== premier démarrage\nboot_id=3b1f0c2e-8d4a-4a7e-9c11-5e2f7a6d9b10\nmachine_id=absent\nhostname=sandbox\nheure=1766500112\nsh: 6: od: not found\nalea=\nip=172.30.0.2\nexit=0\n== second démarrage\nboot_id=c7d2e9a4-1f60-4b3b-a8d5-0e93b4c1f7a2\nmachine_id=absent\nhostname=sandbox\nheure=1766500113\nsh: 6: od: not found\nalea=\nip=172.30.0.2\nexit=0\n== comparaison\nboot_id_distincts=oui\necart_hote_s=-1\nsuppression http=204\nsuppression http=204"
+   "exemple_sortie": "== premier démarrage\nboot_id=3b1f0c2e-8d4a-4a7e-9c11-5e2f7a6d9b10\nmachine_id=absent\nhostname=sandbox\nheure=1766500112\nalea=9a41c07d3be85f12\nip=172.30.0.2\nexit=0\n== second démarrage\nboot_id=c7d2e9a4-1f60-4b3b-a8d5-0e93b4c1f7a2\nmachine_id=absent\nhostname=sandbox\nheure=1766500113\nalea=02be7f19c4d6a830\nip=172.30.0.2\nexit=0\n== comparaison\nboot_id_distincts=oui\nalea_distincts=oui\necart_hote_s=-1\nsuppression http=202\nsuppression http=202",
+   "exemple_rate": "== premier démarrage\nboot_id=3b1f0c2e-8d4a-4a7e-9c11-5e2f7a6d9b10\nmachine_id=absent\nhostname=sandbox\nheure=1766500112\nsh: 6: od: not found\nalea=\nip=172.30.0.2\nexit=0\n== second démarrage\nboot_id=c7d2e9a4-1f60-4b3b-a8d5-0e93b4c1f7a2\nmachine_id=absent\nhostname=sandbox\nheure=1766500113\nsh: 6: od: not found\nalea=\nip=172.30.0.2\nexit=0\n== comparaison\nboot_id_distincts=oui\necart_hote_s=-1\nsuppression http=202\nsuppression http=202"
   },
   {
    "id": "14.2",
@@ -1234,8 +1234,8 @@
     "La notion : une preuve par un test ne couvre que les cas que le test fabrique.",
     "Une question : quelle ligne de la démo resterait verte si tu cassais une des tâches précédentes ?"
    ],
-   "exemple_sortie": "avant vm=0\navant shim=0\navant volumes=0\navant netns=0\navant cartes=0\navant cgroups=0\nheures_justes=oui\naleas_differents=oui\nuids_differents=oui\nnoms_differents=oui\nsources_vues_hote=2\n--- PASS: TestCloneDemo (26.00s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t26.090s\n== mesures commitées\nclone_p50_commite=410\nsuppression http=204\napres vm=0\napres shim=0\napres volumes=0\napres netns=0\napres cartes=0\napres cgroups=0\nresidu=0",
-   "exemple_rate": "avant vm=0\navant shim=0\navant volumes=0\navant netns=0\navant cartes=0\navant cgroups=0\nheures_justes=oui\naleas_differents=non\nuids_differents=oui\nnoms_differents=oui\nsources_vues_hote=2\n--- FAIL: TestCloneDemo (26.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t26.1s\n== mesures commitées\nsuppression http=204\napres vm=0\napres shim=0\napres volumes=0\napres netns=0\napres cartes=0\napres cgroups=0\nresidu=0"
+   "exemple_sortie": "avant vm=0\navant shim=0\navant volumes=0\navant netns=0\navant cartes=0\navant cgroups=0\nheures_justes=oui\naleas_differents=oui\nuids_differents=oui\nnoms_differents=oui\nsources_vues_hote=2\n--- PASS: TestCloneDemo (26.00s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t26.090s\n== mesures commitées\nclone_p50_commite=410\nsuppression http=202\napres vm=0\napres shim=0\napres volumes=0\napres netns=0\napres cartes=0\napres cgroups=0\nresidu=0",
+   "exemple_rate": "avant vm=0\navant shim=0\navant volumes=0\navant netns=0\navant cartes=0\navant cgroups=0\nheures_justes=oui\naleas_differents=non\nuids_differents=oui\nnoms_differents=oui\nsources_vues_hote=2\n--- FAIL: TestCloneDemo (26.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t26.1s\n== mesures commitées\nsuppression http=202\napres vm=0\napres shim=0\napres volumes=0\napres netns=0\napres cartes=0\napres cgroups=0\nresidu=0"
   }
  ],
  "notions": {

@@ -370,8 +370,8 @@
         "Un hôte a deux niveaux de binaire : le fichier installé et la copie qu'en fait le jailer dans le jail ; `/proc/<pid>/exe` montre ce que le processus exécute vraiment.",
         "Quelle commande lit la version du processus en cours, sans dépendre du nom du fichier sur le disque ?"
       ],
-      "exemple_sortie": "== processeur de l'hôte\nxsave=8\n== test de cohérence de la doc\n--- PASS: TestFirecrackerVersionMentionsAgree (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.011s\n== binaires sur l'hôte\nFirecracker v1.19.0\nJailer v1.19.0\nv13.0.0\n== une sandbox neuve utilise ce binaire\nvivant\nexit=0\nsha_ok=oui\n== le worker refuse l'ancienne version\nrefus_ancienne_version=1\nsuppression http=204",
-      "exemple_rate": "== processeur de l'hôte\nxsave=0\n== test de cohérence de la doc\n--- FAIL: TestFirecrackerVersionMentionsAgree (0.00s)\nFAIL\n== binaires sur l'hôte\nFirecracker v1.16.1\nJailer v1.16.1\nv10.0.0\n== une sandbox neuve utilise ce binaire\nvivant\nexit=0\nsha_ok=non\n== le worker refuse l'ancienne version\nrefus_ancienne_version=0\nsuppression http=204"
+      "exemple_sortie": "== processeur de l'hôte\nxsave=8\n== test de cohérence de la doc\n--- PASS: TestFirecrackerVersionMentionsAgree (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.011s\n== binaires sur l'hôte\nFirecracker v1.19.0\nJailer v1.19.0\nv13.0.0\n== une sandbox neuve utilise ce binaire\nvivant\nexit=0\nsha_ok=oui\n== le worker refuse l'ancienne version\nrefus_ancienne_version=1\nsuppression http=202",
+      "exemple_rate": "== processeur de l'hôte\nxsave=0\n== test de cohérence de la doc\n--- FAIL: TestFirecrackerVersionMentionsAgree (0.00s)\nFAIL\n== binaires sur l'hôte\nFirecracker v1.16.1\nJailer v1.16.1\nv10.0.0\n== une sandbox neuve utilise ce binaire\nvivant\nexit=0\nsha_ok=non\n== le worker refuse l'ancienne version\nrefus_ancienne_version=0\nsuppression http=202"
     },
     {
       "id": "4.4",
@@ -620,8 +620,8 @@
         "`/proc/<pid>/limits` donne la limite du processus en cours ; le PID de Firecracker est la seule entrée de `cgroup.procs` du cgroup de la VM.",
         "Quelle valeur de `memMiB` la fonction `jail` reçoit-elle déjà, et que faut-il en faire avant le décalage de 20 bits ?"
       ],
-      "exemple_sortie": "== test unitaire\n--- PASS: TestJailerFSizeFollowsGuestMemory (0.00s)\n--- PASS: TestJailerLimits (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.012s\n== limite de taille de fichier des Firecracker en cours\nfsize_mem128=201326592\nfsize_mem256=335544320\nfsize_differents=oui\nsuppression http=204\nsuppression http=204",
-      "exemple_rate": "== test unitaire\n--- FAIL: TestJailerFSizeFollowsGuestMemory (0.00s)\n--- FAIL: TestJailerLimits (0.00s)\nFAIL\n== limite de taille de fichier des Firecracker en cours\nfsize_mem128=67108864\nfsize_mem256=67108864\nfsize_differents=non\nsuppression http=204\nsuppression http=204"
+      "exemple_sortie": "== test unitaire\n--- PASS: TestJailerFSizeFollowsGuestMemory (0.00s)\n--- PASS: TestJailerLimits (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.012s\n== limite de taille de fichier des Firecracker en cours\nfsize_mem128=201326592\nfsize_mem256=335544320\nfsize_differents=oui\nsuppression http=202\nsuppression http=202",
+      "exemple_rate": "== test unitaire\n--- FAIL: TestJailerFSizeFollowsGuestMemory (0.00s)\n--- FAIL: TestJailerLimits (0.00s)\nFAIL\n== limite de taille de fichier des Firecracker en cours\nfsize_mem128=67108864\nfsize_mem256=67108864\nfsize_differents=non\nsuppression http=202\nsuppression http=202"
     },
     {
       "id": "4.6",
@@ -769,7 +769,7 @@
         "Une ligne `# CONFIG_X is not set` est un commentaire pour `grep -x`, pas une absence de ligne : cherche la ligne exacte `CONFIG_X=y`.",
         "Que doit rendre le script quand la liste contient une option que la config ne mentionne nulle part ?"
       ],
-      "exemple_sortie": "== config 6.18 de la CI de Firecracker\ncheck-config: 14 options required, 0 missing\nreel_6_18=ok\n== sans VIRTIO_NET\ncheck-config: missing CONFIG_VIRTIO_NET (the guest NIC driver; the kernel has no modules)\ncheck-config: 14 options required, 1 missing\nsans_virtio_net=refuse\n== IP_PNP en module\nmodule_ip_pnp=refuse\n== noyau de l'hôte d'essai\nkernel_sha_ok=oui\ncheck-config: 14 options required, 0 missing\nhote=ok\n== transport virtio décidé\ntransport=mmio\n6.18.2\nexit=0\npilote_virtio_net=oui\nexit=0\nsuppression http=204",
+      "exemple_sortie": "== config 6.18 de la CI de Firecracker\ncheck-config: 14 options required, 0 missing\nreel_6_18=ok\n== sans VIRTIO_NET\ncheck-config: missing CONFIG_VIRTIO_NET (the guest NIC driver; the kernel has no modules)\ncheck-config: 14 options required, 1 missing\nsans_virtio_net=refuse\n== IP_PNP en module\nmodule_ip_pnp=refuse\n== noyau de l'hôte d'essai\nkernel_sha_ok=oui\ncheck-config: 14 options required, 0 missing\nhote=ok\n== transport virtio décidé\ntransport=mmio\n6.18.2\nexit=0\npilote_virtio_net=oui\nexit=0\nsuppression http=202",
       "exemple_rate": "== config 6.18 de la CI de Firecracker\ncheck-config: 14 options required, 0 missing\nreel_6_18=ok\n== sans VIRTIO_NET\ncheck-config: 14 options required, 0 missing\nsans_virtio_net=accepte\n== IP_PNP en module\nmodule_ip_pnp=accepte\n== noyau de l'hôte d'essai\nkernel_sha_ok=non\nhote=echec\n== transport virtio décidé\ntransport=\n6.1.102\nexit=0\npilote_virtio_net=non\nexit=0"
     },
     {
@@ -882,8 +882,8 @@
         "Un montage loop, `chroot` et `apt-get` avec `DEBIAN_FRONTEND=noninteractive` ; `resolv.conf` doit exister dans le chroot pour que `apt` résolve.",
         "Quelle commande vérifie, sans démarrer de VM, que le fichier d'image contient git ? (`debugfs -R \"stat /usr/bin/git\"`)"
       ],
-      "exemple_sortie": "== git\ngit version 2.43.0\nexit=0\n== iproute2 et curl\nip utility, iproute2-6.1.0, libbpf 1.3.0\ncurl 8.5.0 (x86_64-pc-linux-gnu) libcurl/8.5.0 OpenSSL/3.0.13 zlib/1.3 brotli/1.1.0 zstd/1.5.5 libidn2/2.3.7\nexit=0\n== image propre\nimage_propre=oui\nexit=0\n== un outil qui échoue n'est pas un outil absent\nfatal: not a git repository (or any of the parent directories): .git\nexit=128\nsuppression http=204",
-      "exemple_rate": "== git\nsh: 1: git: not found\nexit=127\n== iproute2 et curl\nip utility, iproute2-6.1.0, libbpf 1.3.0\ncurl 8.5.0 (x86_64-pc-linux-gnu) libcurl/8.5.0\nexit=0\n== image propre\nimage_propre=non\nexit=0\n== un outil qui échoue n'est pas un outil absent\nsh: 1: git: not found\nexit=127\nsuppression http=204"
+      "exemple_sortie": "== git\ngit version 2.43.0\nexit=0\n== iproute2 et curl\nip utility, iproute2-6.1.0, libbpf 1.3.0\ncurl 8.5.0 (x86_64-pc-linux-gnu) libcurl/8.5.0 OpenSSL/3.0.13 zlib/1.3 brotli/1.1.0 zstd/1.5.5 libidn2/2.3.7\nexit=0\n== image propre\nimage_propre=oui\nexit=0\n== un outil qui échoue n'est pas un outil absent\nfatal: not a git repository (or any of the parent directories): .git\nexit=128\nsuppression http=202",
+      "exemple_rate": "== git\nsh: 1: git: not found\nexit=127\n== iproute2 et curl\nip utility, iproute2-6.1.0, libbpf 1.3.0\ncurl 8.5.0 (x86_64-pc-linux-gnu) libcurl/8.5.0\nexit=0\n== image propre\nimage_propre=non\nexit=0\n== un outil qui échoue n'est pas un outil absent\nsh: 1: git: not found\nexit=127\nsuppression http=202"
     },
     {
       "id": "4.8",
@@ -993,8 +993,8 @@
         "Les lignes `create_ms` et `exec_ms` portent p50, p95 et n : recopie-les telles quelles, ne les arrondis pas.",
         "Quelle mesure de plus, avec un seul changement défait, dirait lequel des trois pèse ?"
       ],
-      "exemple_sortie": "== version sur l'hôte\nFirecracker v1.19.0\n== suite jailer_e2e, trace la plus récente\ntrace=docs/mesures/jailer-e2e-2026-12-23-3ab2f45.txt\ne2e_vert=oui\n== git dans une sandbox neuve\ngit version 2.43.0\nexit=0\n== démarrage à froid, 15 essais\ncreate_ms p50=612 p95=840 n=15\nexec_ms p50=121 p95=190 n=15\nsuppression http=204\n== comparaison\nligne_1_16=1\nligne_cible=1\n| 1.16.1 | 6.1.188 | 8f3a91c | 640 | 905 | 118 | 176 | 15 | 2026-12-23 | 3ab2f45 |\n| 1.19.0 | 6.18.65 | c04d7be | 612 | 840 | 121 | 190 | 15 | 2026-12-23 | 7be19aa |",
-      "exemple_rate": "== version sur l'hôte\nFirecracker v1.16.1\n== suite jailer_e2e, trace la plus récente\ntrace=docs/mesures/jailer-e2e-2026-12-23-3ab2f45.txt\ne2e_vert=non\n== git dans une sandbox neuve\nsh: 1: git: not found\nexit=127\n== démarrage à froid, 15 essais\ncreate_ms p50=640 p95=905 n=5\nsuppression http=204\n== comparaison\nligne_1_16=0\nligne_cible=0"
+      "exemple_sortie": "== version sur l'hôte\nFirecracker v1.19.0\n== suite jailer_e2e, trace la plus récente\ntrace=docs/mesures/jailer-e2e-2026-12-23-3ab2f45.txt\ne2e_vert=oui\n== git dans une sandbox neuve\ngit version 2.43.0\nexit=0\n== démarrage à froid, 15 essais\ncreate_ms p50=612 p95=840 n=15\nexec_ms p50=121 p95=190 n=15\nsuppression http=202\n== comparaison\nligne_1_16=1\nligne_cible=1\n| 1.16.1 | 6.1.188 | 8f3a91c | 640 | 905 | 118 | 176 | 15 | 2026-12-23 | 3ab2f45 |\n| 1.19.0 | 6.18.65 | c04d7be | 612 | 840 | 121 | 190 | 15 | 2026-12-23 | 7be19aa |",
+      "exemple_rate": "== version sur l'hôte\nFirecracker v1.16.1\n== suite jailer_e2e, trace la plus récente\ntrace=docs/mesures/jailer-e2e-2026-12-23-3ab2f45.txt\ne2e_vert=non\n== git dans une sandbox neuve\nsh: 1: git: not found\nexit=127\n== démarrage à froid, 15 essais\ncreate_ms p50=640 p95=905 n=5\nsuppression http=202\n== comparaison\nligne_1_16=0\nligne_cible=0"
     }
   ],
   "notions": {

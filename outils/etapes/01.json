@@ -835,7 +835,7 @@
         "Priorité des variables d'Ansible : `-e` est la plus forte, `group_vars` une des plus faibles",
         "Que lis-tu dans `journalctl -u fire2-worker` si le worker refuse de démarrer, et dans `/tmp/api.log` si la création rend 502 ?"
       ],
-      "exemple_sortie": "== une sandbox répond\nreponse-42\nexit=0\nsuppression http=204",
+      "exemple_sortie": "== une sandbox répond\nreponse-42\nexit=0\nsuppression http=202",
       "exemple_rate": "== une sandbox répond\ncurl: (7) Failed to connect to localhost port 8081 after 0 ms: Couldn't connect to server\ncurl: (7) Failed to connect to localhost port 8081 after 0 ms: Couldn't connect to server"
     },
     {

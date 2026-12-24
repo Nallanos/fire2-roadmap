@@ -1809,8 +1809,8 @@
     "Le même `startPause` sert la route et le reaper : que doit-il rendre pour que chacun choisisse sa réponse, 503 ou arrêt ?",
     "Que doit faire la requête de réclamation pour une sandbox `running` dont le détenteur est `inactive` ?"
    ],
-   "exemple_sortie": "== TTL : pause ou arrêt selon on_expire\necrit\nexit=0\npause_a_lecheance=paused\nstop_par_defaut=stopped\nhttp=202\nfichier_apres_pause_auto=intact\nreprise_non_reclamee=running\nsuppression http=202\nsuppression http=204",
-   "exemple_rate": "== TTL : pause ou arrêt selon on_expire\necrit\nexit=0\npause_a_lecheance=stopped\nstop_par_defaut=stopped\nhttp=409\nfichier_apres_pause_auto=perdu\nreprise_non_reclamee=paused\nsuppression http=204\nsuppression http=204"
+   "exemple_sortie": "== TTL : pause ou arrêt selon on_expire\necrit\nexit=0\npause_a_lecheance=paused\nstop_par_defaut=stopped\nhttp=202\nfichier_apres_pause_auto=intact\nreprise_non_reclamee=running\nsuppression http=202\nsuppression http=202",
+   "exemple_rate": "== TTL : pause ou arrêt selon on_expire\necrit\nexit=0\npause_a_lecheance=stopped\nstop_par_defaut=stopped\nhttp=409\nfichier_apres_pause_auto=perdu\nreprise_non_reclamee=paused\nsuppression http=202\nsuppression http=202"
   },
   {
    "id": "15.17",
@@ -1945,7 +1945,7 @@
     "Si tu tues le worker pendant `pausing` au lieu de `paused`, quelle étape du job de pause décide de la suite, et qui le relance ?"
    ],
    "exemple_sortie": "avant vm=0\navant shim=0\navant volumes=0\navant netns=0\navant cartes=0\navant cgroups=0\n== session 1 : créer, écrire, mettre en pause\npause_via_mcp=paused\n== le worker est tué pendant la pause\nworker_redemarre=oui\nstatut_apres_kill=paused worker=active\n== session 2 : reprendre et relire\nreprise_et_fichier=running_intact\n== session 3 : garder l'état, cloner\nclone_et_fichier=running_intact\n== nettoyage\nhttp=202\nsuppression http=202\nsuppression http=202\nsnapshots_restants=0\napres vm=0\napres shim=0\napres volumes=0\napres netns=0\napres cartes=0\napres cgroups=0\nresidu=0",
-   "exemple_rate": "== session 1 : créer, écrire, mettre en pause\npause_via_mcp=paused\n== le worker est tué pendant la pause\nworker_redemarre=non\nstatut_apres_kill=failed worker=active\n== session 2 : reprendre et relire\nreprise_et_fichier=perdu\n== session 3 : garder l'état, cloner\nclone_et_fichier=perdu\n== nettoyage\nhttp=404\nsuppression http=204\nsnapshots_restants=1\npas rentré: volumes +1\nresidu=1"
+   "exemple_rate": "== session 1 : créer, écrire, mettre en pause\npause_via_mcp=paused\n== le worker est tué pendant la pause\nworker_redemarre=non\nstatut_apres_kill=failed worker=active\n== session 2 : reprendre et relire\nreprise_et_fichier=perdu\n== session 3 : garder l'état, cloner\nclone_et_fichier=perdu\n== nettoyage\nhttp=404\nsuppression http=202\nsnapshots_restants=1\npas rentré: volumes +1\nresidu=1"
   }
  ],
  "notions": {
