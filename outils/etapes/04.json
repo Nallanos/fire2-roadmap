@@ -3,20 +3,20 @@
  "titre": "Un moteur à jour",
  "court": "Moteur",
  "scene": "requete",
- "pourquoi": "fire2 épingle Firecracker 1.16.1 : l'Ansible, une ligne de `docs/ARCHITECTURE.md` et les mesures n'ont jamais connu d'autre version, et personne ne contrôle qu'un binaire installé est celui qu'on croit. Le noyau invité n'a ni recette ni liste d'options, `RLIMIT_FSIZE` vaut 64 Mio pour toutes les VM, et l'image n'a pas git. Aucun snapshot n'existe : changer de version, de noyau et d'image ne casse rien aujourd'hui, ce sera plus cher ensuite.",
- "capacite": "fire2 tourne sur Firecracker 1.19 dont version et sommes sont vérifiées au démarrage, avec une suite de jail verte et datée, un noyau contrôlé, une limite de fichier qui suit la mémoire de la VM et une image où `git` répond.",
- "arret": "Un hôte à jour, mesuré et vérifié, prêt pour l'étape 5 (essai à la main), mais pas encore de réseau.",
+ "pourquoi": "fire2 utilise Firecracker 1.16.1 (version fixée dans Ansible), que Firecracker ne maintient plus depuis le 03/12/2026 : l'Ansible, une ligne de `docs/ARCHITECTURE.md` et les mesures n'ont jamais connu d'autre version, et personne ne contrôle qu'un binaire installé est celui qu'on croit. Le noyau invité n'a ni recette ni liste d'options, `RLIMIT_FSIZE` vaut 64 Mio pour toutes les VM, et l'image n'a pas git. Aucun snapshot n'existe : changer de version, de noyau et d'image ne casse rien aujourd'hui, ce sera plus cher ensuite.",
+ "capacite": "fire2 tourne sur Firecracker 1.19 (repli 1.18) dont version et sommes sont vérifiées au démarrage, avec une suite de jail verte et datée, un noyau contrôlé dont le transport virtio est choisi par écrit, une limite de fichier qui suit la mémoire de la VM et une image où `git` répond.",
+ "arret": "Après 4.4 : un hôte en Firecracker 1.19 avec une suite de jail verte et datée. Après 4.8 : en plus mesuré, noyau et image contrôlés, prêt pour l'étape 5 (essai à la main), mais pas encore de réseau.",
  "taches": [
   {
    "id": "4.1",
-   "titre": "Lire les changelogs et verrouiller la version",
-   "minutes": 75,
+   "titre": "Verrouiller la version de Firecracker",
+   "minutes": 60,
    "piece": "f.versions",
-   "but": "Une page `docs/firecracker-upgrade.md` dit, release par release de 1.16.2 à 1.19.0, ce qui touche fire2 et ce qui reste à revalider. Un test échoue dès que `firecracker_version` bouge sans que les mentions marquées de la doc suivent.",
-   "pourquoi": "La 1.16.1 n'est plus supportée par Firecracker depuis le 03/12/2026 (source : `recherche/63-projet-maintenu-portfolio.md`, non vérifié sur le site de Firecracker). Sa version est écrite dans `firecracker_version` (Ansible) et dans `docs/ARCHITECTURE.md` (« v1.16 » ligne 27, « 1.16.1 » lignes 67 et 90), et rien ne relie ces endroits : le jour du changement, une phrase garde l'ancien numéro. Elle porte aussi le défaut vsock après pause puis reprise, corrigé en 1.17.0 (#6100) : les snapshots de l'étape 12 le subiraient.",
+   "but": "Une page `docs/firecracker-upgrade.md` dit quelle version viser, laquelle prendre en repli, à quelles conditions en choisir une autre et à quel rythme monter. Un test échoue dès que `firecracker_version` bouge sans que les mentions marquées de la doc suivent.",
+   "pourquoi": "La 1.16.1 n'est plus maintenue par Firecracker depuis le 03/12/2026 (ligne v1.16 du tableau de `docs/RELEASE_POLICY.md`). Sa version est écrite dans `firecracker_version` (Ansible) et dans `docs/ARCHITECTURE.md` (« v1.16 » ligne 27, « 1.16.1 » lignes 67 et 90), et rien ne relie ces endroits : le jour du changement, une phrase garde l'ancien numéro. Elle porte aussi le défaut vsock après pause puis reprise (#6100), corrigé en 1.16.2 et en 1.17.0 : les snapshots de l'étape 12 le subiraient.",
    "pas": [
-    "Lis les sections 1.17.0, 1.18.0 et 1.19.0 du `CHANGELOG.md` de Firecracker (Changed, Removed, Fixed d'abord) et les notes de la release 1.16.2, qui n'a pas de section dans ce fichier. Garde chaque point qui touche ce que fire2 utilise : `GET /` sur l'API, les clés `boot-source`, `drives`, `machine-config` et `vsock` du fichier de configuration, et les options du jailer passées par `jailerArgs`.",
-    "Écris `docs/firecracker-upgrade.md`, en anglais comme `docs/ARCHITECTURE.md` : un tableau `| release | what changed | effect on fire2 | where to check |`, une ligne par release de 1.16.2 à 1.19.0, chaque ligne commençant par `| 1.17.0 |` (le numéro de la release). La colonne « effect » vaut `none`, `revalidate` ou `change`.",
+    "Relis `recherche/31-firecracker-snapshots.md` §14.3 et la décision D7 de `recherche/83-architecture-cible.md` : la lecture des changelogs de la 1.16.2 à la 1.19.0 y est faite, ne la refais pas. Rouvre seulement la page de release de la version que tu vises le jour où tu travailles (la 1.19.0 date du 17/12/2026, et aucune 1.19.1 n'était sortie le 24/12/2026 : à revérifier avec `gh release list -R firecracker-microvm/firecracker`).",
+    "Écris `docs/firecracker-upgrade.md`, en anglais comme `docs/ARCHITECTURE.md`. Une ligne `target: 1.19.0` (ou la 1.19.1 si elle est sortie) et une ligne `fallback: 1.18.0`. Puis trois lignes commençant par `rule:` : prendre la dernière 1.x.0 qui a au moins 7 jours ou dont une 1.x.1 est sortie, sans issue ouverte propre à cette version qui touche le démarrage, `GET /`, `PATCH /vm`, l'exec par vsock, le jailer ou le tap (sinon descendre au repli) ; regarder les releases une fois par mois et ne monter qu'une mineure par trimestre ; traiter chaque montée, même d'un correctif, comme une rupture : elle peut changer le format d'état et périme les snapshots déjà pris.",
     "Dans `docs/ARCHITECTURE.md`, fais précéder d'un marqueur `<!-- fc-version -->` le numéro des mentions qui décrivent la version en service (ligne 27). Ne marque pas les mesures (ligne 67) : une mesure garde la version sur laquelle elle a été faite.",
     "Écris le test `TestFirecrackerVersionMentionsAgree` dans `internal/packages/sandboxmgr/firecracker_version_test.go` : il lit `firecracker_version` dans `ansible/roles/fire2_worker/defaults/main.yml` et vérifie que chaque numéro marqué est un préfixe de la version épinglée. Il échoue aussi s'il ne trouve aucun marqueur dans `docs/ARCHITECTURE.md`. Vérifie qu'il devient rouge quand tu mets `1.17.0` dans le YAML (avec `1.16.2`, le marqueur « 1.16 » resterait un préfixe valide et le test passerait), puis remets `1.16.1`.",
     "Ajoute `TestFirecrackerVersionMentionsDisagree` : même contrôle, appelé par une fonction pure, sur des fichiers écrits dans `t.TempDir()` avec une version qui ne concorde pas. Le test exige un message qui donne le fichier et la ligne."
@@ -43,9 +43,9 @@
      "note": "`jailerArgs`, les options du jailer que fire2 emploie"
     },
     {
-     "nom": "CHANGELOG.md:503",
-     "url": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/CHANGELOG.md#L503",
-     "note": "la correction vsock #6100, dans la section 1.17.0"
+     "nom": "docs/RELEASE_POLICY.md:96",
+     "url": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/RELEASE_POLICY.md#L96",
+     "note": "la ligne v1.16 : fin de support le 03/12/2026"
     }
    ],
    "deps": [
@@ -55,10 +55,10 @@
     "jailer"
    ],
    "prediction": "Combien de lignes de `docs/ARCHITECTURE.md` portent un numéro de version de Firecracker aujourd'hui, et lesquelles décrivent ce qui tourne plutôt qu'une mesure ? Écris ta réponse, puis compte avec `grep -n '1\\.16' docs/ARCHITECTURE.md`.",
-   "apres": "Une version de Firecracker épinglée dans Ansible ne peut plus s'éloigner en silence des mentions marquées de la doc, et la page `docs/firecracker-upgrade.md` dit quoi relire à chaque montée.",
+   "apres": "Une version de Firecracker épinglée dans Ansible ne peut plus s'éloigner en silence des mentions marquées de la doc, et la page `docs/firecracker-upgrade.md` dit quelle version viser, quand en choisir une autre et à quel rythme monter.",
    "preuve": {
-    "commandes": "echo \"== les deux tests\"\ngo test -count=1 -v -run '^TestFirecrackerVersionMentions(Agree|Disagree)$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== page des changements\"\necho releases_avec_effet=$(grep -E '^\\| 1\\.(16\\.2|17\\.0|18\\.0|19\\.0) \\|[^|]+\\| (none|revalidate|change) \\|' docs/firecracker-upgrade.md | cut -d'|' -f2 | sort -u | wc -l)\necho \"== mentions marquées\"\necho marqueurs=$(grep -c 'fc-version' docs/ARCHITECTURE.md)",
-    "attendu": "Les deux tests passent, la page donne un effet pour chacune des quatre releases, et `docs/ARCHITECTURE.md` porte au moins un marqueur.",
+    "commandes": "echo \"== les deux tests\"\ngo test -count=1 -v -run '^TestFirecrackerVersionMentions(Agree|Disagree)$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== page de montée\"\necho cible=$(sed -n 's/^target: //p' docs/firecracker-upgrade.md | head -1)\necho repli=$(sed -n 's/^fallback: //p' docs/firecracker-upgrade.md | head -1)\necho regles=$(grep -c '^rule:' docs/firecracker-upgrade.md)\necho \"== mentions marquées\"\necho marqueurs=$(grep -c 'fc-version' docs/ARCHITECTURE.md)",
+    "attendu": "Les deux tests passent, la page nomme une version visée en 1.19 ou plus et un repli en 1.17 ou 1.18 et porte au moins trois règles, et `docs/ARCHITECTURE.md` porte au moins un marqueur.",
     "controles": [
      {
       "libelle": "le test de cohérence passe sur les vrais fichiers",
@@ -75,10 +75,20 @@
       "absent": "^(--- FAIL|--- SKIP|FAIL\\b)"
      },
      {
-      "libelle": "une ligne et un effet (none, revalidate ou change) par release de 1.16.2 à 1.19.0",
-      "motif": "^releases_avec_effet=(\\d+)$",
-      "min": 4,
-      "aide": "Chaque ligne du tableau doit commencer par `| 1.17.0 |` (numéro exact), avec `none`, `revalidate` ou `change` en troisième colonne."
+      "libelle": "la page nomme la version visée (1.19 ou plus)",
+      "motif": "^cible=1\\.(19|[2-9]\\d)\\.\\d+$",
+      "aide": "Il manque la ligne `target: 1.19.0` au début de la ligne, ou la version n'est pas de la forme 1.x.y."
+     },
+     {
+      "libelle": "la page nomme un repli (1.17 ou 1.18)",
+      "motif": "^repli=1\\.1[78]\\.\\d+$",
+      "aide": "Il manque la ligne `fallback: 1.18.0` au début de la ligne."
+     },
+     {
+      "libelle": "au moins trois règles écrites",
+      "motif": "^regles=(\\d+)$",
+      "min": 3,
+      "aide": "Chaque règle tient sur une ligne qui commence par `rule:` : critère de choix, rythme de montée, montée = rupture des snapshots."
      },
      {
       "libelle": "au moins une mention marquée dans la doc",
@@ -97,12 +107,12 @@
     ]
    },
    "indices": [
-    "`docs/ARCHITECTURE.md` lignes 27, 67 et 90, et `ansible/roles/fire2_worker/defaults/main.yml` ligne 38.",
+    "`docs/ARCHITECTURE.md` lignes 27, 67 et 90, `ansible/roles/fire2_worker/defaults/main.yml` ligne 38, et la décision D7 de `recherche/83-architecture-cible.md` pour le critère et la règle de montée.",
     "Une fonction pure qui prend la version épinglée et le contenu des fichiers, et rend une liste de fautes : les deux tests l'appellent, l'un sur les vrais fichiers, l'autre sur ceux de `t.TempDir()`.",
     "Une expression régulière avec un groupe capturant qui lit ce qui suit le marqueur, et `strings.HasPrefix(pinned, numéro)` pour accepter « 1.16 » devant « 1.16.1 »."
    ],
-   "exemple_sortie": "== les deux tests\n--- PASS: TestFirecrackerVersionMentionsAgree (0.00s)\n--- PASS: TestFirecrackerVersionMentionsDisagree (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.011s\n== page des changements\nreleases_avec_effet=4\n== mentions marquées\nmarqueurs=1",
-   "exemple_rate": "== les deux tests\n--- FAIL: TestFirecrackerVersionMentionsAgree (0.00s)\n    firecracker_version_test.go:44: docs/ARCHITECTURE.md:27: marked version 1.15, pinned 1.16.1\n--- PASS: TestFirecrackerVersionMentionsDisagree (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.012s\n== page des changements\nreleases_avec_effet=0\n== mentions marquées\nmarqueurs=0"
+   "exemple_sortie": "== les deux tests\n--- PASS: TestFirecrackerVersionMentionsAgree (0.00s)\n--- PASS: TestFirecrackerVersionMentionsDisagree (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.011s\n== page de montée\ncible=1.19.0\nrepli=1.18.0\nregles=3\n== mentions marquées\nmarqueurs=1",
+   "exemple_rate": "== les deux tests\n--- FAIL: TestFirecrackerVersionMentionsAgree (0.00s)\n    firecracker_version_test.go:44: docs/ARCHITECTURE.md:27: marked version 1.15, pinned 1.16.1\n--- PASS: TestFirecrackerVersionMentionsDisagree (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.012s\n== page de montée\ncible=\nrepli=\nregles=0\n== mentions marquées\nmarqueurs=0"
   },
   {
    "id": "4.2",
@@ -114,7 +124,7 @@
    "pas": [
     "Écris d'abord `TestCheckFirecrackerBinary` dans un nouveau fichier de `internal/packages/sandboxmgr/`. Le faux binaire est un script `#!/bin/sh` posé dans `t.TempDir()` qui répond à `--version` par `Firecracker v1.16.1` (le jailer répond `Jailer v1.16.1`). Cas : bonne version et bonne somme, mauvaise version, mauvaise somme, rien d'attendu.",
     "Ajoute à `Config` les champs lus par `ConfigFromEnv` dans `FIRE2_FIRECRACKER_VERSION`, `FIRE2_FIRECRACKER_SHA256` et `FIRE2_JAILER_SHA256` (la version attendue du jailer est la même que celle de Firecracker : les deux binaires sortent de la même release). Écris `checkFirecrackerBinary` : elle lance `<bin> --version` avec un délai de 5 s et calcule le sha256 du fichier. Recommandation : variable non posée, contrôle sauté avec un avertissement (le développement local et le test existant `TestValidateRequiresTheJailer` n'ont pas de vrai binaire) ; Ansible, lui, pose toujours les trois.",
-    "Appelle-la depuis `Config.Validate`, après le contrôle du jailer et avant celui de la plage d'UID. Messages exigés, un par cause : `firecracker version: binary reports 1.16.1, FIRE2_FIRECRACKER_VERSION expects 1.99.0` et `firecracker sha256 <somme>, FIRE2_FIRECRACKER_SHA256 expects <somme>` (même forme pour le jailer).",
+    "Appelle-la depuis `Config.Validate`, juste après le contrôle que le jailer est un fichier exécutable (`jailer.go` ligne 123) et avant ceux de la base de chroot, de cgroup v2 et de la plage d'UID. Placée plus bas, le refus ne sortirait que sur une machine où cgroup v2 est monté et où `/etc/subuid` et `/etc/subgid` ne chevauchent pas la plage d'UID par défaut : sinon `Validate` sort plus tôt avec un autre message, et la preuve ci-dessous échouerait sur ta machine. Messages exigés, un par cause : `firecracker version: binary reports 1.16.1, FIRE2_FIRECRACKER_VERSION expects 1.99.0` et `firecracker sha256 <somme>, FIRE2_FIRECRACKER_SHA256 expects <somme>` (même forme pour le jailer).",
     "Lance le vrai worker avec une version attendue fausse, en posant `FIRE2_CONTROL_AUTH=off` et `WORKER_GRPC_BIND_HOST=127.0.0.1` : depuis l'étape 3 le worker exige un jeton (ou `off`) et une adresse d'écoute privée, et sans eux il sort plus tôt avec un autre message. Il doit sortir avec le code 1 depuis `Validate`, avant le verrou du répertoire des sandboxes, donc sans toucher à ce qui tourne. Les variables Ansible viennent à la tâche 4.3."
    ],
    "ou": [
@@ -155,7 +165,7 @@
      {
       "libelle": "refus sur la version : le message donne la valeur attendue",
       "motif": "startup refused.*FIRE2_FIRECRACKER_VERSION expects 1\\.99\\.0",
-      "aide": "Le worker ne refuse pas, ou le message ne contient pas `FIRE2_FIRECRACKER_VERSION expects 1.99.0`. Un message sur `WORKER_TOKEN` ou `FIRE2_ALLOW_PUBLIC_GRPC_BIND` veut dire que le worker est sorti avant `Validate` : vérifie `FIRE2_CONTROL_AUTH=off` et `WORKER_GRPC_BIND_HOST=127.0.0.1`."
+      "aide": "Le worker ne refuse pas, ou le message ne contient pas `FIRE2_FIRECRACKER_VERSION expects 1.99.0`. Un message sur `WORKER_TOKEN` ou `FIRE2_ALLOW_PUBLIC_GRPC_BIND` veut dire que le worker est sorti avant `Validate` : vérifie `FIRE2_CONTROL_AUTH=off` et `WORKER_GRPC_BIND_HOST=127.0.0.1`. Un message sur cgroup v2, `subuid` ou le chroot : ton appel est placé après ces contrôles dans `Validate`."
      },
      {
       "libelle": "refus sur la somme : le message donne la somme attendue",
@@ -180,7 +190,7 @@
     ]
    },
    "indices": [
-    "Depuis l'étape 3, `main` contrôle le jeton et l'adresse d'écoute avant `Validate`. `Validate` est dans `internal/packages/sandboxmgr/jailer.go`, `ConfigFromEnv` dans `vm.go`, et `cmd/worker/main.go` sort avec le code 1 si `Validate` répond une erreur.",
+    "Depuis l'étape 3, `main` contrôle le jeton et l'adresse d'écoute avant `Validate`. `Validate` est dans `internal/packages/sandboxmgr/jailer.go`, `ConfigFromEnv` dans `vm.go`, et `cmd/worker/main.go` sort avec le code 1 si `Validate` répond une erreur. Les contrôles de `Validate` se suivent : place le tien juste après celui du fichier du jailer.",
     "`os/exec` avec `CommandContext` et un délai de 5 s pour `--version` ; `crypto/sha256` et `io.Copy` pour le fichier.",
     "Quelle fonction pure prend (chemin, version attendue, somme attendue) et rend une erreur, pour que le test n'ait besoin d'aucune variable d'environnement ?"
    ],
@@ -189,18 +199,18 @@
   },
   {
    "id": "4.3",
-   "titre": "Installer Firecracker 1.19 sur l'hôte d'essai",
+   "titre": "Installer la version visée de Firecracker sur l'hôte d'essai",
    "minutes": 105,
    "piece": "f.versions",
    "but": "L'hôte KVM d'essai fait tourner `firecracker` et `jailer` en 1.19.x, épinglés par version et sommes, et une sandbox neuve y répond avec ce binaire ; le test de la tâche 4.1 est repassé au vert après avoir été rouge.",
    "pourquoi": "Aucun snapshot n'existe encore, donc changer de format d'état ne coûte rien aujourd'hui (`recherche/31-firecracker-snapshots.md` §14.3) : chaque snapshot gardé rendra la montée plus chère. La 1.19.0 écrit des états en version 13.0.0 (section 1.19.0 du `CHANGELOG.md` de Firecracker). La recherche estime la montée à 2 à 3 heures quand la machine de test est prête, 4 à 8 sinon (`recherche/63-projet-maintenu-portfolio.md` §6.1) ; elle n'a rien exécuté.",
    "pas": [
-    "Vérifie le processeur de l'hôte d'essai : `f2h 'grep -c -w xsave /proc/cpuinfo'` doit rendre un nombre non nul. Firecracker 1.19 exige encore `KVM_CAP_XSAVE` et `KVM_CAP_XCRS` (`kvm.rs`, commit épinglé de la recherche). Sinon change d'hôte avant de continuer : un enrobage `ptrace` casserait les sommes et `--version` de cette tâche. Note l'hôte et ce drapeau dans `docs/mesures/` pour les étapes de snapshot.",
-    "Ouvre la page de release de Firecracker : la 1.19.0 date du 17/12/2026 d'après la recherche, et une 1.19.x plus récente a pu sortir (non vérifié ici). Relève le numéro et le fichier `.sha256.txt` du tarball x86_64.",
+    "Vérifie le processeur de l'hôte d'essai : `f2h 'grep -c -w xsave /proc/cpuinfo'`. Non nul : chemin direct, rien à ajouter. Firecracker 1.19 exige encore `KVM_CAP_XSAVE` et `KVM_CAP_XCRS` (`kvm.rs`, commit épinglé de la recherche). Zéro : garde ton script enveloppe `ptrace` (celui de la tâche 1.8), avec le vrai binaire posé à côté sous le nom `firecracker.reel` (convention de cette tâche, non vérifiée ici) et le vrai jailer sous `jailer.reel`. Les sommes et `--version` de cette tâche portent alors sur ces fichiers `.reel`, et `FIRE2_FIRECRACKER_SHA256` et `FIRE2_JAILER_SHA256` ne sont pas posées dans le `worker.env` de cet hôte : le contrôle de la tâche 4.2 est sauté, comme prévu, et Ansible les réécrit à chaque déploiement, retire-les après chacun. Sans `xsave`, rien ne permet de restaurer un snapshot (étapes 5, 13 et suivantes) : note l'hôte, ce nombre et ta décision « machine des snapshots » dans `docs/mesures/hote.md`.",
+    "Choisis la version selon `docs/firecracker-upgrade.md` (tâche 4.1) : la 1.19.0 date du 17/12/2026 d'après la page de release, et aucune 1.19.1 n'était sortie le 24/12/2026 (à revérifier). Applique le critère de la page : au moins 7 jours ou une 1.x.1, et aucune issue ouverte propre à cette version qui touche ce que fire2 utilise (`gh issue list -R firecracker-microvm/firecracker --state open --search \"1.19\"`, puis lis le code incriminé aux deux tags). Sinon prends le repli 1.18.0 : les motifs de cette tâche et des tâches 4.4 et 4.8 acceptent les deux. Relève le numéro et le fichier `.sha256.txt` du tarball x86_64.",
     "Côté Ansible, ajoute `firecracker_binary_sha256` et `firecracker_jailer_sha256` à `defaults/main.yml` (extrais-les du tarball : `curl -sL <url du tarball> | tar -xzO <chemin du binaire> | sha256sum`, la somme `checksum:` de `firecracker.yml` est celle du tarball), une tâche `assert` qui échoue si l'une est vide, et trois lignes `FIRE2_FIRECRACKER_VERSION`, `FIRE2_FIRECRACKER_SHA256`, `FIRE2_JAILER_SHA256` dans `worker.env.j2`. Avant de changer les versions, note les valeurs de la 1.16.1 (version, somme du tarball, et ses deux sommes de binaire, calculées par la même commande) : la tâche 4.8 en a besoin.",
     "Change `firecracker_version` et `firecracker_checksum_x86_64` dans `defaults/main.yml`, puis remplace les deux sommes de binaire par celles de la nouvelle version. Lance `TestFirecrackerVersionMentionsAgree` : il est rouge et montre la ligne 27 de `docs/ARCHITECTURE.md`. Corrige le numéro marqué, vérifie le vert. Ne touche pas aux lignes 67 et 90 : la 4.4 les refait avec ses mesures.",
     "Remplace `1.16.1` par la nouvelle version dans la fausse réponse de `internal/packages/runtime/client_test.go` ligne 63 et dans les faux binaires de tes tests de la 4.2. `go test ./...` reste vert.",
-    "Crée `ansible/inventory/essai.yml` avec ton seul hôte d'essai et ajoute-le à `.gitignore` : `ansible/inventory/hosts.yml` nomme les machines de la production, ne le passe jamais à `make ansible-deploy`. Pose dans ton shell `WORKER_TOKEN` et `tailscale_authkey` (l'`assert` de la tâche 3.6 les lit). Puis `make ansible-build`, `make ansible-deploy ANSIBLE_INVENTORY=ansible/inventory/essai.yml`. Les VM lancées avant le déploiement gardent l'ancien binaire (KillMode=process, `fire2-worker.service.j2`) : crée une sandbox neuve avant de mesurer, et lis `firecracker --snapshot-version` sur l'hôte."
+    "Réutilise l'inventaire et le playbook d'essai de la tâche 1.8 (`ansible/essai.yml`, rôle `fire2_worker` seul), en nommant ton hôte d'essai dans le groupe `workers`, et vérifie que l'inventaire est dans `.gitignore` : `ansible/inventory/hosts.yml` nomme les machines de la production. Ne lance jamais `make ansible-deploy` ici, il suit `ansible/playbook.yml` et `group_vars/workers.yml`, dont `orchestrator_grpc_addr` vise la production. Exporte `FIRE2_CONTROL_SEED` (la graine de ton orchestrateur d'essai : l'`assert` de la tâche 3.8 en calcule `worker_token`) et `TAILSCALE_AUTHKEY`. Puis `make ansible-build` et `.venv/bin/ansible-playbook ansible/essai.yml -i <ton inventaire> -e orchestrator_grpc_addr=127.0.0.1:7001 -e worker_advertised_host=127.0.0.1 -e firecracker_kernel_url=… -e firecracker_rootfs_url=…`, les mêmes `-e` qu'en 1.8 (adresses de ton orchestrateur d'essai, pas de la production). Appelle cette ligne « le déploiement d'essai » : les tâches 4.5 et 4.6 la rejouent. Les VM lancées avant le déploiement gardent l'ancien binaire (KillMode=process, `fire2-worker.service.j2`) : crée une sandbox neuve avant de mesurer, et lis `firecracker --snapshot-version` sur l'hôte."
    ],
    "ou": [
     {
@@ -245,15 +255,14 @@
    ],
    "apres": "L'hôte d'essai lance ses VM avec le Firecracker 1.19 qu'Ansible a épinglé, le worker en a vérifié version et sommes au démarrage, et la doc ne dit plus 1.16 là où elle décrit ce qui tourne.",
    "preuve": {
-    "avant": "Les variables `API_HOST` et `FIRE2_HOTE` sont posées et `f2.sh` est chargé (voir la remise à zéro du jeu). L'hôte d'essai tourne avec le worker de la tâche 4.3, et son processeur a XSAVE.",
-    "commandes": "echo \"== processeur de l'hôte\"\necho xsave=$(f2h 'grep -c -w xsave /proc/cpuinfo')\necho \"== test de cohérence de la doc\"\ngo test -count=1 -v -run '^TestFirecrackerVersionMentionsAgree$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== binaires sur l'hôte\"\nf2h '/usr/local/bin/firecracker --version | head -1; /usr/local/bin/jailer --version | head -1; /usr/local/bin/firecracker --snapshot-version'\necho \"== une sandbox neuve utilise ce binaire\"\nid=$(f2 new)\nf2 run $id 'echo vivant'\nf2h 'set -a; . /opt/fire2/worker.env; set +a; vmm=$(sha256sum /proc/$(head -1 /sys/fs/cgroup/fire2/'$id'/cgroup.procs)/exe | cut -d\" \" -f1); fich=$(sha256sum $FIRECRACKER_BIN | cut -d\" \" -f1); printf \"sha_ok=%s\\n\" $([ \"$vmm\" = \"$fich\" ] && [ \"$fich\" = \"$FIRE2_FIRECRACKER_SHA256\" ] && echo oui || echo non)'\necho \"== le worker refuse l'ancienne version\"\nf2h 'set -a; . /opt/fire2/worker.env; set +a; FIRE2_FIRECRACKER_VERSION=1.16.1 WORKER_GRPC_BIND_HOST=127.0.0.1 /opt/fire2/worker 2>&1 | grep -c \"FIRE2_FIRECRACKER_VERSION expects 1.16.1\" | sed s/^/refus_ancienne_version=/'\nf2 clean",
-    "attendu": "L'hôte a XSAVE, le test de cohérence passe, les deux binaires annoncent 1.19.x, le format d'état est v13, la sandbox répond, le processus Firecracker en cours a la somme que l'environnement du worker attend, et un worker lancé avec l'ancienne version attendue refuse de démarrer avec ce message.",
+    "avant": "Les variables `API_HOST` et `FIRE2_HOTE` sont posées et `f2.sh` est chargé (voir la remise à zéro du jeu). L'hôte d'essai tourne avec le worker de la tâche 4.3 (chemin direct, ou script enveloppe sans `xsave`).",
+    "commandes": "echo \"== processeur de l'hôte\"\necho xsave=$(f2h 'grep -c -w xsave /proc/cpuinfo')\necho \"== test de cohérence de la doc\"\ngo test -count=1 -v -run '^TestFirecrackerVersionMentionsAgree$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== binaires sur l'hôte\"\nf2h '/usr/local/bin/firecracker --version | head -1; /usr/local/bin/jailer --version | head -1; /usr/local/bin/firecracker --snapshot-version'\necho \"== une sandbox neuve utilise ce binaire\"\nid=$(f2 new)\nf2 run $id 'echo vivant'\natt=$(sed -n 's/^firecracker_binary_sha256: *\"\\{0,1\\}\\([0-9a-f]\\{64\\}\\).*/\\1/p' ansible/roles/fire2_worker/defaults/main.yml)\nf2h 'set -a; . /opt/fire2/worker.env; set +a; reel=$FIRECRACKER_BIN; [ -x $FIRECRACKER_BIN.reel ] && reel=$FIRECRACKER_BIN.reel; vmm=$(sha256sum /proc/$(head -1 /sys/fs/cgroup/fire2/'$id'/cgroup.procs)/exe | cut -d\" \" -f1); fich=$(sha256sum $reel | cut -d\" \" -f1); [ $reel != $FIRECRACKER_BIN ] && vmm=$fich; printf \"sha_ok=%s\\n\" $([ \"$vmm\" = \"$fich\" ] && [ \"$fich\" = '$att' ] && echo oui || echo non)'\necho \"== le worker refuse l'ancienne version\"\nf2h 'set -a; . /opt/fire2/worker.env; set +a; FIRE2_FIRECRACKER_VERSION=1.16.1 WORKER_GRPC_BIND_HOST=127.0.0.1 /opt/fire2/worker 2>&1 | grep -c \"FIRE2_FIRECRACKER_VERSION expects 1.16.1\" | sed s/^/refus_ancienne_version=/'\nf2 clean",
+    "attendu": "Le nombre de `xsave` est lu (zéro est permis avec le script enveloppe), le test de cohérence passe, les deux binaires annoncent 1.19.x (ou 1.18.x), le format d'état est v13 en 1.19 et v12 en 1.18, la sandbox répond, le processus Firecracker en cours a la somme que `defaults/main.yml` attend (celle du fichier `.reel` derrière le script enveloppe), et un worker lancé avec l'ancienne version attendue refuse de démarrer avec ce message.",
     "controles": [
      {
-      "libelle": "l'hôte a XSAVE",
-      "motif": "^xsave=([1-9]\\d*)$",
-      "min": 1,
-      "aide": "`xsave=0` : Firecracker 1.19 ne démarrera pas sur cet hôte sans enrobage, et un enrobage fausse les sommes ci-dessous. Change d'hôte."
+      "libelle": "le processeur de l'hôte est lu",
+      "motif": "^xsave=(\\d+)$",
+      "aide": "La ligne manque : `f2h` n'atteint pas l'hôte (vérifie `FIRE2_HOTE`). Un zéro est accepté ici, mais impose le script enveloppe décrit au pas 1."
      },
      {
       "libelle": "le test de cohérence de la doc repasse au vert",
@@ -261,24 +270,24 @@
       "aide": "La ligne 27 de `docs/ARCHITECTURE.md` porte encore l'ancien numéro."
      },
      {
-      "libelle": "Firecracker 1.19 sur l'hôte",
-      "motif": "^Firecracker v1\\.19\\.\\d+",
+      "libelle": "Firecracker 1.19 (ou le repli 1.18) sur l'hôte",
+      "motif": "^Firecracker v1\\.(18|19)\\.\\d+",
       "aide": "L'hôte n'a pas reçu le déploiement, ou `firecracker_install_dir` pointe ailleurs."
      },
      {
-      "libelle": "jailer 1.19 sur l'hôte",
-      "motif": "^Jailer v1\\.19\\.\\d+",
+      "libelle": "jailer 1.19 (ou le repli 1.18) sur l'hôte",
+      "motif": "^Jailer v1\\.(18|19)\\.\\d+",
       "aide": "Le jailer n'a pas été remplacé : la tâche « Install jailer binary » ne s'est pas exécutée."
      },
      {
       "libelle": "la sandbox neuve répond",
       "motif": "^vivant$",
-      "aide": "Les VM de la 1.19 ne démarrent pas : lis `firecracker.log` du répertoire de la sandbox sur l'hôte (XSAVE absent ? voir le contrôle 1)."
+      "aide": "Les VM de la 1.19 ne démarrent pas : lis `firecracker.log` du répertoire de la sandbox sur l'hôte (`xsave=0` : le script enveloppe est-il en place ?)."
      },
      {
       "libelle": "le processus en cours, le fichier installé et l'attente du worker ont la même somme",
       "motif": "^sha_ok=oui$",
-      "aide": "La sandbox tourne encore avec un ancien binaire, ou `FIRE2_FIRECRACKER_SHA256` n'est pas la somme du binaire installé."
+      "aide": "La sandbox tourne encore avec un ancien binaire, ou `firecracker_binary_sha256` de `defaults/main.yml` n'est pas la somme du binaire installé (le `.reel` derrière le script enveloppe, sans `xsave`)."
      },
      {
       "libelle": "un worker qui attend 1.16.1 refuse de démarrer",
@@ -312,11 +321,11 @@
    "but": "`make jailer-e2e` compile la suite, la lance en root sur l'hôte d'essai avec l'environnement du worker, et rend une sortie verte, gardée dans `docs/mesures/jailer-e2e-<date>-<commit>.txt` avec trois lignes d'en-tête (version de Firecracker, commit de fire2, date).",
    "pourquoi": "La suite `jailer_e2e` est le seul contrôle du jail sur de vraies VM : elle est derrière un build tag, hors de `go test ./...`, et n'a été lancée que sur la 1.16.1, sur un hôte sans XSAVE avec un script d'enveloppe que le dépôt ne contient pas (`docs/ARCHITECTURE.md` ligne 90). Sans commande reproductible ni trace datée, personne ne sait si la 1.19 passe.",
    "pas": [
-    "Écris la cible `jailer-e2e` du Makefile sur le modèle de `firecracker-smoke` (ligne 147), sans adresse en dur : elle lit `FIRE2_HOTE` (nom ssh) et s'arrête avec un message s'il est vide ou vaut `local` (elle fait `ssh $FIRE2_HOTE sudo …`). Elle compile `go test -c -tags jailer_e2e` et copie le binaire de test.",
+    "Écris la cible `jailer-e2e` du Makefile sur le modèle de `firecracker-smoke` (ligne 147), sans adresse en dur : elle lit `FIRE2_HOTE` et s'arrête avec un message s'il est vide. Pour un nom d'hôte elle passe par `ssh $FIRE2_HOTE sudo …` ; pour `local` elle lance les mêmes commandes avec `sudo bash -c` (comme `f2h`), avec la même copie du binaire et le même `trap`. Elle compile `go test -c -tags jailer_e2e` et copie le binaire de test.",
     "Dans la même cible : refuse de continuer s'il reste une VM (`pgrep -x firecracker`), parce que `TestJailerB6ReapAll` détruit tout ce que le répertoire de base contient. Arrête `fire2-worker`, lance avec l'environnement de `/opt/fire2/worker.env`, un `FIRECRACKER_SANDBOX_DIR` à elle et `FIRE2_E2E_LEGACY_FIRECRACKER` vers le même binaire, puis relance le worker même si la suite échoue (`trap`).",
     "Limite l'exécution aux treize tests qui tournent seuls : `Confinement`, `CreateExecDeleteLoop`, `B2` à `B8`, `Latency`, `MeasureLimits`, `A15ConsoleFlood`, `BrokenConsolePipe`. `HelperWorker` et `Hold` se sautent d'eux-mêmes sans leurs variables : ils ne comptent pas.",
-    "Lance, puis corrige ce que la 1.19 change, jusqu'au vert (XSAVE est déjà vérifié en 4.3 : si une VM ne démarre pas, lis `firecracker.log`). Écris le journal complet dans `docs/mesures/jailer-e2e-AAAA-MM-JJ-<commit>.txt`, précédé de `firecracker: <sortie de --version>`, `fire2: <commit>` et `date: <date>`, la date en UTC (`date -u +%F`).",
-    "Compare le tableau « Measured limits » de `docs/ARCHITECTURE.md` (de la ligne 65) avec ce que `TestJailerMeasureLimits` journalise, mets les chiffres et la ligne de méthode (67) à jour pour la 1.19, et réécris la phrase de la ligne 90 : sur un hôte avec XSAVE, plus d'enrobage ; garde l'enrobage pour un hôte sans XSAVE."
+    "Lance, puis corrige ce que la 1.19 change, jusqu'au vert (si une VM ne démarre pas, lis `firecracker.log` ; sans `xsave`, vois le pas 1 de la 4.3). La cible écrit elle-même la trace : toute la suite passe par `{ echo \"firecracker: $(<--version de l'hôte>)\"; echo \"fire2: $(git rev-parse --short HEAD)\"; echo \"date: $(date -u +%F)\"; <suite>; } 2>&1 | tee docs/mesures/jailer-e2e-$(date -u +%F)-$(git rev-parse --short HEAD).txt`, et rend le code de la suite, pas celui de `tee` (`set -o pipefail`).",
+    "Compare le tableau « Measured limits » de `docs/ARCHITECTURE.md` (de la ligne 65) avec ce que `TestJailerMeasureLimits` journalise, mets les chiffres et la ligne de méthode (67) à jour pour la 1.19, et réécris la phrase de la ligne 90 : sur un hôte avec XSAVE, plus d'enrobage ; garde l'enrobage pour un hôte sans XSAVE. Sur un hôte sans XSAVE, le script `ptrace` reste nécessaire pour démarrer, et rien ne permet de restaurer. Facultatif, non essayé ici : un gabarit CPU dont `kvm_capabilities` vaut `[\"!56\"]` (retire `KVM_CAP_XCRS` des capacités exigées), donné par la clé `cpu-config` du fichier de configuration de Firecracker (fire2 écrit ce fichier dans `internal/packages/runtime/client.go`), pourrait le remplacer ; note le résultat dans `docs/ARCHITECTURE.md`."
    ],
    "ou": [
     {
@@ -343,6 +352,11 @@
      "nom": "src/vmm/src/arch/x86_64/kvm.rs:30",
      "url": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/src/vmm/src/arch/x86_64/kvm.rs#L30",
      "note": "capacités KVM exigées par Firecracker, dont XCRS et XSAVE"
+    },
+    {
+     "nom": "docs/cpu_templates/cpu-templates.md:167",
+     "url": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/cpu_templates/cpu-templates.md#L167",
+     "note": "un exemple de `kvm_capabilities` avec `\"!56\"`, donné à l'API"
     }
    ],
    "deps": [
@@ -355,7 +369,7 @@
    "preuve": {
     "avant": "Les variables `API_HOST` et `FIRE2_HOTE` sont posées et `f2.sh` est chargé (voir la remise à zéro du jeu). L'hôte d'essai tourne avec le worker de la tâche 4.3. L'hôte n'héberge aucune sandbox pendant la suite.",
     "commandes": "make jailer-e2e 2>&1 | grep -E '^(--- |ok|FAIL|PASS)' | sed 's/ (.*//'\nf=$(ls -t docs/mesures/jailer-e2e-*.txt | head -1)\necho \"== trace : $f\"\nhead -3 \"$f\"\necho trace_du_jour=$([ \"$(basename \"$f\" | cut -d- -f3-5)\" = \"$(date -u +%F)\" ] && echo oui || echo non)",
-    "attendu": "Treize tests `TestJailer…` passent, rien ne tombe ni n'est sauté, la trace porte la date du jour et la version 1.19 de Firecracker en en-tête.",
+    "attendu": "Treize tests `TestJailer…` passent, rien ne tombe ni n'est sauté, la trace porte la date du jour et la version de Firecracker (1.19, ou 1.18 en repli) en en-tête. La commande de la trace est celle de la cible, pas écrite à la main.",
     "controles": [
      {
       "libelle": "treize tests TestJailer passent",
@@ -378,9 +392,14 @@
       "aide": "La cible n'a pas écrit un nouveau fichier de trace, ou son nom n'a pas la forme `jailer-e2e-AAAA-MM-JJ-<commit>.txt`."
      },
      {
-      "libelle": "l'en-tête de la trace nomme Firecracker 1.19",
-      "motif": "^firecracker: Firecracker v1\\.19\\.\\d+",
+      "libelle": "l'en-tête de la trace nomme Firecracker 1.19 (ou le repli 1.18)",
+      "motif": "^firecracker: Firecracker v1\\.(18|19)\\.\\d+",
       "aide": "L'en-tête vient de la mauvaise machine (la tienne, pas l'hôte) ou de l'ancien binaire."
+     },
+     {
+      "libelle": "l'en-tête donne le commit de fire2",
+      "motif": "^fire2: [0-9a-f]{7,}",
+      "aide": "La cible n'écrit pas la ligne `fire2:` : la trace doit venir de la cible, pas d'un copier-coller."
      }
     ]
    },
@@ -413,7 +432,7 @@
     "Mets à jour `TestJailerLimits` (`vm_test.go` ligne 149) : son `FSizeBytes` devient la marge, et `j.FSize` doit valoir `(512+64)<<20` pour la VM de 512 Mio (elle attend aujourd'hui `64<<20`). Lance `go test ./internal/packages/sandboxmgr` en entier : il reste vert.",
     "Mets à jour les textes qui disent « 64 Mio, à relever avant les snapshots » : le commentaire de `FSizeBytes` (`jailer.go` ligne 41), `defaults/main.yml` lignes 93 à 97, `docs/ARCHITECTURE.md` lignes 41 et 47, `cmd/worker/CLAUDE.md` ligne 39 et `internal/packages/sandboxmgr/CLAUDE.md` lignes 54 et 68.",
     "Relance `make jailer-e2e` : `TestJailerA15ConsoleFlood` doit rester vert, puisque c'est le plafond de la console dans le shim qui retient une inondation.",
-    "Déploie le worker sur l'hôte d'essai, crée une sandbox de 128 Mio et une de 256 Mio, et lis la ligne `Max file size` de `/proc/<pid>/limits` de chaque Firecracker."
+    "Rejoue le déploiement d'essai de la tâche 4.3 (pas `make ansible-deploy`), crée une sandbox de 128 Mio et une de 256 Mio, et lis la ligne `Max file size` de `/proc/<pid>/limits` de chaque Firecracker."
    ],
    "ou": [
     {
@@ -511,16 +530,17 @@
   {
    "id": "4.6",
    "titre": "Vérifier la configuration du noyau invité",
-   "minutes": 105,
+   "minutes": 120,
    "piece": "v.noyau",
    "but": "Un script `kernel/check-config.sh` lit un fichier `.config` et refuse s'il manque une option de `kernel/required-options`. Une page `docs/kernel.md` donne la recette du noyau. La `.config` du noyau de l'hôte d'essai passe le contrôle.",
-   "pourquoi": "Le dépôt ne dit ni quel noyau ni quelles options : `firecracker_kernel_url` est vide par défaut et la liste n'existe que déduite du code (`pci=off`, vsock sur le port 1024, disque virtio-blk ; `recherche/12-fire2-exploitation.md` §2.1.1). Le réseau de l'étape 6 demande en plus `VIRTIO_NET`. Un noyau sans lui démarre et exécute des commandes, mais une VM munie d'une carte n'a pas d'`eth0` (déduction, non vérifiée ici).",
+   "pourquoi": "Le dépôt ne dit ni quel noyau ni quelles options : `firecracker_kernel_url` est vide par défaut et la liste n'existe que déduite du code (`pci=off`, vsock sur le port 1024, disque virtio-blk ; `recherche/12-fire2-exploitation.md` §2.1.1). Le réseau de l'étape 6 demande en plus `VIRTIO_NET`. Un noyau sans lui démarre et exécute des commandes, mais une VM munie d'une carte n'a pas d'`eth0` (déduction, non vérifiée ici). Le choix du transport virtio (MMIO ou PCI) se fait aussi avant le premier snapshot : un snapshot pris en MMIO se restaure en MMIO (recherche, non essayé ici).",
    "pas": [
     "Écris `kernel/required-options` sur le modèle de `rootfs/masked-units` : `CONFIG_X justification` par ligne, justification obligatoire. Les options, avec le préfixe : `CONFIG_VIRTIO_MMIO`, `CONFIG_VIRTIO_BLK`, `CONFIG_EXT4_FS`, `CONFIG_VSOCKETS`, `CONFIG_VIRTIO_VSOCKETS`, `CONFIG_SERIAL_8250_CONSOLE`, `CONFIG_PRINTK`, `CONFIG_DEVTMPFS`, `CONFIG_PROC_FS`, `CONFIG_SYSFS`, `CONFIG_TMPFS`, `CONFIG_BINFMT_ELF` (table de `recherche/12-fire2-exploitation.md` §2.1.1, chaque ligne rattachée à un fichier de fire2), puis `CONFIG_VIRTIO_NET` et `CONFIG_IP_PNP`.",
     "Écris le script `kernel/check-config.sh CONFIG [LISTE]` et rends-le exécutable (`chmod +x`, puis `git update-index --chmod=+x` avant le commit) : une option est présente seulement si la ligne est `CONFIG_X=y`. `=m` (module) et `# CONFIG_X is not set` comptent comme absentes, parce que l'image n'a pas de `/lib/modules` (`rootfs/masked-units`, ligne `modprobe@.service`). Il imprime `missing CONFIG_<NOM>` suivi de sa justification pour chaque option manquante, rend 1 s'il en manque une et 0 sinon.",
     "Teste-le sur trois fichiers : la config 6.18 de la CI de Firecracker (verte), la même sans `VIRTIO_NET` (rouge), la même avec `IP_PNP=m` (rouge).",
-    "Écris `docs/kernel.md` : où prendre le noyau (la CI de Firecracker publie `vmlinux-<version>` avec son `.config` dans le même préfixe : le schéma d'adresse est dans `docs/getting-started.md` ligne 134 du dépôt Firecracker), quelle version (recommandation : 6.18, validée par Firecracker avec le support minimal du 6.1 invité arrêté le 02/09/2026 selon `recherche/31-firecracker-snapshots.md` §14.3), la somme sha256 du fichier utilisé, et l'obligation de garder la `.config` à côté du `vmlinux` (le noyau est sous GPL-2.0).",
-    "Installe ce noyau sur l'hôte d'essai : garde l'ancien `vmlinux` sous `vmlinux.avant` (la tâche 4.8 en a besoin), pose le 6.18 et sa `.config` sous `vmlinux` et `vmlinux.config` dans `/opt/fire2/firecracker/images/` (ou renseigne `firecracker_kernel_url` et `firecracker_kernel_sha256` dans Ansible et redéploie). Les sandboxes déjà créées gardent l'ancien noyau : crée-en une neuve. Passe le script sur `vmlinux.config`."
+    "Écris `docs/kernel.md` : où prendre le noyau (la CI de Firecracker publie `vmlinux-<version>` avec son `.config` dans le même préfixe : le schéma d'adresse est dans `docs/getting-started.md` ligne 134 du dépôt Firecracker), quelle version (recommandation : 6.18, support officiel ajouté en 1.17.0 d'après le `CHANGELOG.md` de Firecracker ligne 448 : pose-le après le Firecracker de 4.3, jamais avant ; validée par Firecracker avec le support minimal du 6.1 invité arrêté le 02/09/2026 selon `recherche/31-firecracker-snapshots.md` §14.3), la somme sha256 du fichier utilisé sur une ligne `Somme sha256 : <64 caractères>`, et l'obligation de garder la `.config` à côté du `vmlinux` (le noyau est sous GPL-2.0).",
+    "Dans `docs/ARCHITECTURE.md`, écris la décision de transport sur une ligne qui commence par `Virtio transport: mmio` ou `Virtio transport: pci`, suivie de la raison. Recommandation : `mmio`, avec `pci=off` dans les arguments du noyau (`vm.go` ligne 54), c'est ce que fire2 fait aujourd'hui, et Firecracker ne crée de périphériques PCI qu'avec `--enable-pci`. Choisis `pci` seulement si tu veux brancher des périphériques à chaud : le noyau doit alors avoir `CONFIG_PCI`, et la ligne de commande perd `pci=off`. Ce choix précède le premier snapshot gardé (étape 12).",
+    "Installe ce noyau sur l'hôte d'essai : garde l'ancien `vmlinux` sous `vmlinux.avant` (la tâche 4.8 en a besoin), pose le 6.18 et sa `.config` sous `vmlinux` et `vmlinux.config` dans `/opt/fire2/firecracker/images/` (ou renseigne `firecracker_kernel_url` et `firecracker_kernel_sha256` dans Ansible et rejoue le déploiement d'essai de la tâche 4.3, pas `make ansible-deploy`). Les sandboxes déjà créées gardent l'ancien noyau : crée-en une neuve. Passe le script sur `vmlinux.config`."
    ],
    "ou": [
     {
@@ -552,6 +572,11 @@
      "nom": "ansible/roles/fire2_worker/defaults/main.yml:47",
      "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/defaults/main.yml#L47",
      "note": "`firecracker_kernel_url`, vide par défaut"
+    },
+    {
+     "nom": "docs/getting-started.md:249",
+     "url": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/getting-started.md#L249",
+     "note": "`--enable-pci` : tous les périphériques virtio en PCI"
     }
    ],
    "deps": [
@@ -560,13 +585,14 @@
    "notions": [
     "kconfig",
     "virtio_net",
-    "ip_pnp"
+    "ip_pnp",
+    "mmio"
    ],
    "apres": "Un noyau sans une option dont fire2 dépend est refusé par un script avant d'être posé sur un hôte, et la recette du noyau est écrite.",
    "preuve": {
     "avant": "Les variables `API_HOST` et `FIRE2_HOTE` sont posées et `f2.sh` est chargé (voir la remise à zéro du jeu). L'hôte d'essai tourne avec le worker de la tâche 4.3. Le noyau 6.18 est installé, avec sa `.config` dans `/opt/fire2/firecracker/images/vmlinux.config`.",
-    "commandes": "d=$(mktemp -d)\nbase=https://raw.githubusercontent.com/firecracker-microvm/firecracker/4c4355622379786165d92128ee3c452cc8362fd1/resources/guest_configs\ncurl -fsSL $base/microvm-kernel-ci-x86_64-6.18.config -o $d/ok.config\necho \"== config 6.18 de la CI de Firecracker\"\nif kernel/check-config.sh $d/ok.config; then echo reel_6_18=ok; else echo reel_6_18=echec; fi\necho \"== sans VIRTIO_NET\"\nsed 's/^CONFIG_VIRTIO_NET=y$/# CONFIG_VIRTIO_NET is not set/' $d/ok.config > $d/net.config\nout=$(kernel/check-config.sh $d/net.config 2>&1); code=$?; echo \"$out\" | head -3\nif [ $code -ne 0 ] && echo \"$out\" | grep -q CONFIG_VIRTIO_NET; then echo sans_virtio_net=refuse; else echo sans_virtio_net=accepte; fi\necho \"== IP_PNP en module\"\nsed 's/^CONFIG_IP_PNP=y$/CONFIG_IP_PNP=m/' $d/ok.config > $d/pnp.config\nif kernel/check-config.sh $d/pnp.config >/dev/null 2>&1; then echo module_ip_pnp=accepte; else echo module_ip_pnp=refuse; fi\necho \"== noyau de l'hôte d'essai\"\nf2h 'cat /opt/fire2/firecracker/images/vmlinux.config' > $d/hote.config\nif kernel/check-config.sh $d/hote.config; then echo hote=ok; else echo hote=echec; fi\nid=$(f2 new)\nf2 run $id 'test -d /sys/bus/virtio/drivers/virtio_net && echo pilote_virtio_net=oui || echo pilote_virtio_net=non'\nf2 clean\nrm -rf $d",
-    "attendu": "La config de référence passe, les deux variantes cassées sont refusées avec le nom de l'option, la `.config` de l'hôte passe, et le noyau qui tourne dans la sandbox porte bien le pilote de la carte réseau.",
+    "commandes": "d=$(mktemp -d)\nbase=https://raw.githubusercontent.com/firecracker-microvm/firecracker/4c4355622379786165d92128ee3c452cc8362fd1/resources/guest_configs\ncurl -fsSL $base/microvm-kernel-ci-x86_64-6.18.config -o $d/ok.config\necho \"== config 6.18 de la CI de Firecracker\"\nif kernel/check-config.sh $d/ok.config; then echo reel_6_18=ok; else echo reel_6_18=echec; fi\necho \"== sans VIRTIO_NET\"\nsed 's/^CONFIG_VIRTIO_NET=y$/# CONFIG_VIRTIO_NET is not set/' $d/ok.config > $d/net.config\nout=$(kernel/check-config.sh $d/net.config 2>&1); code=$?; echo \"$out\" | head -3\nif [ $code -ne 0 ] && echo \"$out\" | grep -q CONFIG_VIRTIO_NET; then echo sans_virtio_net=refuse; else echo sans_virtio_net=accepte; fi\necho \"== IP_PNP en module\"\nsed 's/^CONFIG_IP_PNP=y$/CONFIG_IP_PNP=m/' $d/ok.config > $d/pnp.config\nif kernel/check-config.sh $d/pnp.config >/dev/null 2>&1; then echo module_ip_pnp=accepte; else echo module_ip_pnp=refuse; fi\necho \"== noyau de l'hôte d'essai\"\nattendu=$(sed -n 's/^[Ss]omme sha256 : *\\([0-9a-f]\\{64\\}\\).*/\\1/p' docs/kernel.md | head -1)\necho kernel_sha_ok=$([ -n \"$attendu\" ] && [ \"$(f2h 'sha256sum /opt/fire2/firecracker/images/vmlinux | cut -d\" \" -f1')\" = \"$attendu\" ] && echo oui || echo non)\nf2h 'cat /opt/fire2/firecracker/images/vmlinux.config' > $d/hote.config\nif kernel/check-config.sh $d/hote.config; then echo hote=ok; else echo hote=echec; fi\necho \"== transport virtio décidé\"\necho transport=$(sed -n -E 's/^Virtio transport: (mmio|pci).*/\\1/p' docs/ARCHITECTURE.md | head -1)\nid=$(f2 new)\nf2 run $id 'uname -r'\nf2 run $id 'test -d /sys/bus/virtio/drivers/virtio_net && echo pilote_virtio_net=oui || echo pilote_virtio_net=non'\nf2 clean\nrm -rf $d",
+    "attendu": "La config de référence passe, les deux variantes cassées sont refusées avec le nom de l'option, la `.config` de l'hôte passe, la doc dit si fire2 reste en MMIO ou passe en PCI, et le noyau qui tourne dans la sandbox porte bien le pilote de la carte réseau.",
     "controles": [
      {
       "libelle": "la config 6.18 de la CI passe",
@@ -589,9 +615,24 @@
       "aide": "Le noyau de l'hôte manque une option, ou `vmlinux.config` n'est pas celle de ce `vmlinux`."
      },
      {
+      "libelle": "le transport virtio est décidé dans la doc",
+      "motif": "^transport=(mmio|pci)$",
+      "aide": "Aucune ligne `Virtio transport: mmio` ou `Virtio transport: pci` au début d'une ligne de `docs/ARCHITECTURE.md`."
+     },
+     {
       "libelle": "le noyau qui tourne a le pilote virtio_net",
       "motif": "^pilote_virtio_net=oui$",
       "aide": "Non vérifié ici : si ta `.config` dit `VIRTIO_NET=y` mais que le pilote est absent, `vmlinux.config` n'est pas celle du `vmlinux` en service."
+     },
+     {
+      "libelle": "le noyau installé est celui de `docs/kernel.md`",
+      "motif": "^kernel_sha_ok=oui$",
+      "aide": "Le `vmlinux` de l'hôte n'a pas la somme écrite dans `docs/kernel.md` (ligne `Somme sha256 : <64 caractères>`), ou cette ligne manque."
+     },
+     {
+      "libelle": "la sandbox neuve tourne sous un noyau 6.18",
+      "motif": "^6\\.18\\.",
+      "aide": "La sandbox tourne encore avec l'ancien noyau : crée-en une neuve après avoir posé le `vmlinux` (ou adapte au noyau choisi en cas de repli)."
      }
     ]
    },
@@ -609,8 +650,8 @@
     "Une ligne `# CONFIG_X is not set` est un commentaire pour `grep -x`, pas une absence de ligne : cherche la ligne exacte `CONFIG_X=y`.",
     "Que doit rendre le script quand la liste contient une option que la config ne mentionne nulle part ?"
    ],
-   "exemple_sortie": "== config 6.18 de la CI de Firecracker\ncheck-config: 14 options required, 0 missing\nreel_6_18=ok\n== sans VIRTIO_NET\ncheck-config: missing CONFIG_VIRTIO_NET (the guest NIC driver; the kernel has no modules)\ncheck-config: 14 options required, 1 missing\nsans_virtio_net=refuse\n== IP_PNP en module\nmodule_ip_pnp=refuse\n== noyau de l'hôte d'essai\ncheck-config: 14 options required, 0 missing\nhote=ok\npilote_virtio_net=oui\nexit=0\nsuppression http=204",
-   "exemple_rate": "== config 6.18 de la CI de Firecracker\ncheck-config: 14 options required, 0 missing\nreel_6_18=ok\n== sans VIRTIO_NET\ncheck-config: 14 options required, 0 missing\nsans_virtio_net=accepte\n== IP_PNP en module\nmodule_ip_pnp=accepte\n== noyau de l'hôte d'essai\nhote=echec\npilote_virtio_net=non\nexit=0"
+   "exemple_sortie": "== config 6.18 de la CI de Firecracker\ncheck-config: 14 options required, 0 missing\nreel_6_18=ok\n== sans VIRTIO_NET\ncheck-config: missing CONFIG_VIRTIO_NET (the guest NIC driver; the kernel has no modules)\ncheck-config: 14 options required, 1 missing\nsans_virtio_net=refuse\n== IP_PNP en module\nmodule_ip_pnp=refuse\n== noyau de l'hôte d'essai\nkernel_sha_ok=oui\ncheck-config: 14 options required, 0 missing\nhote=ok\n== transport virtio décidé\ntransport=mmio\n6.18.2\nexit=0\npilote_virtio_net=oui\nexit=0\nsuppression http=204",
+   "exemple_rate": "== config 6.18 de la CI de Firecracker\ncheck-config: 14 options required, 0 missing\nreel_6_18=ok\n== sans VIRTIO_NET\ncheck-config: 14 options required, 0 missing\nsans_virtio_net=accepte\n== IP_PNP en module\nmodule_ip_pnp=accepte\n== noyau de l'hôte d'essai\nkernel_sha_ok=non\nhote=echec\n== transport virtio décidé\ntransport=\n6.1.102\nexit=0\npilote_virtio_net=non\nexit=0"
   },
   {
    "id": "4.7",
@@ -620,9 +661,10 @@
    "but": "Un script `rootfs/add-packages.sh` ajoute à l'ext4 de base les paquets de `rootfs/packages` ; l'image qui en sort, passée par `make rootfs`, donne dans une sandbox un `git --version`, un `ip -V` et un `curl` qui répondent, sans clé SSH d'hôte ni secret du constructeur.",
    "pourquoi": "La liste de paquets de l'image de la CI de Firecracker (`setup-ubuntu-ci.sh`) a `curl` et `iproute2` mais pas `git` (le seul rouge de la preuve), et `ca-certificates` n'y arrive que probablement, par une dépendance (`recherche/60-besoins-agents-dev.md` §2.1, non vérifié sur l'image). `rootfs/install-agent.sh` remplace des fichiers avec `debugfs` : il n'installe aucun paquet. Le rejeu sur le papier du scénario « cloner, installer, tester » échoue dès `git clone` (`recherche/60-besoins-agents-dev.md`). L'image complète vient à l'étape 9 ; celle-ci n'ajoute que ce que le réseau de l'étape 6 et un premier clone demandent.",
    "pas": [
+    "Prends comme BASE l'ext4 Ubuntu 24.04 non modifié, celui que `make rootfs` attend déjà (`Makefile:123`, par exemple le rootfs de la CI de Firecracker), jamais le `rootfs.ext4` de l'hôte : il contient déjà l'agent et `install-agent.sh` rejouerait sur des liens déjà posés. Le script se lance en root, avec `apt` et un réseau sortant, sur l'hôte d'essai ou sur une machine x86_64 de même architecture.",
     "Constate d'abord le rouge : `f2 run <id> 'git --version'` rend `exit=127` avec l'image actuelle de l'hôte d'essai.",
     "Écris `rootfs/packages`, un paquet par ligne avec sa justification (même format que `rootfs/masked-units`) : `git`, `curl`, `iproute2`, `ca-certificates`.",
-    "Écris `rootfs/add-packages.sh BASE OUT`, à lancer en root et rendu exécutable (`chmod +x`, `git update-index --chmod=+x`) : il copie BASE, agrandit le fichier (`truncate`), lance `e2fsck -fy` puis `resize2fs` car la taille du fichier fixe celle du disque de chaque sandbox, monte la copie en loop, sauvegarde son `/etc/resolv.conf` puis y copie celui de l'hôte, fait `chroot`, `apt-get update` et `apt-get install -y --no-install-recommends` des paquets de la liste, vide les listes et le cache apt, rétablit le `resolv.conf` d'origine, démonte et finit par `e2fsck -fn`. Choisis la marge d'espace en mesurant `df` avant et après (non mesuré ici).",
+    "Écris `rootfs/add-packages.sh BASE OUT`, à lancer en root et rendu exécutable (`chmod +x`, `git update-index --chmod=+x`) : il copie BASE, agrandit le fichier (`truncate`), lance `e2fsck -fy` puis `resize2fs` car la taille du fichier fixe celle du disque de chaque sandbox, monte la copie en loop, sauvegarde son `/etc/resolv.conf` puis y copie celui de l'hôte, monte `/proc` et lie `/dev` dans le chroot (non essayé ici : `apt` et les scripts des paquets peuvent en avoir besoin), fait `chroot`, `apt-get update` et `apt-get install -y --no-install-recommends` des paquets de la liste, vide les listes et le cache apt, rétablit le `resolv.conf` d'origine, démonte `/dev`, `/proc` puis l'image, et finit par `e2fsck -fn`. Choisis la marge d'espace en mesurant `df` avant et après (non mesuré ici).",
     "Ajoute la cible `make rootfs-tools ROOTFS_BASE=<base>` qui rend `dist/base-tools.ext4`. Le reste de la chaîne ne change pas : `make rootfs ROOTFS_BASE=dist/base-tools.ext4` ajoute l'agent et retire les clés SSH d'hôte.",
     "Pose l'image sur l'hôte d'essai sous `/opt/fire2/firecracker/images/rootfs.ext4` et lance `fire2-thinpool-import-base` (il imprime `imported` : la somme a changé). Les sandboxes déjà créées gardent l'ancien disque ; crée-en une neuve. Garde l'ancien `rootfs.ext4` sous `rootfs.ext4.avant` (la tâche 4.8 en a besoin)."
    ],
@@ -714,13 +756,13 @@
    "titre": "Refaire la mesure de l'étape 2 et comparer",
    "minutes": 105,
    "piece": "f.mesure",
-   "but": "Le banc de l'étape 2 tourne sur la pile à jour (Firecracker 1.19, nouveau noyau, image avec git) et une page `docs/mesures/versions.md` met côte à côte, pour la même machine, la mesure d'avant et celle d'après.",
+   "but": "Le banc de l'étape 2 tourne sur la pile à jour (Firecracker 1.19 ou son repli, nouveau noyau, image avec git) et une page `docs/mesures/versions.md` met côte à côte, pour la même machine, la mesure d'avant et celle d'après.",
    "pourquoi": "Le seul chiffre de démarrage connu vient de descriptions de PR (3 à 15 essais, machine chargée) : aucun fichier du dépôt ne dit si 1.19, un noyau 6.18 et une image plus grosse ralentissent la création (étape 2). Une régression passerait pour du bruit. Le banc n'a de sens que sur la même machine (`recherche/33-performance-mesures.md`).",
    "pas": [
     "Ouvre le fichier `docs/mesures/AAAA-MM-JJ-<commit>.json` de l'étape 2 et lis ses clés `machine`, `commit` et `create_ms`. Si `machine` est l'hôte d'essai en 1.16.1, c'est ta ligne d'avant : copie-le sous `docs/mesures/avant-1.16.1.json` avant de relancer le banc (le nom du jour pourrait l'écraser). Sinon refais-la : remets sur l'hôte `firecracker_version`, `firecracker_checksum_x86_64`, `firecracker_binary_sha256` et `firecracker_jailer_sha256` de la 1.16.1 (notés en 4.3), l'ancien noyau (`vmlinux.avant`) et l'ancienne image (`rootfs.ext4.avant`, puis `fire2-thinpool-import-base`), redéploie, mesure avec `-machine`, puis remets la pile à jour.",
     "Écris ton pari sur la variation du p50 de `create_ms` avant de lancer.",
     "Lance `go run ./cmd/fire2-bench -n 15 -machine \"<hôte, version de Firecracker, noyau, image>\"` contre l'orchestrateur d'essai, comme à l'étape 2. Le fichier JSON du jour s'écrit tout seul.",
-    "Écris `docs/mesures/versions.md` : un tableau `| version de Firecracker | noyau | image (somme courte) | create p50 | create p95 | exec p50 | exec p95 | n | date | commit |`, une ligne par run, chaque ligne commençant par `| 1.16.1 |` ou `| 1.19.0 |`.",
+    "Écris `docs/mesures/versions.md` : un tableau `| version de Firecracker | noyau | image (somme courte) | create p50 | create p95 | exec p50 | exec p95 | n | date | commit |`, une ligne par run, chaque ligne commençant par `| 1.16.1 |` ou `| 1.19.0 |` (ou `| 1.18.0 |` en repli).",
     "Si le p50 de `create_ms` a bougé de plus de 20 %, note sous le tableau la cause que tu soupçonnes (noyau, image, binaire), sans la corriger ici.",
     "Lance la démo ci-dessous."
    ],
@@ -751,20 +793,20 @@
     "p50"
    ],
    "prediction": "Avec Firecracker 1.19, un noyau plus récent et une image plus grosse, le p50 de `create_ms` change de combien : moins de 10 %, entre 10 et 30 %, plus de 30 % ? Écris ton pari avant de lancer.",
-   "demo": "Sur l'hôte d'essai, `firecracker --version` annonce 1.19.x ; la trace datée de la suite `jailer_e2e` est verte ; une sandbox neuve répond à `git --version` ; et le tableau de `docs/mesures/versions.md` montre le démarrage à froid mesuré en 1.16.1 et en 1.19.",
+   "demo": "Sur l'hôte d'essai, `firecracker --version` annonce 1.19.x (ou 1.18.x en repli) ; la trace datée de la suite `jailer_e2e` est verte ; une sandbox neuve répond à `git --version` ; et le tableau de `docs/mesures/versions.md` montre le démarrage à froid mesuré en 1.16.1 et en 1.19 (ou 1.18).",
    "apres": "fire2 tourne sur Firecracker 1.19 avec une suite de jail verte et datée, une image qui sait cloner, et un démarrage dont le coût est mesuré face à l'ancien.",
    "preuve": {
     "avant": "Les variables `API_HOST` et `FIRE2_HOTE` sont posées et `f2.sh` est chargé (voir la remise à zéro du jeu). L'hôte d'essai tourne avec le worker de la tâche 4.3. Le banc `cmd/fire2-bench` de l'étape 2 lit `API_HOST` et le jeton comme `f2` et refuse la production.",
-    "commandes": "echo \"== version sur l'hôte\"\nf2h '/usr/local/bin/firecracker --version | head -1'\necho \"== suite jailer_e2e, trace la plus récente\"\nf=$(ls -t docs/mesures/jailer-e2e-*.txt | head -1)\necho \"trace=$f\"\np=$(grep -c '^--- PASS: TestJailer' \"$f\"); x=$(grep -cE '^(--- FAIL|FAIL)' \"$f\")\necho e2e_vert=$([ \"$p\" -ge 13 ] && [ \"$x\" -eq 0 ] && grep -q '^firecracker: Firecracker v1\\.19\\.' \"$f\" && echo oui || echo non)\necho \"== git dans une sandbox neuve\"\nid=$(f2 new)\nf2 run $id 'git --version'\necho \"== démarrage à froid, 15 essais\"\ngo run ./cmd/fire2-bench -n 15 -machine \"hote-essai $(f2h '/usr/local/bin/firecracker --version | head -1')\" 2>&1 | grep -E '^(create_ms|exec_ms)'\nf2 clean\necho \"== comparaison\"\necho ligne_1_16=$(grep -cE '^\\| 1\\.16\\.1 ' docs/mesures/versions.md)\necho ligne_1_19=$(grep -cE '^\\| 1\\.19\\.[0-9]+ ' docs/mesures/versions.md)\ngrep -E '^\\| 1\\.(16\\.1|19\\.[0-9]+) ' docs/mesures/versions.md | cut -c1-110",
-    "attendu": "La version est 1.19, la suite de jail est verte et sa trace porte une date, git répond, le banc imprime ses lignes pour 15 essais, et le tableau garde les deux versions côte à côte.",
+    "commandes": "echo \"== version sur l'hôte\"\nf2h '/usr/local/bin/firecracker --version | head -1'\necho \"== suite jailer_e2e, trace la plus récente\"\nf=$(ls -t docs/mesures/jailer-e2e-*.txt | head -1)\necho \"trace=$f\"\np=$(grep -c '^--- PASS: TestJailer' \"$f\"); x=$(grep -cE '^(--- FAIL|FAIL)' \"$f\")\necho e2e_vert=$([ \"$p\" -ge 13 ] && [ \"$x\" -eq 0 ] && grep -qE '^firecracker: Firecracker v1\\.(18|19)\\.' \"$f\" && echo oui || echo non)\necho \"== git dans une sandbox neuve\"\nid=$(f2 new)\nf2 run $id 'git --version'\necho \"== démarrage à froid, 15 essais\"\ngo run ./cmd/fire2-bench -n 15 -machine \"hote-essai $(f2h '/usr/local/bin/firecracker --version | head -1')\" 2>&1 | grep -E '^(create_ms|exec_ms)'\nf2 clean\necho \"== comparaison\"\necho ligne_1_16=$(grep -cE '^\\| 1\\.16\\.1 ' docs/mesures/versions.md)\necho ligne_cible=$(grep -cE '^\\| 1\\.(18|19)\\.[0-9]+ ' docs/mesures/versions.md)\ngrep -E '^\\| 1\\.(16\\.1|(18|19)\\.[0-9]+) ' docs/mesures/versions.md | cut -c1-110",
+    "attendu": "La version est 1.19 (ou 1.18 en repli), la suite de jail est verte et sa trace porte une date, git répond, le banc imprime ses lignes pour 15 essais, et le tableau garde les deux versions côte à côte.",
     "controles": [
      {
-      "libelle": "Firecracker 1.19 sur l'hôte",
-      "motif": "^Firecracker v1\\.19\\.\\d+",
+      "libelle": "Firecracker 1.19 (ou le repli 1.18) sur l'hôte",
+      "motif": "^Firecracker v1\\.(18|19)\\.\\d+",
       "aide": "L'hôte tourne encore sur l'ancienne version : tâche 4.3."
      },
      {
-      "libelle": "la trace jailer_e2e est verte (13 réussis, aucun échec) et vient de la 1.19",
+      "libelle": "la trace jailer_e2e est verte (13 réussis, aucun échec) et vient de la version visée",
       "motif": "^e2e_vert=oui$",
       "aide": "La trace la plus récente a moins de 13 tests réussis, un échec, ou un en-tête qui n'est pas 1.19 : relance `make jailer-e2e` (tâche 4.4)."
      },
@@ -785,8 +827,8 @@
       "aide": "Il manque la ligne de la 1.16.1 dans `docs/mesures/versions.md`."
      },
      {
-      "libelle": "le tableau a une ligne en 1.19",
-      "motif": "^ligne_1_19=[1-9]",
+      "libelle": "le tableau a une ligne en 1.19 (ou 1.18)",
+      "motif": "^ligne_cible=[1-9]",
       "aide": "Il manque la ligne de la 1.19 dans `docs/mesures/versions.md`."
      }
     ],
@@ -810,8 +852,8 @@
     "Les lignes `create_ms` et `exec_ms` portent p50, p95 et n : recopie-les telles quelles, ne les arrondis pas.",
     "Quelle mesure de plus, avec un seul changement défait, dirait lequel des trois pèse ?"
    ],
-   "exemple_sortie": "== version sur l'hôte\nFirecracker v1.19.0\n== suite jailer_e2e, trace la plus récente\ntrace=docs/mesures/jailer-e2e-2026-12-23-3ab2f45.txt\ne2e_vert=oui\n== git dans une sandbox neuve\ngit version 2.43.0\nexit=0\n== démarrage à froid, 15 essais\ncreate_ms p50=612 p95=840 n=15\nexec_ms p50=121 p95=190 n=15\nsuppression http=204\n== comparaison\nligne_1_16=1\nligne_1_19=1\n| 1.16.1 | 6.1.188 | 8f3a91c | 640 | 905 | 118 | 176 | 15 | 2026-12-23 | 3ab2f45 |\n| 1.19.0 | 6.18.65 | c04d7be | 612 | 840 | 121 | 190 | 15 | 2026-12-23 | 7be19aa |",
-   "exemple_rate": "== version sur l'hôte\nFirecracker v1.16.1\n== suite jailer_e2e, trace la plus récente\ntrace=docs/mesures/jailer-e2e-2026-12-23-3ab2f45.txt\ne2e_vert=non\n== git dans une sandbox neuve\nsh: 1: git: not found\nexit=127\n== démarrage à froid, 15 essais\ncreate_ms p50=640 p95=905 n=5\nsuppression http=204\n== comparaison\nligne_1_16=0\nligne_1_19=0"
+   "exemple_sortie": "== version sur l'hôte\nFirecracker v1.19.0\n== suite jailer_e2e, trace la plus récente\ntrace=docs/mesures/jailer-e2e-2026-12-23-3ab2f45.txt\ne2e_vert=oui\n== git dans une sandbox neuve\ngit version 2.43.0\nexit=0\n== démarrage à froid, 15 essais\ncreate_ms p50=612 p95=840 n=15\nexec_ms p50=121 p95=190 n=15\nsuppression http=204\n== comparaison\nligne_1_16=1\nligne_cible=1\n| 1.16.1 | 6.1.188 | 8f3a91c | 640 | 905 | 118 | 176 | 15 | 2026-12-23 | 3ab2f45 |\n| 1.19.0 | 6.18.65 | c04d7be | 612 | 840 | 121 | 190 | 15 | 2026-12-23 | 7be19aa |",
+   "exemple_rate": "== version sur l'hôte\nFirecracker v1.16.1\n== suite jailer_e2e, trace la plus récente\ntrace=docs/mesures/jailer-e2e-2026-12-23-3ab2f45.txt\ne2e_vert=non\n== git dans une sandbox neuve\nsh: 1: git: not found\nexit=127\n== démarrage à froid, 15 essais\ncreate_ms p50=640 p95=905 n=5\nsuppression http=204\n== comparaison\nligne_1_16=0\nligne_cible=0"
   }
  ],
  "notions": {
@@ -851,6 +893,10 @@
   "p50": {
    "titre": "p50 et p95",
    "texte": "Le p50 est la médiane : la moitié des essais est plus rapide. Le p95 est la valeur sous laquelle 95 % des essais se trouvent ; il montre les mauvais cas."
+  },
+  "mmio": {
+   "titre": "Transport virtio : MMIO ou PCI",
+   "texte": "Façon dont les périphériques virtio (disque, vsock, carte réseau) se présentent à l'invité : en MMIO, comme des plages d'adresses que le noyau reçoit en argument ; en PCI, sur un bus comme sur un PC. Firecracker prend MMIO sauf lancé avec `--enable-pci`."
   }
  }
 }

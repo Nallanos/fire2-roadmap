@@ -1,11 +1,11 @@
 {
   "id": "1",
-  "titre": "Une vitrine et un filet",
+  "titre": "Une licence, une CI et aucune adresse de production",
   "court": "Vitrine",
   "scene": "requete",
-  "pourquoi": "fire2 est public mais n'a pas de licence (`licenseInfo: null` le 23/12/2026), pas de dossier `.github` donc aucune CI (intégration continue : un service qui compile et teste chaque PR), et un README dont l'état est faux. `make sandbox-list` vise l'adresse de production tant qu'on ne passe pas `API_HOST` (`make/sandbox.mk:17-18`). Les 21 scénarios de `test/divergence` ne tournent que quand tu les lances. Les étapes suivantes touchent l'exec, le protocole et le réseau : mieux vaut qu'un test rouge te prévienne.",
-  "capacite": "fire2 a une licence reconnue, un README qui dit ce qui marche, aucune adresse de production dans le dépôt, et une CI qui passe au rouge quand un build, un test ou un scénario de divergence casse.",
-  "arret": "un dépôt qu'on peut lire, cloner et réutiliser légalement, dont chaque PR est jugée par la CI. Pas d'annonce avant l'étape 3 : l'inscription anonyme à l'instance publique est encore ouverte.",
+  "pourquoi": "fire2 est public mais n'a pas de licence (`licenseInfo: null` le 23/12/2026), pas de dossier `.github` donc aucune CI (intégration continue : un service qui compile et teste chaque PR), et un README dont l'état est faux. `make sandbox-list` vise l'adresse de production tant qu'on ne passe pas `API_HOST` (`make/sandbox.mk:17-18`). Les 21 scénarios de `test/divergence` ne tournent que quand tu les lances, et rien ne dit comment monter la pile d'essai que les preuves suivantes utilisent. Les étapes suivantes touchent l'exec, le protocole et le réseau : mieux vaut qu'un test rouge te prévienne.",
+  "capacite": "fire2 a une licence reconnue, un README qui dit ce qui marche, aucune adresse de production dans le dépôt, une CI qui passe au rouge quand un build, un test ou un scénario de divergence casse, et une pile d'essai à toi (Postgres, API, worker) sur une machine KVM, avec la fiche de ce que cette machine sait faire.",
+  "arret": "un dépôt qu'on peut lire, cloner et réutiliser légalement (1.1, 1.2), sans adresse de production par défaut (1.3, 1.4), dont chaque PR est jugée par la CI (1.5, 1.7), et une pile d'essai à toi avec la fiche de ta machine (1.8, 1.9). Pas d'annonce publique avant l'étape 3.",
   "taches": [
     {
       "id": "1.1",
@@ -80,17 +80,16 @@
     {
       "id": "1.2",
       "titre": "Réécrire le README sur l'état réel",
-      "minutes": 90,
+      "minutes": 60,
       "piece": "f.docs",
-      "but": "Le README dit ce qui marche et ce qui manque, liste les vrais prérequis d'un worker et commence par une commande qu'un inconnu lance sans KVM. `docker compose` démarre Postgres sans fichier `.env`.",
-      "pourquoi": "Le paragraphe `Project status` annonce encore un rootfs Alpine minimal alors que la suite du README décrit Ubuntu 24.04, et `Requirements` demande Go 1.23 alors que `go.mod` demande 1.26.0. `make sandbox-up` utilise `postgres:${POSTGRESQL_VERSION}` et aucun fichier du dépôt ne définit cette variable (non lancé ici : sans elle, l'image vaut `postgres:`).",
+      "but": "Le README dit ce qui marche et ce qui manque, liste les vrais prérequis d'un worker (dont `xsave`), prévient que restaurer un snapshot l'exige aussi et commence par une commande qu'un inconnu lance sans KVM.",
+      "pourquoi": "Le paragraphe `Project status` annonce encore un rootfs Alpine minimal alors que la suite du README décrit Ubuntu 24.04, et `Requirements` demande Go 1.23 alors que `go.mod` demande 1.26.0. Le README ne dit pas non plus qu'un processeur sans `xsave` ne démarre pas Firecracker, et ne restaurerait pas de snapshot (lecture du code, non essayé).",
       "pas": [
-        "Depuis un clone neuf, lance ce que le README demande aujourd'hui (`make sandbox-up`) et note chaque échec : c'est la liste de ce que le texte doit expliquer. Ne lance pas `make sandbox-start` : il démarre des workers, et un worker refuse de démarrer sans jailer (`internal/packages/sandboxmgr/jailer.go:114`).",
-        "Dans `docker-compose.yml:8`, donne une valeur par défaut à la version : `${POSTGRESQL_VERSION:-<majeure>}`, avec la version majeure de ton Postgres de production (non connue ici). Crée `.env.example` à la racine avec la même valeur (`.gitignore` n'ignore que `.env`). Garde les noms `temporal` : l'URL de base de données par défaut les utilise (`internal/app/config.go:75`).",
+        "Depuis un clone neuf, lance ce que le README demande aujourd'hui et note chaque échec : c'est la liste de ce que le texte doit expliquer. `make sandbox-up` utilise `postgres:${POSTGRESQL_VERSION}` et rien dans le dépôt ne définit cette variable (`docker-compose.yml:8` ; non lancé ici). Ne lance pas `make sandbox-start` : il démarre des workers, et un worker refuse de démarrer sans jailer (`internal/packages/sandboxmgr/jailer.go:114`).",
         "Remplace `Project status` par l'état réel : rootfs Ubuntu 24.04 avec l'agent en PID 1 (le premier processus de la VM, décrit plus bas dans le README), champs `runtime` et `image` encore ignorés, taille limitée à 1 vCPU et 256 Mio (`internal/packages/worker/monitoring.go:68`).",
-        "Ajoute `## Prerequisites` avec ce qu'un worker exige : Linux x86_64 avec `/dev/kvm` (KVM, la virtualisation du noyau ; `ansible/roles/fire2_worker/tasks/main.yml:13`), root, un `jailer` exécutable (`internal/packages/sandboxmgr/jailer.go:114`), cgroup v2, une plage d'UID (numéros d'utilisateur) libre, un pool dm-thin. Dis aussi que l'API seule n'a besoin que de Go 1.26, Docker et dbmate.",
-        "Ajoute `## Limits` : pas de réseau dans la VM (le netns du shim ne contient que `lo`, `internal/packages/shim/server.go:198`), pas de snapshots, pas de fichiers par API, pas d'exec en flux, taille fixe. Écris les mots `network`, `snapshot` et `streaming` tels quels : la preuve les cherche.",
-        "Mets en tête de `## Running it` la commande `go test -tags integration -run TestA1_WorkerCrashesAndComesBack ./test/divergence/` (Go et Docker, rien d'autre), puis la pile API, puis le chemin worker avec KVM."
+        "Ajoute `## Prerequisites` avec ce qu'un worker exige : Linux x86_64 avec `/dev/kvm` (KVM, la virtualisation du noyau ; `ansible/roles/fire2_worker/tasks/main.yml:13`), root, un `jailer` exécutable (`internal/packages/sandboxmgr/jailer.go:114`), cgroup v2, un processeur avec `xsave` (`grep -c -w xsave /proc/cpuinfo` rend plus de 0 : Firecracker vérifie `KVM_CAP_XCRS` au démarrage, `src/vmm/src/arch/x86_64/kvm.rs:43`, et sans lui il ne démarre que derrière un script de test que le dépôt ne contient pas, `docs/ARCHITECTURE.md:90`), une plage d'UID (numéros d'utilisateur) libre, un pool dm-thin. Écris le mot `xsave` tel quel : la preuve le cherche. Dis aussi que l'API seule n'a besoin que de Go 1.26, Docker et dbmate.",
+        "Ajoute `## Limits` : pas de réseau dans la VM (le netns du shim ne contient que `lo`, `internal/packages/shim/server.go:198`), pas de snapshots, pas de fichiers par API, pas d'exec en flux, taille fixe. Ajoute que restaurer un snapshot demande en plus `xsave` : Firecracker appelle `set_xcrs` sans condition à la restauration (`src/vmm/src/arch/x86_64/vcpu.rs:967`), lecture du code, non essayé. Écris les mots `network`, `snapshot`, `streaming` et `xsave` tels quels : la preuve les cherche.",
+        "Mets en tête de `## Running it` la commande `go test -tags integration -run TestA1_WorkerCrashesAndComesBack ./test/divergence/` (Go et Docker, rien d'autre), puis la pile API, avec une ligne qui dit de définir `POSTGRESQL_VERSION` dans `.env` avant `make sandbox-up` (un correctif viendra à l'étape 11), puis le chemin worker avec KVM."
       ],
       "ou": [
         {
@@ -101,12 +100,7 @@
         {
           "nom": "docker-compose.yml:8",
           "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docker-compose.yml#L8",
-          "note": "l'image Postgres construite avec la variable"
-        },
-        {
-          "nom": "internal/app/config.go:73-75",
-          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/config.go#L73-L75",
-          "note": "l'URL de base par défaut, qui suppose les noms `temporal`"
+          "note": "l'image Postgres construite avec une variable sans valeur par défaut"
         },
         {
           "nom": "internal/packages/sandboxmgr/jailer.go:114-138",
@@ -117,6 +111,16 @@
           "nom": "test/divergence/CLAUDE.md:5",
           "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/test/divergence/CLAUDE.md#L5",
           "note": "la suite ne demande que Docker, ni KVM ni root"
+        },
+        {
+          "nom": "src/vmm/src/arch/x86_64/vcpu.rs:967",
+          "url": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/src/vmm/src/arch/x86_64/vcpu.rs#L967",
+          "note": "Firecracker 1.19 : `set_xcrs` appelé sans condition à la restauration d'un snapshot"
+        },
+        {
+          "nom": "src/vmm/src/arch/x86_64/kvm.rs:43",
+          "url": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/src/vmm/src/arch/x86_64/kvm.rs#L43",
+          "note": "Firecracker 1.19 : `KVM_CAP_XCRS` fait partie des capacités vérifiées au démarrage"
         }
       ],
       "notions": [
@@ -124,33 +128,34 @@
         "testcontainers",
         "jailer",
         "cgroupv2",
-        "dmthin"
+        "dmthin",
+        "xsave"
       ],
       "apres": "Un inconnu peut cloner fire2, lancer un scénario complet en une commande et lire ce qui manque avant d'essayer d'installer un worker.",
       "preuve": {
-        "commandes": "echo \"== image Postgres sans variable définie\"\ndocker compose --env-file /dev/null config --images 2>&1 | grep -E '^postgres:|variable is not set|invalid' | head -3\necho \"== README\"\necho \"lignes_perimees=$(grep -ciE 'minimal alpine|Go 1\\.23' README.md)\"\nsec() { awk -v t=\"$1\" '$0 ~ \"^## \" t {f=1; next} /^## / {f=0} f' README.md; }\nn=0; for m in network snapshot streaming; do sec Limits | grep -qi \"$m\" && n=$((n+1)); done; echo \"limites_dites=$n\"\nn=0; for m in '/dev/kvm' jailer 'cgroup v2' x86_64; do sec Prerequisites | grep -qiF -- \"$m\" && n=$((n+1)); done; sec Prerequisites | grep -qiw root && n=$((n+1)); echo \"prerequis_dits=$n\"\necho \"== première commande du README\"\ngo test -count=1 -v -tags integration -run 'TestA1_WorkerCrashesAndComesBack$' ./test/divergence/ 2>&1 | grep -E '^(--- (PASS|FAIL|SKIP)|ok|FAIL)'",
-        "avant": "Docker doit tourner. La commande ignore ton `.env` (`--env-file /dev/null`) : elle montre la valeur par défaut du fichier Compose.",
-        "attendu": "Compose résout une image `postgres:<version>` sans variable, le README n'a plus les deux erreurs d'état, ses sections `Limits` et `Prerequisites` contiennent les mots attendus, et le scénario A1 passe.",
+        "commandes": "echo \"== README\"\necho \"lignes_perimees=$(grep -ciE 'minimal alpine|Go 1\\.23' README.md)\"\nsec() { awk -v t=\"$1\" '$0 ~ \"^## \" t {f=1; next} /^## / {f=0} f' README.md; }\nn=0; for m in network snapshot streaming xsave; do sec Limits | grep -qi \"$m\" && n=$((n+1)); done; echo \"limites_dites=$n\"\nn=0; for m in '/dev/kvm' jailer 'cgroup v2' x86_64 xsave; do sec Prerequisites | grep -qiF -- \"$m\" && n=$((n+1)); done; sec Prerequisites | grep -qiw root && n=$((n+1)); echo \"prerequis_dits=$n\"\necho \"commande_en_tete=$(sec 'Running it' | grep -m1 -E '^[[:space:]]*(\\$ )?(go|make|docker|export|cp|git) ' | grep -c 'TestA1_WorkerCrashesAndComesBack')\"\necho \"== première commande du README\"\ngo test -count=1 -v -tags integration -run 'TestA1_WorkerCrashesAndComesBack$' ./test/divergence/ 2>&1 | grep -E '^(--- (PASS|FAIL|SKIP)|ok|FAIL)'",
+        "avant": "Docker doit tourner.",
+        "attendu": "Le README n'a plus les deux erreurs d'état, ses sections `Limits` et `Prerequisites` contiennent les mots attendus (dont `xsave`), et le scénario A1 passe.",
         "controles": [
-          {
-            "libelle": "Compose résout l'image Postgres sans variable définie",
-            "motif": "^postgres:[0-9]+",
-            "aide": "Mets la valeur par défaut `${POSTGRESQL_VERSION:-…}` dans `docker-compose.yml`."
-          },
           {
             "libelle": "Le README n'annonce plus Alpine minimal ni Go 1.23",
             "motif": "^lignes_perimees=0$",
             "aide": "Il reste une ligne périmée : cherche `Alpine` et `1.23` dans le README."
           },
           {
-            "libelle": "La section Limits cite network, snapshot et streaming",
-            "motif": "^limites_dites=3$",
-            "aide": "Le titre doit être exactement `## Limits` et contenir les trois mots."
+            "libelle": "La section Limits cite network, snapshot, streaming et xsave",
+            "motif": "^limites_dites=4$",
+            "aide": "Le titre doit être exactement `## Limits` et contenir les quatre mots."
           },
           {
-            "libelle": "La section Prerequisites cite KVM, jailer, cgroup v2, root et x86_64",
-            "motif": "^prerequis_dits=5$",
-            "aide": "Le titre doit être exactement `## Prerequisites` et contenir les cinq termes."
+            "libelle": "La section Prerequisites cite KVM, jailer, cgroup v2, root, x86_64 et xsave",
+            "motif": "^prerequis_dits=6$",
+            "aide": "Le titre doit être exactement `## Prerequisites` et contenir les six termes."
+          },
+          {
+            "libelle": "Le README commence `## Running it` par la commande du scénario A1",
+            "motif": "^commande_en_tete=1$",
+            "aide": "La première commande de la section `## Running it` doit être le `go test … TestA1_WorkerCrashesAndComesBack …` du pas 5."
           },
           {
             "libelle": "La première commande du README passe",
@@ -168,12 +173,12 @@
         ]
       },
       "indices": [
-        "`test/divergence/CLAUDE.md` (section Method), `internal/app/config.go:73-75`, `docker-compose.yml`",
+        "`test/divergence/CLAUDE.md` (section Method), `docker-compose.yml` (la variable sans valeur par défaut), `docs/ARCHITECTURE.md:90` (le processeur sans XSAVE)",
         "Un build tag : un fichier `//go:build integration` n'est compilé que si tu passes `-tags integration`",
         "Qu'est-ce qu'un lecteur doit avoir installé pour lancer chaque commande de ton README ?"
       ],
-      "exemple_sortie": "== image Postgres sans variable définie\npostgres:17\n== README\nlignes_perimees=0\nlimites_dites=3\nprerequis_dits=5\n== première commande du README\n--- PASS: TestA1_WorkerCrashesAndComesBack (6.31s)\nok  \tgithub/nallanos/fire2/test/divergence\t7.02s",
-      "exemple_rate": "== image Postgres sans variable définie\nWARN[0000] The \"POSTGRESQL_VERSION\" variable is not set. Defaulting to a blank string.\n== README\nlignes_perimees=1\nlimites_dites=0\nprerequis_dits=2\n== première commande du README\nFAIL\tgithub/nallanos/fire2/test/divergence [build failed]"
+      "exemple_sortie": "== README\nlignes_perimees=0\nlimites_dites=4\nprerequis_dits=6\ncommande_en_tete=1\n== première commande du README\n--- PASS: TestA1_WorkerCrashesAndComesBack (6.31s)\nok  \tgithub/nallanos/fire2/test/divergence\t7.02s",
+      "exemple_rate": "== README\nlignes_perimees=1\nlimites_dites=3\nprerequis_dits=2\ncommande_en_tete=0\n== première commande du README\nFAIL\tgithub/nallanos/fire2/test/divergence [build failed]"
     },
     {
       "id": "1.3",
@@ -185,7 +190,7 @@
       "pas": [
         "Dans `make/sandbox.mk:17-22`, supprime `PROD_API_HOST` et le `ifeq`, laisse `API_HOST` vide par défaut. Garde `$(SANDBOX_LOG_DIR)/token-local` pour `localhost:*` et `127.0.0.1:*` (`$(filter localhost:% 127.0.0.1:%,$(API_HOST))`), car `f2.sh` lit ce nom (ligne 30) ; les autres hôtes écrivent dans `token-remote`. Ajoute une cible `sandbox-check-host` (`test -n \"$(API_HOST)\"`, message qui nomme `API_HOST`) et fais-en une dépendance de `sandbox-token`, que toutes les cibles `curl` appellent déjà.",
         "Dans `sandbox-token` (`make/sandbox.mk:62-77`), garde `PROD_TOKEN` (il est dans ton `.env`) : pour un hôte `localhost:*` ou `127.0.0.1:*`, `cmd/devtoken` comme aujourd'hui ; pour tout autre hôte, écris `PROD_TOKEN` dans le fichier de jeton, ou échoue en le nommant. Mets à jour le commentaire de la ligne 62 (`.gitignore` ignore déjà `.sandbox/`). Même garde pour `FC_HOST` (`Makefile:140`) dans `firecracker-smoke`.",
-        "`outils/f2.sh` (dépôt de la feuille de route, ligne 22) lit `PROD_API_HOST` dans `make/sandbox.mk` pour refuser la production : une fois la variable supprimée, ce refus disparaît sans bruit. Mets `PROD_API_HOST=<adresse>` dans ton `.env` (non suivi) et change la ligne en `prod=${PROD_API_HOST:-$(sed -n 's/^PROD_API_HOST *= *//p' .env 2>/dev/null)}`.",
+        "`outils/f2.sh` (dépôt de la feuille de route, ligne 24) lit `PROD_API_HOST` dans `make/sandbox.mk` pour refuser la production : une fois la variable supprimée, ce refus disparaît sans bruit. Mets `PROD_API_HOST=<adresse>` dans ton `.env` (non suivi) et change la ligne en `prod=${PROD_API_HOST:-$(sed -n 's/^PROD_API_HOST *= *//p' .env 2>/dev/null)}`.",
         "Dans `cmd/mcp/main.go`, supprime `defaultAPIURL` (`:26`, utilisé `:37`) : sans `FIRE2_API_URL`, le serveur quitte avec un message qui nomme la variable, avant de chercher un jeton. Mets à jour le commentaire de tête et `README.md:123`.",
         "Lance la preuve : le faux `curl` empêche toute requête réelle, même si ton correctif manque."
       ],
@@ -226,7 +231,7 @@
           {
             "libelle": "`f2` refuse toujours l'hôte de production",
             "motif": "^f2_garde=[1-9]",
-            "aide": "La ligne 22 de `f2.sh` doit lire `PROD_API_HOST` dans l'environnement, puis dans `.env`."
+            "aide": "La ligne 24 de `f2.sh` doit lire `PROD_API_HOST` dans l'environnement, puis dans `.env`."
           },
           {
             "libelle": "`fire2-mcp` sans URL s'arrête en nommant `FIRE2_API_URL`",
@@ -244,7 +249,7 @@
         ]
       },
       "indices": [
-        "`make/sandbox.mk:12-24` et `:62-77`, `outils/f2.sh:22`",
+        "`make/sandbox.mk:12-24` et `:62-77`, `outils/f2.sh:24`",
         "`make` lit les variables de la ligne de commande avant celles du fichier ; `?=` n'affecte que si la variable est absente",
         "Que devient le refus de `f2` si la variable qu'il lit disparaît du Makefile ?"
       ],
@@ -253,14 +258,14 @@
     },
     {
       "id": "1.4",
-      "titre": "Sortir Ansible et le front du dépôt",
+      "titre": "Retirer les adresses de production d'Ansible et du front",
       "minutes": 90,
       "piece": "f.docs",
       "but": "Aucun fichier suivi par git ne contient l'adresse ou l'identifiant d'une machine de production. Un déploiement sans inventaire, ou avec une valeur vide, s'arrête avec un message qui dit quoi définir.",
       "pourquoi": "L'inventaire Ansible, deux fichiers de variables et `web/.env.production` contiennent des adresses réelles, et l'inventaire un nom de connexion SSH et des noms de clés (`ansible/inventory/hosts.yml`). Le dépôt est public : ces valeurs n'ont rien à y faire.",
       "pas": [
-        "Ansible : copie `ansible/inventory/hosts.yml` vers `hosts.example.yml` avec des adresses de documentation (`192.0.2.x`), `ansible_user: deploy`, des clés `~/.ssh/example.key`, et sans le nom « MainDev » du commentaire. Ajoute `ansible/inventory/hosts.yml` à `.gitignore` et retire-le de l'index (`git rm --cached`). Retire aussi « MainDev » des autres fichiers suivis (`git grep -il maindev`).",
-        "Dans `ansible/group_vars/workers.yml:5` et `all.yml:27`, lis la valeur avec `lookup('env', …)`, comme le fichier le fait déjà pour `firecracker_kernel_url`. Les rôles testent déjà `| length > 0` (`fire2_worker/tasks/main.yml:5`, `fire2_vector/tasks/main.yml:5`) : une valeur vide s'arrête donc là. Piège : `\"{{ lookup('env', 'X') }}:9428\"` vaut `:9428` si `X` est vide, et passe `| length > 0`. Lis l'hôte seul dans une variable `orchestrator_ts_ip`, ajoute-la aux deux `assert`, et construis les deux adresses avec elle.",
+        "Ansible : copie `ansible/inventory/hosts.yml` vers `hosts.example.yml` avec des adresses de documentation (`192.0.2.x`), des noms d'hôtes génériques (`worker-vm-1`, `orchestrator-1`), `ansible_user: deploy` et des clés `~/.ssh/example.key`. Ajoute `ansible/inventory/hosts.yml` à `.gitignore` et retire-le de l'index (`git rm --cached`). Retire aussi le nom de la machine de production des commentaires des autres fichiers suivis (`git grep -il maindev` en liste cinq : `Makefile`, `make/sandbox.mk`, `fire2_orchestrator/tasks/journald.yml`, `fire2_victorialogs/defaults/main.yml` et l'inventaire).",
+        "Dans `ansible/group_vars/workers.yml:5` et `all.yml:27`, ne garde plus l'adresse en dur. Dans `all.yml`, définis `orchestrator_ts_ip: \"{{ lookup('env', 'ORCHESTRATOR_TS_IP') }}\"` (comme `firecracker_kernel_url` lit `FIRECRACKER_KERNEL_URL` ; mets `ORCHESTRATOR_TS_IP` dans ton `.env`, à côté de `TAILSCALE_AUTHKEY`), puis construis `orchestrator_grpc_addr` (`workers.yml`, port 7001) et `victorialogs_addr` (`all.yml`, port `victorialogs_port`) à partir d'elle. Ajoute `orchestrator_ts_ip | length > 0` aux deux `assert` (`fire2_worker/tasks/main.yml:5`, `fire2_vector/tasks/main.yml:5`) et nomme `ORCHESTRATOR_TS_IP` dans leur `fail_msg`. Piège : `\"{{ lookup('env', 'X') }}:9428\"` vaut `:9428` si `X` est vide et passe `| length > 0` ; c'est pourquoi l'hôte seul est testé. Tout appel d'Ansible qui joue ces rôles doit désormais définir `orchestrator_ts_ip` (variable d'environnement, ou `-e orchestrator_ts_ip=…`).",
         "Dans `ansible-deploy` et `orchestrator-deploy` (`Makefile:71-73`, `:88-90`), refuse un `ANSIBLE_INVENTORY` absent avec un message qui renvoie à `hosts.example.yml`.",
         "Front : retire `web/.env.production` de l'index, remplace la valeur de `web/.env.example` par `http://localhost:8081`, et fais échouer `web/src/api/client.ts:6` si `VITE_API_URL` est vide. Mets la vraie valeur dans les variables de ton hébergeur du front (non vérifié ici : elle y est peut-être déjà).",
         "L'historique git garde les anciennes valeurs. Ce sont des adresses, pas des secrets ; décide si ça te gêne, et passe un scanner de secrets sur l'historique (`gitleaks`, non lancé ici) avant d'annoncer le dépôt."
@@ -285,6 +290,11 @@
           "nom": "Makefile:71-73",
           "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/Makefile#L71-L73",
           "note": "`ansible-deploy`, qui lit `ANSIBLE_INVENTORY`"
+        },
+        {
+          "nom": "ansible/group_vars/all.yml:27",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/group_vars/all.yml#L27",
+          "note": "`victorialogs_addr` (ligne 27) : la seconde adresse en dur"
         }
       ],
       "notions": [
@@ -295,9 +305,9 @@
       "prediction": "Combien de fichiers suivis contiennent une adresse réelle ? Écris ton nombre, puis lance la ligne `git grep` de `avant` avant de rien changer.",
       "apres": "Un clone neuf ne contient plus d'adresse ni d'identifiant de production, et le déploiement s'arrête en disant quoi définir.",
       "preuve": {
-        "commandes": "echo \"== adresses dans les fichiers suivis\"\necho \"adresses_en_clair=$(git grep -nIE '([0-9]{1,3}\\.){3}[0-9]{1,3}|duckdns|vercel\\.app' -- . ':!*_test.go' ':!*.svg' ':!go.sum' ':!web/package-lock.json' | grep -vcE '127\\.0\\.0\\.1|0\\.0\\.0\\.0|192\\.0\\.2\\.|198\\.51\\.100\\.|203\\.0\\.113\\.')\"\necho \"identifiants_en_clair=$(git grep -lIE 'sesa11568|ssh-key-maindev' | wc -l)\"\necho \"== inventaire Ansible\"\no3=$(make ansible-deploy ANSIBLE_INVENTORY=ansible/inventory/absent.yml ANSIBLE_CMD=true 2>&1); c3=$?\nif [ $c3 -ne 0 ] && echo \"$o3\" | grep -q 'hosts.example.yml' && git check-ignore -q ansible/inventory/hosts.yml && test -f ansible/inventory/hosts.example.yml; then echo ansible_prive=oui; else echo ansible_prive=non; fi",
-        "avant": "Commence par la même ligne `git grep`, sans le `grep -vcE` final ni rien changer : `git grep -nIE '([0-9]{1,3}\\.){3}[0-9]{1,3}|duckdns|vercel\\.app' -- . ':!*_test.go' ':!*.svg' ':!go.sum' ':!web/package-lock.json'`. Les lignes qu'elle montre donnent le chiffre de ta prédiction.",
-        "attendu": "Plus aucune adresse réelle ni identifiant SSH n'est suivi, et le déploiement refuse un inventaire absent.",
+        "commandes": "echo \"== adresses dans les fichiers suivis\"\necho \"adresses_en_clair=$(git grep -hoIE '([0-9]{1,3}\\.){3}[0-9]{1,3}|duckdns|vercel\\.app' -- . ':!*_test.go' ':!*.svg' ':!go.sum' ':!web/package-lock.json' | grep -vxE '127\\.0\\.0\\.1|0\\.0\\.0\\.0|192\\.0\\.2\\.[0-9]+|198\\.51\\.100\\.[0-9]+|203\\.0\\.113\\.[0-9]+' | wc -l)\"\necho \"identifiants_en_clair=$(( $(git grep -lIiE 'maindev|ssh-key-' | wc -l) + $(git grep -hI 'ansible_user:' -- ansible | grep -vc 'ansible_user: deploy') ))\"\necho \"== inventaire Ansible\"\no3=$(make ansible-deploy ANSIBLE_INVENTORY=ansible/inventory/absent.yml ANSIBLE_CMD=true 2>&1); c3=$?\nif [ $c3 -ne 0 ] && echo \"$o3\" | grep -q 'hosts.example.yml' && git check-ignore -q ansible/inventory/hosts.yml && test -f ansible/inventory/hosts.example.yml; then echo ansible_prive=oui; else echo ansible_prive=non; fi\necho \"== valeurs vides refusées\"\necho \"asserts_ts_ip=$(grep -l 'orchestrator_ts_ip | length > 0' ansible/roles/fire2_worker/tasks/main.yml ansible/roles/fire2_vector/tasks/main.yml 2>/dev/null | wc -l)\"\necho \"ts_ip_depuis_env=$(grep -l \"lookup('env', 'ORCHESTRATOR_TS_IP')\" ansible/group_vars/*.yml 2>/dev/null | wc -l)\"",
+        "avant": "Commence par la même ligne `git grep`, sans le filtre final ni rien changer : `git grep -hoIE '([0-9]{1,3}\\.){3}[0-9]{1,3}|duckdns|vercel\\.app' -- . ':!*_test.go' ':!*.svg' ':!go.sum' ':!web/package-lock.json'`. Les adresses qu'elle montre (hors `127.0.0.1` et `0.0.0.0`) donnent le chiffre de ta prédiction.",
+        "attendu": "Un `git grep` ne trouve plus d'adresse réelle ni d'identifiant de connexion dans les fichiers suivis, le déploiement refuse un inventaire absent, et les deux rôles refusent un hôte d'orchestrateur vide.",
         "controles": [
           {
             "libelle": "Plus aucune adresse réelle dans les fichiers suivis",
@@ -313,6 +323,16 @@
             "libelle": "Le déploiement refuse un inventaire absent, et l'inventaire réel est ignoré par git",
             "motif": "^ansible_prive=oui$",
             "aide": "Il manque le garde du Makefile, `hosts.example.yml` ou la ligne de `.gitignore`."
+          },
+          {
+            "libelle": "Les deux rôles testent `orchestrator_ts_ip`, lue dans `ORCHESTRATOR_TS_IP`",
+            "motif": "^asserts_ts_ip=2$",
+            "aide": "Les `assert` de `fire2_worker` et de `fire2_vector` doivent tester `orchestrator_ts_ip | length > 0`."
+          },
+          {
+            "libelle": "`orchestrator_ts_ip` vient de la variable d'environnement, dans un seul fichier de variables",
+            "motif": "^ts_ip_depuis_env=1$",
+            "aide": "Définis `orchestrator_ts_ip` une fois dans `group_vars/all.yml` avec `lookup('env', 'ORCHESTRATOR_TS_IP')`."
           }
         ]
       },
@@ -329,8 +349,8 @@
         "`lookup('env', …)` d'Ansible rend une chaîne vide si la variable manque ; `git rm --cached` retire un fichier de l'index sans l'effacer du disque",
         "Que reçoit un `assert` qui teste seulement la longueur si tu colles un port après un hôte vide ?"
       ],
-      "exemple_sortie": "== adresses dans les fichiers suivis\nadresses_en_clair=0\nidentifiants_en_clair=0\n== inventaire Ansible\nansible_prive=oui",
-      "exemple_rate": "== adresses dans les fichiers suivis\nadresses_en_clair=9\nidentifiants_en_clair=1\n== inventaire Ansible\nansible_prive=non",
+      "exemple_sortie": "== adresses dans les fichiers suivis\nadresses_en_clair=0\nidentifiants_en_clair=0\n== inventaire Ansible\nansible_prive=oui\n== valeurs vides refusées\nasserts_ts_ip=2\nts_ip_depuis_env=1",
+      "exemple_rate": "== adresses dans les fichiers suivis\nadresses_en_clair=9\nidentifiants_en_clair=1\n== inventaire Ansible\nansible_prive=non\n== valeurs vides refusées\nasserts_ts_ip=0\nts_ip_depuis_env=0",
       "deps": [
         "1.3"
       ]
@@ -341,13 +361,14 @@
       "minutes": 90,
       "piece": "f.ci",
       "but": "Chaque PR (pull request, proposition de changement) et chaque push sur `main` lance `go build`, `go vet` (avec les tags `integration` et `jailer_e2e`) et `go test ./...` sur un runner GitHub. Une PR avec un test qui échoue est rouge.",
-      "pourquoi": "Il n'y a pas de dossier `.github` : une PR peut être fusionnée avec un build cassé. Les tests sans tag n'ont jamais été lancés par une machine tierce (la recherche n'a pas pu les exécuter, non mesuré), donc la première chose à apprendre est ce qui passe vraiment.",
+      "pourquoi": "Il n'y a pas de dossier `.github` : une PR peut être fusionnée avec un build cassé. Un essai à blanc du 24/12/2026 sur ce commit (Go 1.27.4, sans root ni Docker) donne `go test -count=1 ./...` vert avec 13 paquets `ok`, et `go vet` vert avec les tags `integration` et `jailer_e2e`. Le runner de GitHub n'a pas été essayé : la première chose à apprendre est ce qui passe vraiment là-bas.",
       "pas": [
         "Avant d'écrire le workflow, lance en local `go build ./... && go vet ./... && go test -count=1 ./...` et note ce qui échoue. Les tests qui demandent root se sautent seuls (`internal/packages/thin/dm_test.go:104-111`) : ils ne doivent pas faire échouer la CI.",
         "Crée `.github/workflows/ci.yml` : déclencheurs `pull_request` et `push` sur `main` seulement (un `push` sur toutes les branches doublerait les runs d'une PR), `permissions: contents: read`, runner `ubuntu-24.04`, un job `test`.",
-        "Étapes : `actions/checkout`, `actions/setup-go` avec `go-version-file: go.mod` (le fichier demande `go 1.26.0`, `go.mod:3`), puis `go build ./...`, `go vet ./...`, `go vet -tags integration ./...`, `go vet -tags jailer_e2e ./internal/packages/sandboxmgr/` et `go test -count=1 ./...`. Les deux `vet` avec tag font compiler des fichiers que `go test ./...` ignore (non vérifié ici : que `jailer_e2e` compile sans variables d'environnement).",
+        "Étapes : `actions/checkout`, `actions/setup-go` avec `go-version-file: go.mod` (le fichier demande `go 1.26.0`, `go.mod:3`), puis `go build ./...`, `go vet ./...`, `go vet -tags integration ./...`, `go vet -tags jailer_e2e ./internal/packages/sandboxmgr/` et `go test -count=1 ./...`. Les deux `vet` avec tag font compiler des fichiers que `go test ./...` ignore (essai à blanc du 24/12/2026 : les deux `vet` passent sans variable d'environnement).",
         "Pousse la branche `ci-essai`, ouvre une PR en brouillon (`gh pr create --draft`) et vérifie que le run est vert. S'il est rouge pour une raison d'environnement, corrige ou saute le test avec un commentaire qui dit pourquoi ; ne baisse pas la barre. Un paquet dont tous les tests sont sautés imprime quand même `ok` (`internal/packages/thin/dm_test.go:104-111`).",
-        "Ajoute `test/ci_essai_test.go` (`package tests`, comme `test/minimal_config_test.go`) avec un test `TestCIEssai` qui appelle `t.Fatal`. Pousse : le run doit passer au rouge. Retire le fichier, pousse : le run repasse au vert."
+        "Ajoute `test/ci_essai_test.go` (`package tests`, comme `test/minimal_config_test.go`) avec un test `TestCIEssai` qui appelle `t.Fatal`. Pousse : le run doit passer au rouge. Retire le fichier, pousse : le run repasse au vert.",
+        "Garde la branche `ci-essai` (la preuve lit ses runs), repasse la PR en prête (`gh pr ready`), fusionne-la sur `main` et vérifie que `ci.yml` y est : sans cela, `main` n'a pas de CI et les tâches 1.6 et 1.7 n'ont rien à compléter."
       ],
       "ou": [
         {
@@ -380,11 +401,11 @@
         "ci",
         "buildtag"
       ],
-      "prediction": "Combien de paquets afficheront une ligne `ok` dans le journal du premier run vert ? Écris ton chiffre (entre 8 et 13) avant de regarder.",
-      "apres": "Chaque PR de fire2 est compilée, vérifiée et testée par une machine qui n'est pas la tienne, et passe au rouge quand un test casse.",
+      "prediction": "Combien de paquets afficheront une ligne `ok` dans le journal du premier run vert ? Écris ton chiffre (entre 8 et 16) avant de regarder.",
+      "apres": "Chaque PR de fire2 est compilée, vérifiée et testée par une machine qui n'est pas la tienne, passe au rouge quand un test casse, et `main` porte le workflow.",
       "preuve": {
-        "commandes": "echo \"== runs de la branche d'essai\"\nc=$(gh run list --workflow ci.yml --branch ci-essai --limit 10 --json conclusion --jq '.[].conclusion')\necho \"rouge=$(echo \"$c\" | grep -c '^failure$') vert=$(echo \"$c\" | grep -c '^success$')\"\ngh run list --workflow ci.yml --branch ci-essai --limit 10 --json conclusion --jq '[.[].conclusion] | reverse | index(\"failure\") as $f | rindex(\"success\") as $s | \"rouge_puis_vert=\" + (if $f != null and $s != null and $f < $s then \"oui\" else \"non\" end)'\nr=$(gh run list --workflow ci.yml --branch ci-essai --status failure --limit 10 --json databaseId --jq '.[].databaseId' | while read i; do gh run view \"$i\" --log 2>&1 | grep -q -- '--- FAIL: TestCIEssai' && echo $i; done | head -1)\necho \"rouge_cause_test_essai=$([ -n \"$r\" ] && echo oui || echo non)\"\necho \"== paquets testés dans le dernier run vert\"\nid=$(gh run list --workflow ci.yml --branch ci-essai --status success --limit 1 --json databaseId --jq '.[0].databaseId')\necho \"paquets_ok=$(gh run view \"$id\" --log 2>&1 | grep -E '[[:space:]]ok[[:space:]]+github/nallanos/fire2/' | sort -u | wc -l)\"\necho \"== vet avec tags\"\ngh run view \"$id\" --log 2>&1 | grep -oE 'go vet -tags (integration|jailer_e2e)' | sort -u",
-        "avant": "La branche `ci-essai` doit avoir eu un run rouge (test `TestCIEssai`) puis un run vert, avec une PR ouverte.",
+        "commandes": "echo \"== runs de la branche d'essai\"\nc=$(gh run list --workflow ci.yml --branch ci-essai --limit 10 --json conclusion --jq '.[].conclusion')\necho \"rouge=$(echo \"$c\" | grep -c '^failure$') vert=$(echo \"$c\" | grep -c '^success$')\"\ngh run list --workflow ci.yml --branch ci-essai --limit 10 --json conclusion --jq '[.[].conclusion] | reverse | index(\"failure\") as $f | rindex(\"success\") as $s | \"rouge_puis_vert=\" + (if $f != null and $s != null and $f < $s then \"oui\" else \"non\" end)'\nr=$(gh run list --workflow ci.yml --branch ci-essai --status failure --limit 10 --json databaseId --jq '.[].databaseId' | while read i; do gh run view \"$i\" --log 2>&1 | grep -q -- '--- FAIL: TestCIEssai' && echo $i; done | head -1)\necho \"rouge_cause_test_essai=$([ -n \"$r\" ] && echo oui || echo non)\"\necho \"== paquets testés dans le dernier run vert\"\nid=$(gh run list --workflow ci.yml --branch ci-essai --status success --limit 1 --json databaseId --jq '.[0].databaseId')\necho \"paquets_ok=$(gh run view \"$id\" --log 2>&1 | grep -E '[[:space:]]ok[[:space:]]+github/nallanos/fire2/' | sort -u | wc -l)\"\necho \"== vet avec tags\"\ngh run view \"$id\" --log 2>&1 | grep -oE 'go vet -tags [a-z_,]+' | grep -oE 'integration|jailer_e2e' | sort -u | sed 's/^/vet_tag=/'\necho \"== ci.yml sur main\"\necho \"ci_sur_main=$(gh api 'repos/{owner}/{repo}/contents/.github/workflows/ci.yml?ref=main' --jq .path 2>/dev/null | grep -c '^\\.github/workflows/ci\\.yml$')\"",
+        "avant": "La branche `ci-essai` doit avoir eu un run rouge (test `TestCIEssai`) puis un run vert, et sa PR doit être fusionnée sur `main`.",
         "attendu": "La branche d'essai a un run rouge dû à `TestCIEssai` puis un run vert, le run vert a testé plusieurs paquets, et ses journaux montrent les deux `go vet` avec tag.",
         "controles": [
           {
@@ -410,9 +431,14 @@
           },
           {
             "libelle": "Les deux `go vet` avec tag apparaissent dans le journal",
-            "compte": "^go vet -tags (integration|jailer_e2e)$",
+            "compte": "^vet_tag=(integration|jailer_e2e)$",
             "min": 2,
             "aide": "Ajoute les deux étapes `go vet -tags …` au workflow."
+          },
+          {
+            "libelle": "`ci.yml` est sur `main`",
+            "motif": "^ci_sur_main=1$",
+            "aide": "Fusionne la PR de `ci-essai` sur `main` : un workflow ne protège que la branche où il existe."
           }
         ]
       },
@@ -429,19 +455,19 @@
         "Un build tag est une condition de compilation `//go:build …` ; un fichier dont la condition est fausse n'existe pas pour `go build`",
         "Comment sais-tu, dans le journal, qu'un test n'a pas été sauté en silence ?"
       ],
-      "exemple_sortie": "== runs de la branche d'essai\nrouge=1 vert=2\nrouge_puis_vert=oui\nrouge_cause_test_essai=oui\n== paquets testés dans le dernier run vert\npaquets_ok=12\n== vet avec tags\ngo vet -tags integration\ngo vet -tags jailer_e2e",
-      "exemple_rate": "== runs de la branche d'essai\nrouge=0 vert=3\nrouge_puis_vert=non\nrouge_cause_test_essai=non\n== paquets testés dans le dernier run vert\npaquets_ok=12\n== vet avec tags\ngo vet -tags integration"
+      "exemple_sortie": "== runs de la branche d'essai\nrouge=1 vert=2\nrouge_puis_vert=oui\nrouge_cause_test_essai=oui\n== paquets testés dans le dernier run vert\npaquets_ok=12\n== vet avec tags\nvet_tag=integration\nvet_tag=jailer_e2e\n== ci.yml sur main\nci_sur_main=1",
+      "exemple_rate": "== runs de la branche d'essai\nrouge=0 vert=3\nrouge_puis_vert=non\nrouge_cause_test_essai=non\n== paquets testés dans le dernier run vert\npaquets_ok=12\n== vet avec tags\nvet_tag=integration\n== ci.yml sur main\nci_sur_main=0"
     },
     {
       "id": "1.6",
       "titre": "Sonder KVM sur les runners gratuits",
       "minutes": 90,
       "piece": "f.kvm",
-      "but": "Un workflow `kvm-probe.yml`, lançable à la main et chaque semaine, imprime ce que le runner offre (noyau, hyperviseur, `/dev/kvm`, cgroup v2) et ne bloque jamais une PR.",
+      "but": "Un workflow `kvm-probe.yml`, lançable à la main et chaque semaine, imprime ce que le runner offre (noyau, hyperviseur, `/dev/kvm`, `xsave`, cgroup v2) et ne bloque jamais une PR ; il devient utile quand tu veux lancer des tests KVM dans la CI.",
       "pourquoi": "`jailer_e2e` exige root, KVM et un pool dm-thin (`docs/ARCHITECTURE.md:84`). GitHub n'officialise pas la virtualisation imbriquée sur ses runners (`recherche/63-projet-maintenu-portfolio.md` §5.1). Sans mesure sur ton dépôt, tu ne sais pas si l'étape 4 peut rejouer `jailer_e2e` en CI.",
       "pas": [
         "Crée `.github/workflows/kvm-probe.yml` : `workflow_dispatch` avec une entrée `echec` (`oui` ou `non`, `non` par défaut), un `schedule` hebdomadaire, runner `ubuntu-24.04` (étiquette fixe, pas `latest`), `timeout-minutes: 15`, `continue-on-error: true` sur le job, et une seule étape `echo`. Fusionne sur `main` : un `workflow_dispatch` ne se lance que si le fichier est sur la branche par défaut. Les versions suivantes se testent sans fusionner avec `gh workflow run kvm-probe.yml --ref <branche>`.",
-        "Étape 1, sans rien modifier : imprime `PROBE noyau=…`, `PROBE hyperviseur=…` (champ `Hypervisor vendor` de `lscpu`, `aucun` s'il est vide), `PROBE vmx_svm=…` (nombre de lignes `vmx` ou `svm` dans `/proc/cpuinfo`) et `PROBE cgroup=…` (`stat -fc %T /sys/fs/cgroup`, `cgroup2fs` attendu : `internal/packages/sandboxmgr/jailer.go:132`). Calcule chaque valeur dans une variable (`v=…; echo \"PROBE noyau=$v\"`) : jamais le littéral final dans le script, car le journal réimprime le texte du script.",
+        "Étape 1, sans rien modifier : imprime `PROBE noyau=…`, `PROBE hyperviseur=…` (champ `Hypervisor vendor` de `lscpu`, `aucun` s'il est vide), `PROBE xsave=…` (`oui` si `grep -qw xsave /proc/cpuinfo`, sinon `non` : sans `xsave`, Firecracker ne démarrerait pas sur ce runner sans script de contournement, et ne restaurerait pas de snapshot, lecture du code, non essayé), `PROBE vmx_svm=…` (nombre de lignes `vmx` ou `svm` dans `/proc/cpuinfo`) et `PROBE cgroup=…` (`stat -fc %T /sys/fs/cgroup`, `cgroup2fs` attendu : `internal/packages/sandboxmgr/jailer.go:132`). Calcule chaque valeur dans une variable (`v=…; echo \"PROBE noyau=$v\"`) : jamais le littéral final dans le script, car le journal réimprime le texte du script.",
         "Étape 2 : écris la règle udev publiée par GitHub pour ouvrir `/dev/kvm` à tous les utilisateurs (annonce du 02/04/2024, `recherche/63` §5.1) : `echo 'KERNEL==\"kvm\", GROUP=\"kvm\", MODE=\"0666\", OPTIONS+=\"static_node=kvm\"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules`, puis `sudo udevadm control --reload-rules` et `sudo udevadm trigger --name-match=kvm`. Imprime `PROBE kvm_rw=oui` ou `non` d'après un vrai test de lecture et d'écriture.",
         "Étape 3 : un shell ne fait pas d'ioctl, utilise `python3 -c \"import fcntl,os; print(fcntl.ioctl(os.open('/dev/kvm', os.O_RDWR), 0xAE00))\"` (`KVM_GET_API_VERSION`, 12 attendu ; non vérifié ici : le numéro vient de la doc du noyau). Imprime `PROBE kvm_api=…` (un nombre ou `non`), puis `PROBE verdict=` calculé (`ok` ou `ko`). Chaque commande qui peut rater finit par `|| true` : le journal doit rester complet quand KVM manque.",
         "Étape 4 : imprime `PROBE echec_force=` suivi de la valeur de l'entrée `echec`, puis sors en erreur si elle vaut `oui` : c'est la contre-épreuve du caractère non bloquant. Ne démarre pas Firecracker ici : l'étape 4 de la feuille de route le fait avec `jailer_e2e` sur ton hôte KVM.",
@@ -464,13 +490,16 @@
           "note": "le contrôle de `/dev/kvm` et de x86_64 déjà fait par Ansible"
         }
       ],
+      "deps": [],
+      "option": true,
       "notions": [
         "kvm",
         "imbriquee",
         "continueonerror",
         "udev",
         "workflowdispatch",
-        "cgroupv2"
+        "cgroupv2",
+        "xsave"
       ],
       "prediction": "Sur un runner `ubuntu-24.04` gratuit, `/dev/kvm` s'ouvre-t-il après la règle udev, et chez quel hyperviseur ? Écris oui ou non et ton hyperviseur avant de lancer.",
       "apres": "Tu sais, pour ce dépôt, si un runner gratuit ouvre `/dev/kvm` et chez quel hyperviseur, sans que la réponse puisse bloquer une PR.",
@@ -485,9 +514,10 @@
             "aide": "L'étape 3 n'a pas tourné : regarde si une étape précédente s'est arrêtée au lieu de finir par `|| true`."
           },
           {
-            "libelle": "La sonde nomme l'hyperviseur du runner",
-            "motif": "^PROBE hyperviseur=[A-Za-z0-9._-]+$",
-            "aide": "Lis le champ `Hypervisor vendor` de `lscpu` ; imprime `aucun` s'il est vide."
+            "libelle": "La sonde nomme l'hyperviseur du runner et dit si `xsave` est présent",
+            "compte": "^PROBE (hyperviseur=[A-Za-z0-9._-]+|xsave=(oui|non))$",
+            "min": 2,
+            "aide": "Lis le champ `Hypervisor vendor` de `lscpu` (`aucun` s'il est vide) et imprime `PROBE xsave=oui` ou `non` d'après `/proc/cpuinfo`."
           },
           {
             "libelle": "L'échec forcé a bien eu lieu",
@@ -519,8 +549,185 @@
         "Le noyau expose KVM par `/dev/kvm` ; une VM dans une VM demande la virtualisation imbriquée, que le fournisseur du runner doit activer",
         "Que lirais-tu dans la sonde pour décider si l'étape 4 peut rejouer `jailer_e2e` en CI ?"
       ],
-      "exemple_sortie": "== lignes PROBE du journal\nPROBE cgroup=cgroup2fs\nPROBE echec_force=oui\nPROBE hyperviseur=Microsoft\nPROBE kvm_api=12\nPROBE kvm_rw=oui\nPROBE noyau=7.0.0-1020-azure\nPROBE verdict=ok\nPROBE vmx_svm=4\n== conclusion du run et de l'étape qui échoue\nconclusion_du_run=success\netapes_en_echec=1",
-      "exemple_rate": "== lignes PROBE du journal\nPROBE cgroup=cgroup2fs\nPROBE echec_force=oui\nPROBE hyperviseur=Microsoft\nPROBE kvm_api=12\nPROBE kvm_rw=oui\nPROBE noyau=7.0.0-1020-azure\nPROBE verdict=ok\nPROBE vmx_svm=4\n== conclusion du run et de l'étape qui échoue\nconclusion_du_run=failure\netapes_en_echec=1"
+      "exemple_sortie": "== lignes PROBE du journal\nPROBE cgroup=cgroup2fs\nPROBE echec_force=oui\nPROBE hyperviseur=Microsoft\nPROBE kvm_api=12\nPROBE kvm_rw=oui\nPROBE noyau=7.0.0-1020-azure\nPROBE verdict=ok\nPROBE vmx_svm=4\nPROBE xsave=oui\n== conclusion du run et de l'étape qui échoue\nconclusion_du_run=success\netapes_en_echec=1",
+      "exemple_rate": "== lignes PROBE du journal\nPROBE cgroup=cgroup2fs\nPROBE echec_force=oui\nPROBE hyperviseur=Microsoft\nPROBE kvm_api=12\nPROBE kvm_rw=oui\nPROBE noyau=7.0.0-1020-azure\nPROBE verdict=ok\nPROBE vmx_svm=4\nPROBE xsave=oui\n== conclusion du run et de l'étape qui échoue\nconclusion_du_run=failure\netapes_en_echec=1"
+    },
+    {
+      "id": "1.8",
+      "titre": "Monter Postgres, l'API d'essai et lire ta machine",
+      "minutes": 90,
+      "piece": "f.kvm",
+      "but": "Un Postgres et une API à toi, séparés de l'instance en ligne, tournent sur une machine KVM : `f2 api GET /api/sandboxes` répond 200. La page `docs/mesures/hote.md` dit ce que la machine sait faire (CPU, `xsave`, noyau, taille de page, cgroup v2, `dm_thin_pool`, mémoire, disque) et sur quelle machine tu feras les étapes de snapshot.",
+      "pourquoi": "Les preuves des étapes suivantes lancent `f2` et `f2h` contre une pile d'essai, et rien dans le dépôt ne dit comment l'avoir : `make sandbox-up` lit `POSTGRESQL_VERSION`, que rien ne définit (`docker-compose.yml:8`), et dbmate refuse un Postgres sans TLS tant que l'URL n'a pas `sslmode=disable`. Sans `xsave` dans `/proc/cpuinfo`, Firecracker 1.16.1 refuse de démarrer sauf derrière un script de test que le dépôt ne contient pas (`docs/ARCHITECTURE.md:90`) et une restauration de snapshot échouerait d'après le code (lecture, non essayé) : mieux vaut le savoir avant les étapes de snapshot.",
+      "pas": [
+        "Choisis la machine : Linux x86_64 avec `/dev/kvm`, root et Docker, qui n'est pas ton worker en ligne, avec Go et `dbmate` installés (le binaire de github.com/amacneil/dbmate). Lance `grep -c -w xsave /proc/cpuinfo` : `0` veut dire sans `xsave`. Les étapes 1 à 4 et 6 à 12 ne restaurent aucun snapshot et n'ont besoin que du démarrage (sans `xsave`, derrière le script de lancement de test que tu as écrit hors du dépôt, `docs/ARCHITECTURE.md:90`) ; les étapes 5, 13, 14, 15 (reprise) et 20 restaurent un snapshot et demandent un processeur avec `xsave`.",
+        "Pose `export DATABASE_URL='postgresql://temporal:temporal@localhost/temporal?sslmode=disable'` dans ce terminal : la valeur par défaut de `internal/app/config.go:75` n'a pas `sslmode`, et dbmate exige TLS par défaut alors que le Postgres de `docker-compose.yml` n'en a pas (doc de dbmate ; non essayé ici). `make sandbox-token` et `go run ./cmd/api` lisent la même variable. Puis `POSTGRESQL_VERSION=17 make sandbox-up` (prends la version majeure de ton Postgres en ligne si tu la connais) et `DBMATE_NO_DUMP_SCHEMA=true make sandbox-migrate` (sans cette variable dbmate écrit `db/schema.sql` dans ton clone et lui faut `pg_dump`).",
+        "Lance l'API : `PORT=8081 ORCHESTRATOR_GRPC_BIND_HOST=127.0.0.1 go run ./cmd/api > /tmp/api.log 2>&1 &`, puis `curl -s localhost:8081/health`. Sans `ORCHESTRATOR_GRPC_BIND_HOST`, l'API cherche l'adresse Tailscale (`internal/app/config.go:87-95`).",
+        "Prends un jeton : `export API_HOST=localhost:8081 FIRE2_HOTE=local`, `make sandbox-token API_HOST=localhost:8081` (il lit le `DATABASE_URL` du pas 2), `source ../fire2-roadmap/outils/f2.sh`, puis `f2 api GET /api/sandboxes`. Si `FIRE2_HOTE` doit nommer une autre machine, c'est son nom ssh.",
+        "Écris `docs/mesures/hote.md` : la sortie de la partie « ta machine » de la preuve (la fonction `faits` lancée par `f2h`), une ligne `clé=valeur` par fait, puis une ligne `Machine des snapshots : <nom de la machine>` (ou `reportés`) avec ta décision et la raison en une phrase."
+      ],
+      "ou": [
+        {
+          "nom": "docs/ARCHITECTURE.md:90",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L90",
+          "note": "l'environnement d'un worker et le cas du processeur sans `xsave`"
+        },
+        {
+          "nom": "docker-compose.yml:8",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docker-compose.yml#L8",
+          "note": "l'image Postgres, qui lit `POSTGRESQL_VERSION`"
+        },
+        {
+          "nom": "make/sandbox.mk:31-32",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/make/sandbox.mk#L31-L32",
+          "note": "`sandbox-migrate` lance dbmate sans option"
+        },
+        {
+          "nom": "internal/app/config.go:75",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/config.go#L75",
+          "note": "l'URL de base de données par défaut, sans `sslmode`"
+        },
+        {
+          "nom": "src/vmm/src/arch/x86_64/kvm.rs:43",
+          "url": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/src/vmm/src/arch/x86_64/kvm.rs#L43",
+          "note": "Firecracker 1.19 : `KVM_CAP_XCRS` fait partie des capacités vérifiées au démarrage"
+        }
+      ],
+      "deps": [],
+      "notions": [
+        "kvm",
+        "cgroupv2",
+        "dmthin",
+        "xsave"
+      ],
+      "prediction": "Sur ta machine d'essai, `grep -c -w xsave /proc/cpuinfo` rend-il 0 ou plus ? Écris-le avant de lancer.",
+      "apres": "Tu as un Postgres et une API d'essai à toi et la fiche de ta machine : tu sais où faire les étapes de snapshot.",
+      "preuve": {
+        "commandes": "echo \"== API d'essai\"\nf2 api GET /api/sandboxes | tail -n 1\necho \"== ta machine\"\nfaits() {\n  echo \"cpu=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ *//')\"\n  echo \"xsave=$(grep -qw xsave /proc/cpuinfo && echo oui || echo non)\"\n  echo \"noyau=$(uname -r)\"\n  echo \"page=$(getconf PAGESIZE)\"\n  echo \"cgroup2=$([ \"$(stat -fc %T /sys/fs/cgroup)\" = cgroup2fs ] && echo oui || echo non)\"\n  echo \"dm_thin=$( { modinfo dm_thin_pool >/dev/null 2>&1 || grep -qw dm_thin_pool /proc/modules || grep -q 'dm-thin-pool' /lib/modules/$(uname -r)/modules.builtin 2>/dev/null; } && echo oui || echo non )\"\n  echo \"memoire=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)\"\n  echo \"disque=$(df -BG --output=avail /var | tail -n 1 | tr -dc 0-9)\"\n}\nf2h \"$(declare -f faits); faits\"\necho \"== ta page de machine\"\necho \"hote_md faits=$(grep -cE '^(cpu|xsave|noyau|page|cgroup2|dm_thin|memoire|disque)=' docs/mesures/hote.md 2>/dev/null) decision=$(grep -ciE '^machine des snapshots *: *[^ ]' docs/mesures/hote.md 2>/dev/null)\"",
+        "avant": "Postgres et l'API tournent ; `export API_HOST=localhost:8081 FIRE2_HOTE=local`, `source ../fire2-roadmap/outils/f2.sh` dans ce terminal, et `docs/mesures/hote.md` écrit. Si le worker sera sur une autre machine, `FIRE2_HOTE` est son nom ssh.",
+        "attendu": "L'API répond 200, la machine imprime ses huit faits (`xsave=non` est un constat, il est accepté), cgroup v2 et `dm_thin_pool` sont disponibles et `hote.md` contient les huit faits et la décision.",
+        "controles": [
+          {
+            "libelle": "L'API d'essai répond 200",
+            "motif": "^http=200$",
+            "aide": "L'API ne tourne pas ou le jeton manque : `curl -s localhost:8081/health`, puis `make sandbox-token API_HOST=localhost:8081`."
+          },
+          {
+            "libelle": "La machine imprime ses faits, `xsave` oui ou non",
+            "compte": "^(cpu=\\S|xsave=(oui|non)$|noyau=[0-9]|page=[0-9]+$|memoire=[0-9]+$|disque=[0-9]+$)",
+            "min": 6,
+            "aide": "`f2h` n'a rien rendu : `FIRE2_HOTE` est-il défini, et `sudo` sans mot de passe sur cette machine ?"
+          },
+          {
+            "libelle": "cgroup v2 et `dm_thin_pool` sont disponibles",
+            "compte": "^(cgroup2|dm_thin)=oui$",
+            "min": 2,
+            "aide": "Un worker exige cgroup v2 (`internal/packages/sandboxmgr/jailer.go:132`) et le module `dm_thin_pool` pour son pool."
+          },
+          {
+            "libelle": "`docs/mesures/hote.md` a les huit faits et la décision",
+            "motif": "^hote_md faits=8 decision=1$",
+            "aide": "Écris une ligne `clé=valeur` par fait (mêmes noms que la partie « ta machine ») et une ligne `Machine des snapshots : …`."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi `xsave=non` n'empêche-t-il pas de finir cette tâche, et que change-t-il pour la suite de la feuille de route ?",
+        "points": [
+          "C'est un constat sur la machine, pas une erreur de fire2 : la fiche existe pour que tu le saches avant de coder",
+          "Sans `xsave`, Firecracker refuse de démarrer faute de `KVM_CAP_XCRS` : il ne démarre que derrière un script de lancement de test, hors du dépôt",
+          "Un snapshot se prendrait mais ne se restaurerait pas (`KVM_SET_XCRS` rend `-EINVAL`, lecture du code, non essayé) : les étapes 5, 13, 14, 15 et 20 demandent une autre machine, ou un report"
+        ]
+      },
+      "indices": [
+        "`docs/ARCHITECTURE.md:82-90` (ce qu'exigent les tests `jailer_e2e`, donc un worker), `make/sandbox.mk:25-40` (les cibles de la pile locale), `internal/app/config.go:70-95` (l'URL et l'adresse de bind par défaut)",
+        "XSAVE : une extension du processeur que KVM annonce par `KVM_CAP_XCRS` ; voir `recherche/31-firecracker-snapshots.md` §14.4",
+        "Que lis-tu dans `/tmp/api.log` si `go run ./cmd/api` ne répond pas, et que dit dbmate si l'URL n'a pas `sslmode=disable` ?"
+      ],
+      "exemple_sortie": "== API d'essai\nhttp=200\n== ta machine\ncpu=AMD EPYC 7452 32-Core Processor\nxsave=oui\nnoyau=6.8.0-52-generic\npage=4096\ncgroup2=oui\ndm_thin=oui\nmemoire=15921\ndisque=212\n== ta page de machine\nhote_md faits=8 decision=1",
+      "exemple_rate": "== API d'essai\nhttp=000\n== ta machine\ncpu=AMD EPYC 7452 32-Core Processor\nxsave=oui\nnoyau=6.8.0-52-generic\npage=4096\ncgroup2=oui\ndm_thin=oui\nmemoire=15921\ndisque=212\n== ta page de machine\nhote_md faits=0 decision=0"
+    },
+    {
+      "id": "1.9",
+      "titre": "Installer le worker d'essai et créer une sandbox",
+      "minutes": 105,
+      "piece": "f.kvm",
+      "but": "Un worker à toi, installé par le rôle Ansible `fire2_worker` sur la machine KVM de 1.8 et enregistré auprès de ton API d'essai, tourne : une sandbox créée répond à un calcul fait dans la VM.",
+      "pourquoi": "Les preuves des étapes suivantes créent des sandboxes sur un worker d'essai, et rien dans le dépôt ne dit comment l'installer sans toucher à la production : `ansible/group_vars/workers.yml:5` pointe vers l'orchestrateur en ligne (avant 1.4), et sans `-e` ton worker s'y enregistrerait.",
+      "pas": [
+        "Prérequis de cette partie : `python3-virtualenv` (`make ansible-install` lance `python3 -m virtualenv`, `Makefile:57`), `sudo` sans mot de passe et une machine Debian ou Ubuntu (le rôle installe ses paquets avec `apt`, `tasks/thinpool.yml:15`). Le rôle installe aussi Tailscale sur la machine s'il manque, par `curl | sh` (`tasks/tailscale.yml`), et ne la fait rejoindre ton réseau que si `TAILSCALE_AUTHKEY` est défini : décide avant de continuer si tu l'acceptes sur cette machine.",
+        "Prépare : `make ansible-install`, `make ansible-build` (le rôle copie `dist/worker` et `dist/fire2-shim`, `ansible/roles/fire2_worker/tasks/binary.yml`), puis pose `vmlinux` et `rootfs.ext4` (copiés de ton worker en ligne, ou refaits avec `make rootfs`) dans un dossier que tu sers avec `python3 -m http.server 8000 --bind 127.0.0.1`.",
+        "Installe le worker avec le rôle `fire2_worker` seul : un playbook de trois lignes que git ne suit pas, `ansible/essai.yml` (`hosts: workers`, `become: true`, `roles: [fire2_worker]`), et un inventaire de deux lignes, `[workers]` puis `localhost ansible_connection=local`. Passe `-e orchestrator_grpc_addr=127.0.0.1:7001 -e orchestrator_ts_ip=127.0.0.1 -e worker_advertised_host=127.0.0.1 -e firecracker_kernel_url=http://127.0.0.1:8000/vmlinux -e firecracker_rootfs_url=http://127.0.0.1:8000/rootfs.ext4` : `orchestrator_ts_ip` est exigée depuis 1.4 et sans effet avant, et sans les autres `-e` ton worker s'enregistrerait auprès de l'orchestrateur en ligne.",
+        "Sur une machine `xsave=non` (fiche de 1.8) : ajoute `-e firecracker_jailer_bin=<ton script de lancement>` (variable du rôle, `defaults/main.yml:77`, lue par `worker.env.j2:14`). Le script doit finir par `exec` sur le vrai jailer installé par le rôle (`docs/ARCHITECTURE.md:90`). Non vérifié ici : ton contournement peut aussi devoir passer `FIRECRACKER_BIN` par ton script de lancement.",
+        "Crée une sandbox : `f2 new`, puis `f2 run <id> 'echo ok'`. Si la création rend 502, lis `journalctl -u fire2-worker` et `/tmp/api.log` : le message d'origine du worker n'est que dans le journal de l'API (`recherche/12-fire2-exploitation.md` §2.1.2)."
+      ],
+      "ou": [
+        {
+          "nom": "ansible/roles/fire2_worker/tasks/main.yml:23-29",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/tasks/main.yml#L23-L29",
+          "note": "ce que le rôle installe, dans l'ordre"
+        },
+        {
+          "nom": "ansible/group_vars/workers.yml:5",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/group_vars/workers.yml#L5",
+          "note": "l'adresse gRPC écrite en dur, que `-e` doit remplacer"
+        },
+        {
+          "nom": "cmd/worker/main.go:77",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/worker/main.go#L77",
+          "note": "`Validate` : le worker refuse de démarrer sur une configuration de jailer inutilisable"
+        },
+        {
+          "nom": "ansible/roles/fire2_worker/templates/worker.env.j2:14",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/templates/worker.env.j2#L14",
+          "note": "`FIRE2_JAILER_BIN`, qu'on remplace par ton script de lancement"
+        },
+        {
+          "nom": "docs/ARCHITECTURE.md:90",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L90",
+          "note": "le script de lancement exigé sans `xsave`"
+        }
+      ],
+      "deps": [
+        "1.8"
+      ],
+      "notions": [
+        "jailer",
+        "kvm"
+      ],
+      "apres": "Un worker à toi crée des sandboxes sur ta machine : chaque preuve suivante peut lancer `f2` et `f2h`.",
+      "preuve": {
+        "commandes": "echo \"== une sandbox répond\"\nid=$(f2 new)\nf2 run \"$id\" 'echo reponse-$((6*7))'\nf2 clean",
+        "avant": "Postgres et l'API de 1.8 tournent, le worker est installé ; `export API_HOST=localhost:8081 FIRE2_HOTE=local` et `source ../fire2-roadmap/outils/f2.sh` dans ce terminal.",
+        "attendu": "Une sandbox est créée, répond à un calcul fait dans la VM, puis est supprimée.",
+        "controles": [
+          {
+            "libelle": "Une sandbox créée répond à un calcul fait dans la VM",
+            "motif": "^reponse-42$",
+            "aide": "La création a échoué (502 : lis `journalctl -u fire2-worker` et le journal de l'API) ou l'agent ne répond pas encore (réessaie)."
+          },
+          {
+            "libelle": "La commande se termine bien",
+            "motif": "^exit=0$",
+            "aide": "Le worker a créé la sandbox mais la commande a échoué : lis la sortie au-dessus de `exit=`."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi passer `-e orchestrator_grpc_addr=…` plutôt que d'écrire ton adresse dans `group_vars/workers.yml` ?",
+        "points": [
+          "Sans `-e`, le worker lit la valeur du dépôt et s'enregistre auprès de l'orchestrateur en ligne",
+          "`-e` n'existe que dans ta commande : rien n'entre dans un commit, alors que 1.4 vient de sortir ces valeurs du dépôt",
+          "Une variable passée avec `-e` l'emporte sur toutes les autres sources d'Ansible, `group_vars` compris"
+        ]
+      },
+      "indices": [
+        "`ansible/roles/fire2_worker/tasks/main.yml:23-29` (l'ordre d'installation) et `cmd/worker/CLAUDE.md` (variables et refus au démarrage)",
+        "Priorité des variables d'Ansible : `-e` est la plus forte, `group_vars` une des plus faibles",
+        "Que lis-tu dans `journalctl -u fire2-worker` si le worker refuse de démarrer, et dans `/tmp/api.log` si la création rend 502 ?"
+      ],
+      "exemple_sortie": "== une sandbox répond\nreponse-42\nexit=0\nsuppression http=204",
+      "exemple_rate": "== une sandbox répond\ncurl: (7) Failed to connect to localhost port 8081 after 0 ms: Couldn't connect to server\ncurl: (7) Failed to connect to localhost port 8081 after 0 ms: Couldn't connect to server"
     },
     {
       "id": "1.7",
@@ -530,10 +737,10 @@
       "but": "Un job `integration` lance les tests sous Docker à chaque PR. Une PR cassée exprès fait passer un scénario de divergence au rouge, la correction le ramène au vert, et les 21 scénarios apparaissent dans le journal.",
       "pourquoi": "Le banc `test/divergence` (21 scénarios) est le meilleur test du dépôt, et il ne tourne que si tu le lances. Il n'a besoin ni de KVM ni de root, seulement de Docker (`test/divergence/CLAUDE.md:5`). Les 32 s de `docs/state-divergence.md` ne viennent pas d'un runner GitHub (machine non nommée) : la durée sur ton runner est à mesurer.",
       "pas": [
-        "Dans `ci.yml`, ajoute un job `integration` (`name: integration`), avec le même runner et le même `setup-go` que `test`. Ne le fais pas dépendre de `test` : les deux tournent en parallèle.",
-        "Deux étapes : `go test -tags integration -count=1 -v -timeout 10m ./test/divergence/`, puis `go test -tags integration -count=1 -timeout 10m ./internal/...` pour les autres tests qui utilisent Postgres (`internal/testutil/postgres.go`). Docker est présent sur les runners hébergés (non vérifié ici).",
+        "Crée la branche `ci-integration` depuis `main` (qui porte `ci.yml` depuis 1.5) et ajoute à `ci.yml` un job `integration` (`name: integration`), avec le même runner et le même `setup-go` que `test`. Ne le fais pas dépendre de `test` : les deux tournent en parallèle.",
+        "Deux étapes : `go test -tags integration -count=1 -v -timeout 10m ./test/divergence/`, puis `go test -tags integration -count=1 -timeout 10m ./internal/...` pour les autres tests qui utilisent Postgres (`internal/testutil/postgres.go`). Docker est présent sur les runners hébergés (non vérifié ici). Ouvre une PR, attends le run vert de `integration` et fusionne-la sur `main`.",
         "Si un scénario est rouge au premier run, c'est un trou connu ou un vrai défaut : ne supprime pas le test. La doc dit qu'aucun trou n'est ouvert aujourd'hui (`docs/state-divergence.md:20`) : corrige la cause, ou saute le scénario avec `t.Skip` et un lien vers la doc le temps de la démo. Ne mets pas `continue-on-error` sur ce job : le run resterait vert et la démo ne pourrait pas passer au rouge. Si un scénario n'est instable que sous charge (les délais du banc sont courts : heartbeat 2 s, réapeurs 200 ms), ajoute `-parallel 4` à la commande et note la durée mesurée du job.",
-        "Démo : sur la branche `demo-rouge-puis-vert`, neutralise la requête des orphelins de `ReconcileInventory` (`internal/packages/sandbox/repository_reconcile.go:186-193` : fais rendre `nil, nil` à l'appel `queryIDs` qui la suit), la première ligne du tableau « Contre-épreuve » de `docs/state-divergence.md:118`. Ouvre une PR en brouillon : le job `integration` doit passer au rouge, avec le scénario `B2` en échec d'après la doc (non lancé ici).",
+        "Démo : après cette fusion, crée la branche `demo-rouge-puis-vert` depuis `main` et neutralise la requête des orphelins de `ReconcileInventory` (`internal/packages/sandbox/repository_reconcile.go:186-193` : fais rendre `nil, nil` à l'appel `queryIDs` qui la suit), la première ligne du tableau « Contre-épreuve » de `docs/state-divergence.md:118`. Ouvre une PR en brouillon : le job `integration` doit passer au rouge, avec le scénario `B2` en échec d'après la doc (non lancé ici).",
         "Annule la modification et pousse : le job repasse au vert et les 21 scénarios apparaissent en `--- PASS` dans le journal. Ferme la PR sans la fusionner."
       ],
       "ou": [
@@ -570,8 +777,8 @@
       ],
       "apres": "Une PR qui casse la réconciliation d'inventaire est rouge sur un scénario nommé, et chaque PR rejoue les 21 scénarios sans que tu y penses.",
       "preuve": {
-        "commandes": "b=demo-rouge-puis-vert\necho \"== ordre des runs de la branche\"\ngh run list --workflow ci.yml --branch \"$b\" --limit 10 --json conclusion --jq '[.[].conclusion] | reverse | index(\"failure\") as $f | rindex(\"success\") as $s | \"rouge_puis_vert=\" + (if $f != null and $s != null and $f < $s then \"oui\" else \"non\" end)'\nr=$(gh run list --workflow ci.yml --branch \"$b\" --limit 10 --json conclusion,databaseId --jq '[.[]|select(.conclusion==\"failure\")]|last|.databaseId')\nv=$(gh run list --workflow ci.yml --branch \"$b\" --limit 10 --json conclusion,databaseId --jq '[.[]|select(.conclusion==\"success\")]|first|.databaseId')\necho \"== scénarios en échec dans le run rouge\"\ngh run view \"$r\" --log 2>&1 | grep -E -- '--- FAIL: Test[A-E][0-9]_' | sed -E 's/.*--- FAIL: /rouge=/; s/ .*//' | sort -u | head -3\necho \"== scénarios réussis dans le run vert\"\ngh run view \"$v\" --log 2>&1 | grep -E -- '--- PASS: Test[A-E][0-9]_' | sed -E 's/.*(--- PASS)/\\1/; s/ \\(.*//' | sort -u",
-        "avant": "La branche `demo-rouge-puis-vert` doit avoir un run rouge puis un run vert (une PR en brouillon suffit), et `ci.yml` doit contenir le job `integration`.",
+        "commandes": "b=demo-rouge-puis-vert\necho \"== ordre des runs de la branche\"\ngh run list --workflow ci.yml --branch \"$b\" --limit 10 --json conclusion --jq '[.[].conclusion] | reverse | index(\"failure\") as $f | rindex(\"success\") as $s | \"rouge_puis_vert=\" + (if $f != null and $s != null and $f < $s then \"oui\" else \"non\" end)'\nr=$(gh run list --workflow ci.yml --branch \"$b\" --status failure --limit 10 --json databaseId --jq '.[].databaseId' | while read i; do gh run view \"$i\" --log 2>&1 | grep -qE -- '--- FAIL: Test[A-E][0-9]_' && echo $i; done | head -1)\nv=$(gh run list --workflow ci.yml --branch \"$b\" --limit 10 --json conclusion,databaseId --jq '[.[]|select(.conclusion==\"success\")]|first|.databaseId')\necho \"== scénarios en échec dans le run rouge\"\ngh run view \"$r\" --log 2>&1 | grep -E -- '--- FAIL: Test[A-E][0-9]_' | sed -E 's/.*--- FAIL: /rouge=/; s/ .*//' | sort -u | head -3\necho \"== scénarios réussis dans le run vert\"\ngh run view \"$v\" --log 2>&1 | grep -E -- '--- PASS: Test[A-E][0-9]_' | sed -E 's/.*(--- PASS)/\\1/; s/ \\(.*//' | sort -u",
+        "avant": "La branche `demo-rouge-puis-vert` doit avoir un run rouge puis un run vert (une PR en brouillon suffit), et `main` doit contenir le job `integration`.",
         "attendu": "Le run rouge nomme au moins un scénario en échec, le run vert en liste 21 réussis, et le rouge est plus ancien que le vert.",
         "controles": [
           {
@@ -680,6 +887,10 @@
     "workflowdispatch": {
       "titre": "workflow_dispatch",
       "texte": "Déclencheur de GitHub Actions qui lance un workflow à la main, par exemple avec `gh workflow run`. Le fichier doit être sur la branche par défaut."
+    },
+    "xsave": {
+      "titre": "XSAVE",
+      "texte": "Extension des processeurs x86 qui sauvegarde l'état des registres étendus. KVM ne l'annonce à Firecracker que si le processeur l'a : sans elle, Firecracker refuse de démarrer, et restaurer un snapshot échouerait (lecture du code, non essayé ici). On la voit par `grep -c -w xsave /proc/cpuinfo`."
     }
   }
 }

@@ -8,120 +8,16 @@
  "arret": "Si tu t'arrêtes après 13.8 : une sandbox se met en pause et se reprend à la main sur l'hôte, avec sa mémoire ; la cohérence du disque, les connexions et l'horloge restent à vérifier.",
  "taches": [
   {
-   "id": "13.1",
-   "titre": "Étendre le banc de divergence à une VM en pause",
-   "minutes": 75,
-   "piece": "w.mgr",
-   "but": "Le banc de divergence a une famille de scénarios P : une sandbox en pause survit au redémarrage du worker, refuse un exec, se supprime et expire comme une autre. Un faux worker sait mettre une VM en pause. Une contre-épreuve montre qu'un scénario passe au rouge quand l'orchestrateur ne lit plus `PAUSED` comme vivant.",
-   "pourquoi": "L'état `PAUSED` existe dans le proto, mais aucune commande n'y mène : tout ce que l'orchestrateur fait d'une VM en pause n'a jamais tourné. Il la range avec `STARTING` dans `Live` (`event_grpc.go:316`) : l'inventaire la rafraîchit. Une seule ligne retirée la classerait en `Unknown` : elle ne serait plus rafraîchie, vieillirait, et la liveness la passerait en échec après son délai.",
-   "pas": [
-    "Lis `test/divergence/CLAUDE.md` et le début de `fakevms.go`, puis les scénarios `TestB1` à `TestB3` de `scenarios_restart_test.go` : tu écris les nouveaux dans le même style.",
-    "Écris d'abord `test/divergence/scenarios_pause_test.go`, quatre scénarios nommés `TestP1_PausedSandboxSurvivesAWorkerRestart`, `TestP2_PausedSandboxRefusesExec`, `TestP3_DeleteWhilePausedRemovesTheVM` et `TestP4_TTLExpiresWhilePaused`. Garde la liveness par défaut de la suite (2 s, `cluster.go:54`) : ne copie pas `WithLivenessTimeout(time.Hour)` de B1, sinon la contre-épreuve ne peut jamais passer au rouge. Attends plus que ce délai avant d'asserter que la sandbox est toujours `running`. Chacun finit par `assertConverged`. Pour P2, appelle l'exec par `do` et attends une réponse 400.",
-    "Ajoute à `FakeVMs` deux crochets de test, `Pause(id)` et `Resume(id)`, sur le modèle de `Die` et `Vanish`. Une VM en pause reste suivie, apparaît dans `Snapshot` avec l'état `PAUSED`, garde son slot de capacité, et `Exec` répond `ErrSandboxNotRunning`. Lance le groupe P avant d'avoir fini : P2 doit être rouge, et tu vois pourquoi.",
-    "Termine les crochets jusqu'à ce que P1 à P4 passent. Ajoute à `docs/state-divergence.md` une famille « P : VM en pause » avec une ligne par scénario, et une ligne dans le tableau « Contre-épreuve ».",
-    "Joue la contre-épreuve de la preuve : elle retire `PAUSED` du `case` de `event_grpc.go` sans toucher au fichier (`go test -overlay`). Au moins un scénario doit passer au rouge. Sinon, le scénario ne teste pas ce que tu crois (liveness trop longue, ou sandbox jamais relue)."
-   ],
-   "ou": [
-    {
-     "nom": "test/divergence/fakevms.go:39",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/test/divergence/fakevms.go#L39",
-     "note": "`FakeVMs` : le worker simulé, avec ses crochets `Die`, `Adopt`, `Vanish`"
-    },
-    {
-     "nom": "test/divergence/fakevms.go:126",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/test/divergence/fakevms.go#L126",
-     "note": "`Exec` du faux worker : elle répond vide, sans regarder l'état de la VM"
-    },
-    {
-     "nom": "test/divergence/cluster.go:255",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/test/divergence/cluster.go#L255",
-     "note": "`do` : un appel HTTP brut vers l'API de l'orchestrateur"
-    },
-    {
-     "nom": "internal/packages/orchestrator/event_grpc.go:316",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/event_grpc.go#L316",
-     "note": "`PAUSED` rangé avec `STARTING` dans `Live` : la ligne que la contre-épreuve neutralise"
-    },
-    {
-     "nom": "docs/state-divergence.md:120",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/state-divergence.md#L120",
-     "note": "la méthode de contre-épreuve avec `go test -overlay`"
-    }
-   ],
-   "deps": [
-    "etape:5",
-    "etape:8",
-    "etape:12"
-   ],
-   "notions": [
-    "contre_epreuve",
-    "etat_pause"
-   ],
-   "apres": "Le banc sait simuler une VM en pause, et le chemin « inventaire d'un worker redémarré » est couvert avant que tu écrives la vraie pause.",
-   "preuve": {
-    "commandes": "echo \"== scénarios P : VM en pause\"\ngo test -tags integration -count=1 -v -run '^TestP[1-4]_' ./test/divergence/ 2>&1 | grep -E '^(--- (PASS|FAIL)|ok|FAIL|panic)'\necho \"== contre-épreuve : PAUSED n'est plus lu comme vivant\"\nD=$(mktemp -d)\nsed 's/, orchestratorv1.SandboxState_SANDBOX_STATE_PAUSED//' internal/packages/orchestrator/event_grpc.go > \"$D/event_grpc.go\"\nprintf '{\"Replace\":{\"%s\":\"%s\"}}' \"$PWD/internal/packages/orchestrator/event_grpc.go\" \"$D/event_grpc.go\" > \"$D/overlay.json\"\nS=$(go test -tags integration -count=1 -overlay \"$D/overlay.json\" -run '^TestP[1-4]_' ./test/divergence/ 2>&1); R=$?\necho \"$S\" | grep -E '^--- FAIL' | sed 's/^/contre-épreuve /'\n[ \"$R\" -ne 0 ] && echo contre_epreuve_rouge=oui || echo contre_epreuve_rouge=non",
-    "attendu": "Les quatre scénarios P passent sur le code tel quel. Avec `PAUSED` retiré du `case`, au moins un échoue après quelques secondes (la liveness de la suite est de 2 s), et la commande calcule `contre_epreuve_rouge=oui` à partir du code de sortie de `go test`.",
-    "controles": [
-     {
-      "libelle": "les quatre scénarios P passent",
-      "compte": "^--- PASS: TestP[1-4]_",
-      "min": 4,
-      "aide": "Un scénario manque ou échoue : lance `-run TestP1_` seul et lis le message de `gap`."
-     },
-     {
-      "libelle": "aucun échec sur le code tel quel",
-      "absent": "^(--- FAIL|FAIL|panic:)",
-      "aide": "Un scénario P est rouge sans contre-épreuve : le crochet `Pause` du faux worker ne reproduit pas ce que fait le vrai."
-     },
-     {
-      "libelle": "le paquet de test passe",
-      "motif": "^ok[ \\t]+\\S*test/divergence",
-      "aide": "Pas de ligne `ok` : le paquet ne compile pas, ou le tag `integration` manque."
-     },
-     {
-      "libelle": "la contre-épreuve fait échouer au moins un scénario",
-      "compte": "^contre-épreuve --- FAIL: TestP",
-      "min": 1,
-      "aide": "Aucun scénario ne change quand `PAUSED` disparaît du `case` : ils ne regardent pas la ligne de la base après l'inventaire."
-     },
-     {
-      "libelle": "la contre-épreuve est rouge",
-      "motif": "^contre_epreuve_rouge=oui$",
-      "aide": "Le code de sortie de `go test` était 0 avec l'overlay : les scénarios sont verts pour une autre raison."
-     }
-    ]
-   },
-   "question": {
-    "q": "Pourquoi un scénario du banc est-il vert pour la bonne raison seulement s'il passe au rouge quand tu neutralises le mécanisme qu'il teste ?",
-    "points": [
-     "Un test vert peut l'être parce que rien ne se passe (une VM qui n'est jamais listée, un délai trop court).",
-     "L'overlay change un seul `case` sans modifier le dépôt, donc la différence vient de ce mécanisme et d'aucun autre, à condition que la liveness soit assez courte pour s'exprimer.",
-     "Pour la pause : sans `PAUSED` dans `Live`, la VM n'est plus rafraîchie, et la liveness finit par faire échouer la sandbox."
-    ]
-   },
-   "indices": [
-    "Regarde `TestB1_VMsDieWhileTheWorkerIsDown` dans `scenarios_restart_test.go` : il redémarre un worker et relit la base, c'est la forme de P1.",
-    "La notion en jeu est la contre-épreuve : un scénario compte quand tu sais le faire échouer. Relis la section « Contre-épreuve » de `docs/state-divergence.md`.",
-    "Que devient, avec le temps, une VM que l'inventaire d'un worker liste dans un état que l'orchestrateur ne connaît pas ?"
-   ],
-   "exemple_sortie": "== scénarios P : VM en pause\n--- PASS: TestP2_PausedSandboxRefusesExec (3.41s)\n--- PASS: TestP3_DeleteWhilePausedRemovesTheVM (3.88s)\n--- PASS: TestP4_TTLExpiresWhilePaused (6.02s)\n--- PASS: TestP1_PausedSandboxSurvivesAWorkerRestart (7.15s)\nok  \tgithub/nallanos/fire2/test/divergence\t7.31s\n== contre-épreuve : PAUSED n'est plus lu comme vivant\ncontre-épreuve --- FAIL: TestP1_PausedSandboxSurvivesAWorkerRestart (6.80s)\ncontre_epreuve_rouge=oui",
-   "exemple_rate": "== scénarios P : VM en pause\nok  \tgithub/nallanos/fire2/test/divergence\t0.02s [no tests to run]\n== contre-épreuve : PAUSED n'est plus lu comme vivant\ncontre_epreuve_rouge=non"
-  },
-  {
    "id": "13.2",
    "titre": "Nommer les états de pause et ajouter les verbes",
-   "minutes": 120,
+   "minutes": 75,
    "piece": "w.mgr",
    "seul": true,
-   "but": "Le manager de sandboxes connaît un état « suspendu » et deux états de passage, a un verbe `Pause` et un verbe `Resume` passés par l'acteur de chaque sandbox, et le worker a une commande locale pour les lancer. Les tests tournent sur une fausse VM, sans Firecracker.",
+   "but": "Le manager de sandboxes connaît un état « suspendu » et deux états de passage, a un verbe `Pause` et un verbe `Resume` passés par l'acteur de chaque sandbox, et refuse un exec sur une sandbox suspendue. Les tests tournent sur une fausse VM, sans Firecracker.",
    "pourquoi": "« En pause » n'est pas l'état `Paused` de Firecracker : celui-ci est une VM encore vivante mais arrêtée, alors qu'une sandbox en pause de fire2 n'a plus de processus. Le code ne les distingue pas : `runtime/state.go:53` lit `Paused` dans `GET /` et ne sait rien d'autre. Sans nom pour chaque cas, un exec sur une VM suspendue reçoit une erreur de connexion, pas `ErrSandboxNotRunning`.",
    "pas": [
     "Écris sur une page, dans `docs/ARCHITECTURE.md`, la table des états d'une sandbox : démarrage, en marche, en pause en cours, suspendue, reprise en cours, arrêtée. Pour chacun, dis ce qui existe sur l'hôte (processus, volume, fichiers) et qui peut l'appeler. `State` est un alias du type du proto (`state.go:16`) : il n'y a pas de valeur interne sans le redéfinir. Recommandation : garde `StatePaused` pour l'état suspendu (c'est le seul mot que l'orchestrateur lit déjà comme vivant) et note pause en cours et reprise en cours dans un champ de `Service`, jamais envoyé. Option : un type `State` propre avec une fonction vers le proto, si tu veux ces états visibles ailleurs. Un changement de proto attend l'étape 15.",
-    "Ajoute `Pause` et `Resume` à l'interface `vm` (`vm.go`) et deux genres de commande à l'acteur (`service.go`), puis expose-les sur le `Manager` à côté de `Stop` et `Remove`. Écris `TestPauseSuspendsTheSandbox` et `TestResumeReturnsTheSandboxToRunning` sur une fausse VM. Un acteur traite une commande à la fois : un `Remove` demandé pendant une pause attend la fin de celle-ci.",
-    "Règle le surveillant de l'acteur, que la pause piège : quand Firecracker sort, `watch` envoie la sortie dans `s.exited` et `run` passe la sandbox en `DEAD` (`service.go:112-115`), et `poll` écrase l'état avec `Unknown` quand la VM ne répond plus (`service.go:217-229`). Une sandbox suspendue ne doit subir ni l'un ni l'autre : `Pause` désarme `watch` et `poll`, `Resume` réarme `watch` sur le nouveau processus, et `adopt` d'une pause (13.3) n'en lance aucun. Écris `TestSuspendedSandboxSurvivesFirecrackerExit` et `TestSuspendedSandboxIsNotOverwrittenByPoll`.",
-    "Fixe les cas d'échec, un test chacun (`TestFailedPauseKeepsTheSandboxRunning`, `TestFailedResumeKeepsItSuspended`, `TestExecRefusesASuspendedSandbox`) : une pause qui échoue laisse la sandbox en marche ; une reprise qui échoue laisse la sandbox suspendue, ses fichiers intacts ; une pause demandée sur une sandbox déjà suspendue ne fait rien et ne rend pas d'erreur ; un exec sur une sandbox suspendue rend `ErrSandboxNotRunning`.",
-    "Garde le slot d'une sandbox suspendue dans le calcul de capacité, fais de `Remove` sur une sandbox suspendue un nettoyage complet (volume, fichiers de pause, UID), et fais que `Snapshot` (l'inventaire envoyé à l'orchestrateur, `manager.go:230`) rende `StatePaused` pour elle. Sans cela l'orchestrateur la classe en `Unknown` et la liveness (15 s par défaut) l'échoue. Écris `TestSuspendedSandboxReportsAsPaused`, `TestSuspendedSandboxCountsAgainstCapacity` et `TestRemoveOfASuspendedSandboxCleansUp`.",
-    "Ajoute au worker une socket de contrôle dans le dossier de base (`.fire2-control.sock`, mode 0600, un nom que le reaper ne prend pas pour une sandbox) et deux options, `-pause ID` et `-resume ID`, qui s'y connectent sans prendre le verrou du dossier. La logique vit dans `internal/packages/sandboxmgr/control.go` ; `cmd/worker/main.go` ne fait que la brancher. `TestControlSocketPausesAndResumes` fait un aller-retour par la socket, `TestControlSocketIs0600` vérifie son mode."
+    "Ajoute `Pause` et `Resume` à l'interface `vm` (`vm.go`) et deux genres de commande à l'acteur (`service.go`), puis expose-les sur le `Manager` à côté de `Stop` et `Remove`. Écris `TestPauseSuspendsTheSandbox`, `TestResumeReturnsTheSandboxToRunning` et `TestExecRefusesASuspendedSandbox` sur une fausse VM : un exec sur une sandbox suspendue rend `ErrSandboxNotRunning`. Un acteur traite une commande à la fois : un `Remove` demandé pendant une pause attend la fin de celle-ci."
    ],
    "ou": [
     {
@@ -150,49 +46,33 @@
      "note": "le seul endroit où `PAUSED` est lu aujourd'hui, depuis `GET /`"
     },
     {
-     "nom": "internal/packages/sandboxmgr/lock.go:13",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/lock.go#L13",
-     "note": "`.fire2-worker.lock` : un fichier du dossier de base qui n'est pas un UUID"
-    },
-    {
-     "nom": "cmd/worker/main.go:86",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/worker/main.go#L86",
-     "note": "`LockBaseDir` : le verrou que les options de contrôle ne prennent pas"
-    },
-    {
-     "nom": "internal/packages/sandboxmgr/service.go:187-193",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/service.go#L187-L193",
-     "note": "`watch` : la sortie du processus part dans `s.exited`, que `run` transforme en `DEAD`"
-    },
-    {
      "nom": "internal/packages/sandboxmgr/state.go:16-24",
      "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/state.go#L16-L24",
      "note": "`State` est un alias du type du proto : cinq valeurs, pas une de plus"
-    },
-    {
-     "nom": "internal/packages/sandboxmgr/manager.go:230",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/manager.go#L230",
-     "note": "`Snapshot` : l'inventaire que le worker envoie à l'orchestrateur"
     }
    ],
    "deps": [
-    "13.1"
+    "etape:5",
+    "etape:8",
+    "etape:12"
    ],
    "notions": [
     "etat_pause",
-    "acteur"
+    "acteur",
+    "xsave"
    ],
    "prediction": "Un exec arrive pendant qu'une pause est en cours sur la même sandbox. Qui passe en premier, et qu'est-ce qui garantit que l'exec ne voit pas une VM à moitié arrêtée ?",
-   "apres": "Une sandbox a maintenant un état nommé qui n'est pas celui de Firecracker, et toute la logique de pause se teste sans KVM.",
+   "apres": "Une sandbox a maintenant un état nommé qui n'est pas celui de Firecracker, deux verbes passés par son acteur, et un exec sur une sandbox suspendue est refusé proprement : tout se teste sans KVM.",
    "preuve": {
-    "commandes": "echo \"== états et verbes de pause\"\ngo test -count=1 -v -run '^(TestPauseSuspendsTheSandbox|TestExecRefusesASuspendedSandbox|TestResumeReturnsTheSandboxToRunning|TestFailedPauseKeepsTheSandboxRunning|TestFailedResumeKeepsItSuspended|TestSuspendedSandboxCountsAgainstCapacity|TestRemoveOfASuspendedSandboxCleansUp|TestControlSocketPausesAndResumes|TestControlSocketIs0600|TestSuspendedSandboxSurvivesFirecrackerExit|TestSuspendedSandboxIsNotOverwrittenByPoll|TestSuspendedSandboxReportsAsPaused)$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(--- |ok|FAIL|panic)'\necho \"== le reste du paquet et le worker\"\ngo test -count=1 ./internal/packages/sandboxmgr 2>&1 | grep -E '^(ok|FAIL|---)'\ngo build -o /dev/null ./cmd/worker && echo build_worker=ok",
-    "attendu": "Les douze tests de pause passent, sans `SKIP`. Le reste du paquet `sandboxmgr` reste vert et le worker compile.",
+    "avant": "Choisis la machine des étapes de snapshot (la décision écrite en 1.8, `docs/mesures/hote.md`) et vérifie-la avant de coder : `grep -c -w xsave /proc/cpuinfo` ne rend pas 0, `uname -r` donne un noyau 5.10, 6.1 ou 6.18, et le dossier des sandboxes a 256 Mio libres par pause d'une VM de 256 Mio. Les tests de cette tâche tournent sur n'importe quelle machine. Mais sans `xsave`, une pause se prend et sa reprise échoue (lecture du code de Firecracker et du noyau, non essayé ici) : la machine compte dès 13.7.",
+    "commandes": "echo \"== états et verbes de pause\"\ngo test -count=1 -v -run '^(TestPauseSuspendsTheSandbox|TestResumeReturnsTheSandboxToRunning|TestExecRefusesASuspendedSandbox)$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(--- |ok|FAIL|panic)'\necho \"== le reste du paquet\"\ngo test -count=1 ./internal/packages/sandboxmgr 2>&1 | grep -E '^(ok|FAIL|---)'",
+    "attendu": "Les trois tests de pause passent, sans `SKIP`, et le reste du paquet `sandboxmgr` reste vert.",
     "controles": [
      {
-      "libelle": "les douze tests de pause passent",
-      "compte": "^--- PASS: Test(Pause|Exec|Resume|Failed|Suspended|Remove|Control)",
-      "min": 12,
-      "aide": "Un test manque : les douze noms sont dans la commande, avec la casse exacte."
+      "libelle": "les trois tests de pause passent",
+      "compte": "^--- PASS: Test(Pause|Exec|Resume)",
+      "min": 3,
+      "aide": "Un test manque : les trois noms sont dans la commande, avec la casse exacte."
      },
      {
       "libelle": "aucun test échoue ni n'est sauté",
@@ -203,11 +83,6 @@
       "libelle": "le paquet `sandboxmgr` entier passe",
       "motif": "^ok[ \\t]+\\S*/sandboxmgr[ \\t]",
       "aide": "Un ancien test casse : l'interface `vm` a un nouveau verbe que `fakeVM` (`manager_test.go`) n'a pas encore."
-     },
-     {
-      "libelle": "le worker compile",
-      "motif": "^build_worker=ok$",
-      "aide": "`cmd/worker` ne compile pas : regarde les options `-pause` et `-resume`."
      }
     ]
    },
@@ -215,18 +90,87 @@
     "q": "Pourquoi l'état de pause de fire2 n'est-il pas l'état `Paused` de Firecracker, et que changerait la confusion pour un exec ou pour la capacité ?",
     "points": [
      "`Paused` de Firecracker est une VM vivante dont les vCPU sont arrêtés ; une sandbox en pause de fire2 n'a plus de processus Firecracker.",
-     "Un exec sur une VM suspendue doit rendre `ErrSandboxNotRunning`, pas une erreur de connexion.",
-     "Une sandbox suspendue garde son volume et ses fichiers, donc elle compte dans la capacité du worker.",
-     "Un Firecracker qui sort pendant la pause ne doit pas faire passer la sandbox en `DEAD`, et l'inventaire doit continuer à la dire `PAUSED`."
+     "Un exec sur une VM suspendue doit rendre `ErrSandboxNotRunning`, pas une erreur de connexion."
     ]
    },
    "indices": [
     "Regarde `Exec` dans `manager.go` : il compare l'état à `Running` avant d'appeler la VM. Ton nouvel état passe par le même test.",
     "La notion en jeu est l'acteur : chaque sandbox a une goroutine qui traite ses commandes une par une, donc deux verbes sur la même sandbox ne se mélangent pas.",
+    "Que doit répondre l'acteur à un `Resume` demandé sur une sandbox qui tourne déjà, et quel test l'écrit ?"
+   ],
+   "exemple_sortie": "== états et verbes de pause\n--- PASS: TestPauseSuspendsTheSandbox (0.00s)\n--- PASS: TestExecRefusesASuspendedSandbox (0.00s)\n--- PASS: TestResumeReturnsTheSandboxToRunning (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.21s\n== le reste du paquet\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t1.84s",
+   "exemple_rate": "== états et verbes de pause\n--- PASS: TestPauseSuspendsTheSandbox (0.00s)\n--- FAIL: TestExecRefusesASuspendedSandbox (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.12s\n== le reste du paquet\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t1.30s"
+  },
+  {
+   "id": "13.13",
+   "titre": "Protéger une pause du surveillant et de la capacité",
+   "minutes": 105,
+   "piece": "w.mgr",
+   "seul": true,
+   "but": "Une pause qui échoue laisse la sandbox en marche, une reprise qui échoue la laisse suspendue. Une sandbox suspendue survit à la sortie de Firecracker, n'est pas écrasée par `poll`, compte dans la capacité, apparaît `PAUSED` dans l'inventaire, et `Remove` la nettoie. Les tests tournent sur une fausse VM.",
+   "pourquoi": "Quand Firecracker sort, `watch` envoie la sortie dans `s.exited` et `run` passe la sandbox en `DEAD` (`service.go:112-115`), et `poll` écrase l'état avec `Unknown` quand la VM ne répond plus (`service.go:217-229`). Une sandbox suspendue n'a plus de processus : sans ces garde-fous, elle est déclarée morte ou inconnue aussitôt, et l'orchestrateur la classe en `Unknown`, puis la liveness (15 s par défaut) l'échoue.",
+   "pas": [
+    "Fixe les cas d'échec, un test chacun (`TestFailedPauseKeepsTheSandboxRunning`, `TestFailedResumeKeepsItSuspended`) : une pause qui échoue laisse la sandbox en marche ; une reprise qui échoue laisse la sandbox suspendue, ses fichiers intacts ; une pause demandée sur une sandbox déjà suspendue ne fait rien et ne rend pas d'erreur .",
+    "Règle le surveillant de l'acteur, que la pause piège : quand Firecracker sort, `watch` envoie la sortie dans `s.exited` et `run` passe la sandbox en `DEAD` (`service.go:112-115`), et `poll` écrase l'état avec `Unknown` quand la VM ne répond plus (`service.go:217-229`). Une sandbox suspendue ne doit subir ni l'un ni l'autre : `Pause` désarme `watch` et `poll`, `Resume` réarme `watch` sur le nouveau processus, et `adopt` d'une pause (13.3) n'en lance aucun. Écris `TestSuspendedSandboxSurvivesFirecrackerExit` et `TestSuspendedSandboxIsNotOverwrittenByPoll`.",
+    "Garde le slot d'une sandbox suspendue dans le calcul de capacité, fais de `Remove` sur une sandbox suspendue un nettoyage complet (volume, fichiers de pause, UID), et fais que `Snapshot` (l'inventaire envoyé à l'orchestrateur, `manager.go:230`) rende `StatePaused` pour elle. Sans cela l'orchestrateur la classe en `Unknown` et la liveness (15 s par défaut) l'échoue. Écris `TestSuspendedSandboxReportsAsPaused`, `TestSuspendedSandboxCountsAgainstCapacity` et `TestRemoveOfASuspendedSandboxCleansUp`."
+   ],
+   "ou": [
+    {
+     "nom": "internal/packages/sandboxmgr/service.go:187-193",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/service.go#L187-L193",
+     "note": "`watch` : la sortie du processus part dans `s.exited`, que `run` transforme en `DEAD`"
+    },
+    {
+     "nom": "internal/packages/sandboxmgr/manager.go:230",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/manager.go#L230",
+     "note": "`Snapshot` : l'inventaire que le worker envoie à l'orchestrateur"
+    }
+   ],
+   "deps": [
+    "13.2"
+   ],
+   "notions": [
+    "etat_pause",
+    "acteur"
+   ],
+   "apres": "Une sandbox suspendue ne meurt plus quand Firecracker sort, n'est plus écrasée par `poll`, compte dans la capacité et se supprime proprement : toute la logique de pause qui ne touche pas à Firecracker est testée sans KVM.",
+   "preuve": {
+    "commandes": "echo \"== échecs, surveillant, capacité\"\ngo test -count=1 -v -run '^(TestFailedPauseKeepsTheSandboxRunning|TestFailedResumeKeepsItSuspended|TestSuspendedSandboxSurvivesFirecrackerExit|TestSuspendedSandboxIsNotOverwrittenByPoll|TestSuspendedSandboxReportsAsPaused|TestSuspendedSandboxCountsAgainstCapacity|TestRemoveOfASuspendedSandboxCleansUp)$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(--- |ok|FAIL|panic)'\necho \"== le reste du paquet\"\ngo test -count=1 ./internal/packages/sandboxmgr 2>&1 | grep -E '^(ok|FAIL|---)'",
+    "attendu": "Les sept tests passent, sans `SKIP`, et le reste du paquet `sandboxmgr` reste vert.",
+    "controles": [
+     {
+      "libelle": "les sept tests passent",
+      "compte": "^--- PASS: Test(Failed|Suspended|Remove)",
+      "min": 7,
+      "aide": "Un test manque : les sept noms sont dans la commande, avec la casse exacte."
+     },
+     {
+      "libelle": "aucun test échoue ni n'est sauté",
+      "absent": "^(--- (FAIL|SKIP)|FAIL|panic:)",
+      "aide": "Un test échoue, ou `-run` ne le trouve pas et il est sauté."
+     },
+     {
+      "libelle": "le paquet `sandboxmgr` entier passe",
+      "motif": "^ok[ \\t]+\\S*/sandboxmgr[ \\t]",
+      "aide": "Un ancien test casse : regarde si `watch` ou `poll` ont changé le chemin d'une sandbox en marche."
+     }
+    ]
+   },
+   "question": {
+    "q": "Pourquoi `watch` et `poll` doivent-ils laisser une sandbox suspendue tranquille, et que change cela pour la capacité et l'inventaire ?",
+    "points": [
+     "Une sandbox suspendue garde son volume et ses fichiers, donc elle compte dans la capacité du worker.",
+     "Un Firecracker qui sort pendant la pause ne doit pas faire passer la sandbox en `DEAD`, et l'inventaire doit continuer à la dire `PAUSED`."
+    ]
+   },
+   "indices": [
+    "Regarde `watch` et `poll` dans `service.go` : qui écrit l'état de la sandbox, et sur quel événement ?",
+    "La notion en jeu est l'acteur : une seule goroutine écrit l'état d'une sandbox, donc c'est elle qui doit savoir qu'un processus absent est voulu.",
     "Qu'est-ce qui, dans l'acteur, rend une pause impossible à interrompre à mi-chemin, et que doivent faire `watch` et `poll` d'une sandbox dont le processus n'existe plus exprès ?"
    ],
-   "exemple_sortie": "== états et verbes de pause\n--- PASS: TestPauseSuspendsTheSandbox (0.00s)\n--- PASS: TestExecRefusesASuspendedSandbox (0.00s)\n--- PASS: TestResumeReturnsTheSandboxToRunning (0.01s)\n--- PASS: TestFailedPauseKeepsTheSandboxRunning (0.00s)\n--- PASS: TestFailedResumeKeepsItSuspended (0.00s)\n--- PASS: TestSuspendedSandboxCountsAgainstCapacity (0.00s)\n--- PASS: TestRemoveOfASuspendedSandboxCleansUp (0.01s)\n--- PASS: TestControlSocketPausesAndResumes (0.02s)\n--- PASS: TestControlSocketIs0600 (0.00s)\n--- PASS: TestSuspendedSandboxSurvivesFirecrackerExit (0.01s)\n--- PASS: TestSuspendedSandboxIsNotOverwrittenByPoll (0.01s)\n--- PASS: TestSuspendedSandboxReportsAsPaused (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.21s\n== le reste du paquet et le worker\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t1.84s\nbuild_worker=ok",
-   "exemple_rate": "== états et verbes de pause\n--- PASS: TestPauseSuspendsTheSandbox (0.00s)\n--- FAIL: TestExecRefusesASuspendedSandbox (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.12s\n== le reste du paquet et le worker\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t1.30s\nbuild_worker=ok"
+   "exemple_sortie": "== échecs, surveillant, capacité\n--- PASS: TestFailedPauseKeepsTheSandboxRunning (0.00s)\n--- PASS: TestFailedResumeKeepsItSuspended (0.00s)\n--- PASS: TestSuspendedSandboxSurvivesFirecrackerExit (0.01s)\n--- PASS: TestSuspendedSandboxIsNotOverwrittenByPoll (0.01s)\n--- PASS: TestSuspendedSandboxReportsAsPaused (0.00s)\n--- PASS: TestSuspendedSandboxCountsAgainstCapacity (0.00s)\n--- PASS: TestRemoveOfASuspendedSandboxCleansUp (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.25s\n== le reste du paquet\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t1.84s",
+   "exemple_rate": "== échecs, surveillant, capacité\n--- PASS: TestFailedPauseKeepsTheSandboxRunning (0.00s)\n--- FAIL: TestSuspendedSandboxSurvivesFirecrackerExit (0.01s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.20s\n== le reste du paquet\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t1.30s",
+   "prediction": "Firecracker sort tout seul pendant qu'une sandbox est suspendue (le processus n'existe plus de toute façon). Qu'est-ce qui, dans l'acteur, doit distinguer cette sortie voulue d'une vraie panne ?"
   },
   {
    "id": "13.3",
@@ -234,15 +178,13 @@
    "minutes": 105,
    "piece": "w.mgr",
    "seul": true,
-   "but": "Un worker qui redémarre trouve une sandbox suspendue, la reprend en charge sans la supprimer, garde son UID, et le reaper ne la prend pas pour un reste. `-reap-all` la supprime encore, volontairement.",
+   "but": "Un worker qui redémarre trouve une sandbox suspendue, la reprend en charge sans la supprimer, et garde son UID : `reconcileDisk` ne la prend pas pour un reste. Le cas du crash au milieu d'une pause est tranché pour la moitié qui se règle ici.",
    "pourquoi": "Aujourd'hui, `Recover` cherche un shim vivant pour chaque dossier de sandbox (`manager.go:77-103`) et, s'il n'en trouve pas, supprime le dossier. Une sandbox suspendue n'a pas de shim : sans changement, le premier redémarrage du worker efface toutes les pauses. La boucle `reconcileDisk` (toutes les 30 s) ferait pareil.",
    "pas": [
-    "Choisis la marque qui dit « ce dossier contient une pause complète ». Décide quand elle s'écrit et comment, pour qu'un crash ne laisse jamais un dossier que `Recover` prendrait à tort pour complet. Elle contient au moins la version de Firecracker, pour refuser plus tard une reprise avec un autre binaire. Aide : `WriteJail` écrit un fichier de façon atomique (temporaire, renommage, mode 0600).",
+    "Choisis la marque qui dit « ce dossier contient une pause complète ». Décide quand elle s'écrit et comment, pour qu'un crash ne laisse jamais un dossier que `Recover` prendrait à tort pour complet. Elle contient les faits qui décideront plus tard si la reprise est permise : la version exacte de Firecracker, la version majeure du format de snapshot (`firecracker --snapshot-version`), le noyau de l'hôte, le modèle de CPU, la présence de `xsave` et le transport virtio décidé en 4.6 (virtio-mmio : les disques et le réseau se présentent à la VM comme des zones de mémoire, pas comme des périphériques PCI ; un snapshot pris ainsi se recharge ainsi). Aide : `WriteJail` écrit un fichier de façon atomique (temporaire, renommage, mode 0600).",
     "Apprends à `Recover` (`manager.go`) à distinguer trois cas par dossier : un shim vivant (comme avant), une pause complète (adopte la sandbox comme suspendue, sans lancer de shim), et le reste (supprimé). Écris `TestRecoverAdoptsASuspendedSandbox` avec les faux `attach`, `reap` et `listDisk` de `harness`.",
-    "Écris `TestReconcileDiskLeavesASuspendedSandbox` : `reconcileDisk` (`audit.go`) ne supprime pas un dossier qui porte la marque. Écris `TestAttachFindsASuspendedSandbox` dans `runtime` : `Attach` d'un dossier sans shim mais avec la marque ne rend pas l'erreur d'une sandbox disparue.",
-    "Écris `TestUIDScanKeepsTheUIDOfASuspendedSandbox` : `Scan` lit déjà `jail.json` de chaque dossier. Vérifie qu'un UID de pause reste réservé et que deux sandboxes ne le partagent jamais.",
-    "Deux crashs au milieu d'une pause laissent un dossier sans marque : Firecracker encore là et arrêté, ou déjà tué. Décide ce que `Recover` doit faire dans chaque cas et ce que cela coûte. Écris `TestRecoverResumesAVMLeftPausedByACrash` pour le premier cas. Le second se referme à la tâche 13.7.",
-    "Écris `TestReapRemovesASuspendedSandbox` : `-reap-all` et le reaper de `reconcile.go` suppriment le dossier et les fichiers d'une pause comme n'importe quelle sandbox."
+    "Écris `TestReconcileDiskLeavesASuspendedSandbox` : `reconcileDisk` (`audit.go`) ne supprime pas un dossier qui porte la marque. Écris `TestAttachFindsASuspendedSandbox` dans `runtime` : `Attach` d'un dossier sans shim mais avec la marque ne rend pas l'erreur d'une sandbox disparue. Écris `TestUIDScanKeepsTheUIDOfASuspendedSandbox` : `Scan` lit déjà `jail.json` de chaque dossier, un UID de pause reste réservé et deux sandboxes ne le partagent jamais.",
+    "Deux crashs au milieu d'une pause laissent un dossier sans marque : Firecracker encore là et arrêté, ou déjà tué. Décide ce que `Recover` doit faire dans chaque cas et ce que cela coûte. Écris `TestRecoverResumesAVMLeftPausedByACrash` pour le premier cas. Le second se referme à la tâche 13.7."
    ],
    "ou": [
     {
@@ -259,11 +201,6 @@
      "nom": "internal/packages/runtime/jail.go:246-255",
      "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/jail.go#L246-L255",
      "note": "`Scan` : l'UID repris depuis `jail.json` de chaque dossier"
-    },
-    {
-     "nom": "internal/packages/runtime/reconcile.go:82",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/reconcile.go#L82",
-     "note": "`ReapSandbox` : le dossier est la marque de propriété"
     },
     {
      "nom": "internal/packages/shim/jail.go:76-89",
@@ -287,18 +224,19 @@
    "notions": [
     "marque_pause",
     "acteur",
-    "uid"
+    "uid",
+    "mmio"
    ],
    "prediction": "Le worker plante au milieu d'une pause : la marque manque. Selon l'instant, Firecracker est encore là (arrêté) ou déjà tué. Que doit faire `Recover` dans chaque cas, et que perd-on dans le second ?",
-   "apres": "Le redémarrage du worker ne détruit plus de pause, et tous les chemins qui supprimaient un dossier sans shim la respectent.",
+   "apres": "Le redémarrage du worker ne détruit plus de pause : `Recover`, `reconcileDisk`, `Attach` et `Scan` la respectent et gardent son UID.",
    "preuve": {
-    "commandes": "echo \"== sandboxes suspendues et redémarrage\"\ngo test -count=1 -v -run '^(TestAttachFindsASuspendedSandbox|TestRecoverAdoptsASuspendedSandbox|TestReconcileDiskLeavesASuspendedSandbox|TestUIDScanKeepsTheUIDOfASuspendedSandbox|TestRecoverResumesAVMLeftPausedByACrash|TestReapRemovesASuspendedSandbox|TestRecoverAdoptsLiveShimsAndReapsTheRest|TestVMSurvivesTheWorker)$' ./internal/packages/sandboxmgr ./internal/packages/runtime 2>&1 | grep -E '^(--- |ok|FAIL|panic)'",
-    "attendu": "Les six tests de pause passent, et les deux tests de survie d'une VM vivante au redémarrage du worker restent verts.",
+    "commandes": "echo \"== sandboxes suspendues et redémarrage\"\ngo test -count=1 -v -run '^(TestAttachFindsASuspendedSandbox|TestRecoverAdoptsASuspendedSandbox|TestReconcileDiskLeavesASuspendedSandbox|TestUIDScanKeepsTheUIDOfASuspendedSandbox|TestRecoverResumesAVMLeftPausedByACrash|TestRecoverAdoptsLiveShimsAndReapsTheRest|TestVMSurvivesTheWorker)$' ./internal/packages/sandboxmgr ./internal/packages/runtime 2>&1 | grep -E '^(--- |ok|FAIL|panic)'",
+    "attendu": "Les cinq tests de pause passent, et les deux tests de survie d'une VM vivante au redémarrage du worker restent verts.",
     "controles": [
      {
-      "libelle": "les six tests de pause passent",
-      "compte": "^--- PASS: Test(Attach|Recover|Reconcile|UIDScan|Reap)[A-Za-z]*(Suspended|Paused|Crash)",
-      "min": 6,
+      "libelle": "les cinq tests de pause passent",
+      "compte": "^--- PASS: Test(Attach|Recover|Reconcile|UIDScan)[A-Za-z]*(Suspended|Paused|Crash)",
+      "min": 5,
       "aide": "Un test manque ou échoue : les noms sont dans la commande."
      },
      {
@@ -331,10 +269,112 @@
    "indices": [
     "Lis `Recover` dans `manager.go` : il appelle `attach` puis `reap` sur erreur. Ta branche s'insère entre les deux.",
     "La notion en jeu est la marque de pause, donc l'écriture atomique : un fichier temporaire puis un renommage, comme `WriteJail` dans `shim/jail.go`.",
+    "Quel est le seul état de dossier qui ne doit jamais être supprimé par `reconcileDisk`, et comment le reconnaît-il sans lancer Firecracker ?"
+   ],
+   "exemple_sortie": "== sandboxes suspendues et redémarrage\n--- PASS: TestRecoverAdoptsASuspendedSandbox (0.00s)\n--- PASS: TestReconcileDiskLeavesASuspendedSandbox (0.01s)\n--- PASS: TestRecoverResumesAVMLeftPausedByACrash (0.00s)\n--- PASS: TestRecoverAdoptsLiveShimsAndReapsTheRest (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.34s\n--- PASS: TestAttachFindsASuspendedSandbox (0.02s)\n--- PASS: TestUIDScanKeepsTheUIDOfASuspendedSandbox (0.00s)\n--- PASS: TestVMSurvivesTheWorker (0.31s)\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t0.62s",
+   "exemple_rate": "== sandboxes suspendues et redémarrage\n--- PASS: TestRecoverAdoptsLiveShimsAndReapsTheRest (0.01s)\n--- FAIL: TestRecoverAdoptsASuspendedSandbox (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.30s\n--- PASS: TestVMSurvivesTheWorker (0.31s)\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t0.55s"
+  },
+  {
+   "id": "13.14",
+   "titre": "Brancher la commande locale et le reaper",
+   "minutes": 105,
+   "piece": "w.mgr",
+   "seul": true,
+   "but": "Le worker a une socket de contrôle et deux options, `-pause ID` et `-resume ID`, qui lancent les verbes de 13.2. `-reap-all` et le reaper suppriment encore une pause, volontairement. Une contre-épreuve montre que l'orchestrateur lit `PAUSED` comme vivant : sans cela, une pause vieillirait et la liveness la ferait échouer.",
+   "pourquoi": "Sans commande locale, 13.7 n'a aucun moyen de mettre une vraie VM en pause avant l'étape 15 (l'API n'a pas encore de verbe). Côté orchestrateur, `PAUSED` est rangé avec `STARTING` dans `Live` (`event_grpc.go:316`) : une seule ligne retirée la classerait en `Unknown`, elle ne serait plus rafraîchie et la liveness la passerait en échec.",
+   "pas": [
+    "Ajoute au worker une socket de contrôle dans le dossier de base (`.fire2-control.sock`, mode 0600, un nom que le reaper ne prend pas pour une sandbox) et deux options, `-pause ID` et `-resume ID`, qui s'y connectent sans prendre le verrou du dossier. La logique vit dans `internal/packages/sandboxmgr/control.go` ; `cmd/worker/main.go` ne fait que la brancher. `TestControlSocketPausesAndResumes` fait un aller-retour par la socket, `TestControlSocketIs0600` vérifie son mode.",
+    "Écris `TestReapRemovesASuspendedSandbox` : `-reap-all` et le reaper de `reconcile.go` suppriment le dossier et les fichiers d'une pause comme n'importe quelle sandbox.",
+    "Joue la contre-épreuve de l'inventaire. `TestHeartbeatInventory_StatesDriveStatus` (`reap_sandbox_test.go:541`) vérifie déjà qu'une sandbox `PAUSED` est rafraîchie par l'inventaire. Lance-le tel quel : il passe. Puis retire `PAUSED` du `case` de `event_grpc.go` sans toucher au fichier (`go test -overlay`, la commande est dans la preuve) : le test doit passer au rouge, sinon il est vert pour une autre raison. Il démarre un Postgres jetable (`testutil.SetupPostgres`, testcontainers) : Docker doit tourner sur ta machine. Les scénarios complets d'une pause, redémarrage compris, viennent avec 15.2 et 15.6."
+   ],
+   "ou": [
+    {
+     "nom": "internal/packages/sandboxmgr/lock.go:13",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/lock.go#L13",
+     "note": "`.fire2-worker.lock` : un fichier du dossier de base qui n'est pas un UUID"
+    },
+    {
+     "nom": "cmd/worker/main.go:86",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/worker/main.go#L86",
+     "note": "`LockBaseDir` : le verrou que les options de contrôle ne prennent pas"
+    },
+    {
+     "nom": "internal/packages/runtime/reconcile.go:82",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/reconcile.go#L82",
+     "note": "`ReapSandbox` : le dossier est la marque de propriété"
+    },
+    {
+     "nom": "internal/packages/orchestrator/event_grpc.go:316",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/event_grpc.go#L316",
+     "note": "`PAUSED` rangé avec `STARTING` dans `Live` : la ligne que la contre-épreuve neutralise"
+    },
+    {
+     "nom": "internal/packages/orchestrator/reap_sandbox_test.go:541",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/reap_sandbox_test.go#L541",
+     "note": "`TestHeartbeatInventory_StatesDriveStatus` : une sandbox `PAUSED` est rafraîchie, une `UNKNOWN` non"
+    }
+   ],
+   "deps": [
+    "13.3",
+    "13.13"
+   ],
+   "notions": [
+    "contre_epreuve",
+    "acteur"
+   ],
+   "apres": "Le worker se pilote depuis l'hôte par une socket à lui, une pause se supprime comme n'importe quelle sandbox, et un test prouve en rouge que l'orchestrateur la lit comme vivante.",
+   "preuve": {
+    "commandes": "echo \"== socket de contrôle et reaper\"\ngo test -count=1 -v -run '^(TestControlSocketPausesAndResumes|TestControlSocketIs0600|TestReapRemovesASuspendedSandbox)$' ./internal/packages/sandboxmgr ./internal/packages/runtime 2>&1 | grep -E '^(--- |ok|FAIL|panic)'\ngo build -o /dev/null ./cmd/worker && echo build_worker=ok\necho \"== l'orchestrateur lit PAUSED comme vivante\"\ngo test -tags integration -count=1 -v -run '^TestHeartbeatInventory_StatesDriveStatus$' ./internal/packages/orchestrator 2>&1 | grep -E '^(--- (PASS|FAIL)|ok|FAIL|panic)'\necho \"== contre-épreuve : PAUSED n'est plus lu comme vivant\"\nD=$(mktemp -d)\nsed 's/, orchestratorv1.SandboxState_SANDBOX_STATE_PAUSED//' internal/packages/orchestrator/event_grpc.go > \"$D/event_grpc.go\"\nprintf '{\"Replace\":{\"%s\":\"%s\"}}' \"$PWD/internal/packages/orchestrator/event_grpc.go\" \"$D/event_grpc.go\" > \"$D/overlay.json\"\nS=$(go test -tags integration -count=1 -overlay \"$D/overlay.json\" -run '^TestHeartbeatInventory_StatesDriveStatus$' ./internal/packages/orchestrator 2>&1); R=$?\necho \"$S\" | grep -E '^--- FAIL' | sed 's/^/contre-épreuve /'\n[ \"$R\" -ne 0 ] && echo contre_epreuve_rouge=oui || echo contre_epreuve_rouge=non",
+    "attendu": "Les trois tests passent et le worker compile. Le test d'inventaire de l'orchestrateur passe tel quel, puis échoue quand `PAUSED` est retiré du `case` : la commande calcule `contre_epreuve_rouge=oui` à partir du code de sortie de `go test`.",
+    "controles": [
+     {
+      "libelle": "la socket et le reaper passent leurs tests",
+      "compte": "^--- PASS: Test(ControlSocket|Reap)",
+      "min": 3,
+      "aide": "Un test manque ou échoue : les trois noms sont dans la commande."
+     },
+     {
+      "libelle": "aucun test échoue ni n'est sauté",
+      "absent": "^(--- (FAIL|SKIP)|FAIL|panic:)",
+      "aide": "Un test échoue, ou le nom donné à `-run` ne correspond à rien."
+     },
+     {
+      "libelle": "le worker compile",
+      "motif": "^build_worker=ok$",
+      "aide": "`cmd/worker` ne compile pas : regarde les options `-pause` et `-resume`."
+     },
+     {
+      "libelle": "l'orchestrateur rafraîchit une sandbox en pause",
+      "motif": "^--- PASS: TestHeartbeatInventory_StatesDriveStatus ",
+      "aide": "Le test manque ou échoue : sans Docker, le Postgres jetable ne démarre pas, et le tag `integration` est obligatoire."
+     },
+     {
+      "libelle": "sans `PAUSED` dans `Live`, ce test échoue",
+      "motif": "^contre-épreuve --- FAIL: TestHeartbeatInventory_StatesDriveStatus",
+      "aide": "Le test reste vert quand `PAUSED` disparaît du `case` : il ne regarde pas si la sandbox en pause est rafraîchie."
+     },
+     {
+      "libelle": "la contre-épreuve est rouge",
+      "motif": "^contre_epreuve_rouge=oui$",
+      "aide": "Le code de sortie de `go test` était 0 avec l'overlay : le test est vert pour une autre raison."
+     }
+    ]
+   },
+   "question": {
+    "q": "Pourquoi le test d'inventaire de l'orchestrateur doit-il échouer quand `PAUSED` disparaît de `Live`, et pourquoi la socket de contrôle ne prend-elle pas le verrou du dossier ?",
+    "points": [
+     "Retirer `PAUSED` de `Live` ne casse rien à la compilation : seul un test qui regarde le rafraîchissement de la sandbox le voit, et c'est la contre-épreuve qui le prouve.",
+     "Un worker déjà lancé tient le verrou du dossier : une option de contrôle qui le prendrait serait refusée, donc elle passe par la socket du worker en marche.",
+     "Le reaper ne doit pas prendre la socket pour une sandbox : son nom n'est pas un UUID."
+    ]
+   },
+   "indices": [
+    "Regarde `LockBaseDir` dans `cmd/worker/main.go` et le nom de `.fire2-worker.lock` dans `lock.go` : ta socket suit le même motif de nom.",
+    "La notion en jeu est la contre-épreuve : un test se prouve en neutralisant le mécanisme qu'il vérifie.",
     "Quel est le seul état de dossier qui ne doit jamais être supprimé par un reaper, et comment le reaper le reconnaît-il sans lancer Firecracker ?"
    ],
-   "exemple_sortie": "== sandboxes suspendues et redémarrage\n--- PASS: TestRecoverAdoptsASuspendedSandbox (0.00s)\n--- PASS: TestReconcileDiskLeavesASuspendedSandbox (0.01s)\n--- PASS: TestRecoverResumesAVMLeftPausedByACrash (0.00s)\n--- PASS: TestRecoverAdoptsLiveShimsAndReapsTheRest (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.34s\n--- PASS: TestAttachFindsASuspendedSandbox (0.02s)\n--- PASS: TestUIDScanKeepsTheUIDOfASuspendedSandbox (0.00s)\n--- PASS: TestReapRemovesASuspendedSandbox (0.01s)\n--- PASS: TestVMSurvivesTheWorker (0.31s)\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t0.62s",
-   "exemple_rate": "== sandboxes suspendues et redémarrage\n--- PASS: TestRecoverAdoptsLiveShimsAndReapsTheRest (0.01s)\n--- FAIL: TestRecoverAdoptsASuspendedSandbox (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.30s\n--- PASS: TestVMSurvivesTheWorker (0.31s)\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t0.55s"
+   "exemple_sortie": "== socket de contrôle et reaper\n--- PASS: TestControlSocketPausesAndResumes (0.02s)\n--- PASS: TestControlSocketIs0600 (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.34s\n--- PASS: TestReapRemovesASuspendedSandbox (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t0.62s\nbuild_worker=ok\n== l'orchestrateur lit PAUSED comme vivante\n--- PASS: TestHeartbeatInventory_StatesDriveStatus (4.12s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t4.30s\n== contre-épreuve : PAUSED n'est plus lu comme vivant\ncontre-épreuve --- FAIL: TestHeartbeatInventory_StatesDriveStatus (3.95s)\ncontre_epreuve_rouge=oui",
+   "exemple_rate": "== socket de contrôle et reaper\n--- PASS: TestControlSocketPausesAndResumes (0.02s)\n--- FAIL: TestControlSocketIs0600 (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.30s\nbuild_worker=ok\n== l'orchestrateur lit PAUSED comme vivante\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.02s [no tests to run]\n== contre-épreuve : PAUSED n'est plus lu comme vivant\ncontre_epreuve_rouge=non"
   },
   {
    "id": "13.4",
@@ -385,7 +425,7 @@
     {
      "nom": "doc Firecracker, « Snapshot files management »",
      "url": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/snapshotting/snapshot-support.md#L94",
-     "note": "qui possède les fichiers, ce que le VMM exige d'eux"
+     "note": "qui possède les fichiers, ce que Firecracker exige d'eux"
     }
    ],
    "deps": [
@@ -400,7 +440,7 @@
    "prediction": "Un processus a une limite de taille de fichier de 64 Mio et écrit 100 Mio d'un trait. Quel est son code de sortie, quelle est la taille du fichier qui reste, et pourquoi le disque n'a-t-il pas besoin d'être plein pour que ça arrive ?",
    "apres": "Un fichier de mémoire de 256 Mio a de la place, un propriétaire et des droits prévus avant qu'une pause existe, la limite de Firecracker le couvre, et le refus d'un disque trop petit se produit avant que la VM soit touchée.",
    "preuve": {
-    "commandes": "echo \"== un processus dépasse sa limite de taille de fichier\"\nf2h '(ulimit -f 65536; dd if=/dev/zero of=/var/tmp/fire2-fsize.bin bs=1M count=100 2>/dev/null; echo code_dd=$?); echo taille_ecrite=$(stat -c %s /var/tmp/fire2-fsize.bin); rm -f /var/tmp/fire2-fsize.bin'\necho \"== la limite d'une VM de 256 Mio suit sa mémoire\"\nid=$(f2 new '{\"runtime\":\"node\",\"ttl\":300,\"mem_size_mib\":256}')\nlim=$(f2h \"for p in \\$(cat /sys/fs/cgroup/fire2/$id/cgroup.procs); do grep -qx firecracker /proc/\\$p/comm && awk '/Max file size/ {print \\$4}' /proc/\\$p/limits; done | grep -E '^[0-9]+\\$' | sort -n | tail -1\")\necho \"limite_fsize_octets=$lim\"\necho \"limite_couvre_la_ram=$([ \"${lim:-0}\" -ge 268435456 ] && echo oui || echo non)\"\nf2 clean\necho \"== espace, droits, liens\"\ngo test -count=1 -v -run '^(TestJailFSizeCoversTheGuestMemory|TestPauseRefusedWhenTheDiskIsTooSmall|TestPauseFilesAreOwnedByTheVMUIDWith0600|TestPauseFilesLinkIntoANewJail|TestPauseFilesFallBackToACopy)$' ./internal/packages/sandboxmgr ./internal/packages/runtime 2>&1 | grep -E '^(--- |ok|FAIL|panic)'",
+    "commandes": "echo \"== un processus dépasse sa limite de taille de fichier\"\nf2h '(ulimit -f 65536; dd if=/dev/zero of=/var/tmp/fire2-fsize.bin bs=1M count=100 2>/dev/null; echo code_dd=$?); echo taille_ecrite=$(stat -c %s /var/tmp/fire2-fsize.bin); rm -f /var/tmp/fire2-fsize.bin'\necho \"== la limite d'une VM de 256 Mio suit sa mémoire\"\nid=$(f2 new '{\"runtime\":\"node\",\"ttl\":300,\"mem_size_mib\":256}')\nlim=$(f2h \"for p in \\$(cat /sys/fs/cgroup/fire2/$id/cgroup.procs); do grep -qx firecracker /proc/\\$p/comm && awk '/Max file size/ {print \\$4}' /proc/\\$p/limits; done | grep -E '^[0-9]+\\$' | sort -n | tail -1\")\necho \"limite_fsize_octets=$lim\"\necho \"limite_couvre_la_ram=$([ \"${lim:-0}\" -ge 268435456 ] && echo oui || echo non)\"\nf2 clean\necho \"== espace, droits, liens\"\ngo test -count=1 -v -run '^(TestJailerFSizeFollowsGuestMemory|TestPauseRefusedWhenTheDiskIsTooSmall|TestPauseFilesAreOwnedByTheVMUIDWith0600|TestPauseFilesLinkIntoANewJail|TestPauseFilesFallBackToACopy)$' ./internal/packages/sandboxmgr ./internal/packages/runtime 2>&1 | grep -E '^(--- |ok|FAIL|panic)'",
     "attendu": "Sur l'hôte, `dd` s'arrête au signal de dépassement (code 153 sous bash) et laisse un fichier de 64 Mio pile. La limite du Firecracker d'une VM de 256 Mio couvre au moins sa RAM. Les quatre tests passent.",
     "controles": [
      {
@@ -460,7 +500,7 @@
    "pas": [
     "Lis `jailerArgs` et `TestJailPathsAndArgs` (`shim/jail_test.go:28`) : tu étends un test qui doit rester vert tel quel.",
     "Ajoute à `Jail` (`shim/jail.go`) le choix du mode, et fais que sa valeur zéro soit le mode d'aujourd'hui : un `jail.json` écrit par un worker plus ancien, qui n'a pas le champ, doit se lire comme l'ancien mode. Écris `TestOldJailFileMeansConfigFileMode` et `TestJailFileRoundTripKeepsTheLaunchMode`.",
-    "Fais que `jailerArgs` n'ajoute pas le fichier de configuration dans le second mode. Écris `TestJailerArgsWithoutConfigFile`.",
+    "Fais que `jailerArgs` n'ajoute pas le fichier de configuration dans le second mode, et qu'il n'ajoute aucune option de métriques : le ticket Firecracker #6416 est ouvert (une écriture du fichier de métriques qui atteint la limite de taille de fichier du jailer, que fire2 pose, bloque Firecracker lui-même) et fire2 n'a pas de fichier de métriques aujourd'hui. Écris `TestJailerArgsWithoutConfigFile` : il vérifie les deux absences.",
     "Apprends à `buildJail` (`runtime/jail.go:95`) le second mode : même jail (nœud du noyau, nœud du rootfs, socket d'exec), mais pas de `vm.json`. Écris `TestBuildJailWithoutConfig`.",
     "Fais que `Spawn` (`runtime/client.go:158`) n'ait rien d'autre à attendre que la socket d'API dans le second mode. Dans ce mode, `State` rend `STARTING` tant que la VM n'est pas chargée (`Not started`, `state.go`) : vérifie que l'orchestrateur le traite comme vivant. Le lancement réel de bout en bout se joue à la tâche 13.7."
    ],
@@ -643,7 +683,7 @@
    "but": "Une commande sur l'hôte met une sandbox en pause : le processus Firecracker et le shim disparaissent, le volume reste, les fichiers de pause existent en 0600 chez l'UID de la VM, un exec est refusé, et la suppression de la sandbox nettoie tout. Le script `test/pause/hote.sh` regarde l'hôte à ta place.",
    "pourquoi": "Jusqu'ici, tout est testé sur des fausses VM. Le premier vrai arrêt est là où tout se joue : une pause qui laisse la VM écrire sur son disque après la capture de la mémoire donne un système de fichiers incohérent à la reprise, et une pause à moitié finie est indiscernable d'une pause complète pour `Recover`.",
    "pas": [
-    "Crée `test/pause/hote.sh`, un script bash qui tourne en root sur l'hôte du worker d'essai et dont le premier argument est un verbe : `observe ID`, `pause ID`, `resume ID`, `restart`. Il lit `/opt/fire2/worker.env` (dossier de sandboxes `FIRECRACKER_SANDBOX_DIR`, racine des jails `FIRE2_JAILER_CHROOT_BASE`, cgroup parent `FIRE2_JAILER_CGROUP`, défauts du rôle Ansible : non vérifié ici sur ton hôte). `pause` et `resume` appellent `worker -pause ID` et `worker -resume ID` (13.2) et impriment `pause_code=N` ou `reprise_code=N`. `restart` relance `fire2-worker` et n'imprime `redemarrage_worker=ok` que si le PID principal a changé, que l'unité est active et que la socket de contrôle existe (attente de 20 s au plus).",
+    "Crée `test/pause/hote.sh`, un script bash qui tourne en root sur l'hôte du worker d'essai et dont le premier argument est un verbe : `observe ID`, `pause ID`, `resume ID`, `restart`. Il charge `/opt/fire2/worker.env` (le fichier de l'unité `fire2-worker`, d'après le rôle Ansible ; ta machine peut différer si tu as installé le worker à la main) pour lire le dossier de sandboxes `FIRECRACKER_SANDBOX_DIR`, la racine des jails `FIRE2_JAILER_CHROOT_BASE` et le cgroup parent `FIRE2_JAILER_CGROUP` (noms vérifiés dans `worker.env.j2`). `pause` et `resume` appellent `/opt/fire2/worker -pause ID` et `-resume ID` (13.14) avec ce même environnement, et impriment `pause_code=N` ou `reprise_code=N`. `restart` relance `fire2-worker` et n'imprime `redemarrage_worker=ok` que si le PID principal a changé, que l'unité est active et que la socket de contrôle (`.fire2-control.sock` dans le dossier des sandboxes, 13.14) existe (attente de 20 s au plus).",
     "`observe ID` imprime, dans cet ordre : `procs_cgroup=N` (processus du cgroup de la VM), `pid_firecracker=N`, `volume=oui|non` (volume `fire2-sb-<id>` du pool), `gros_fichiers=N` (fichiers de plus de 1 Mio dans le dossier de la sandbox), `memoire_octets=N`, `memoire_mode=NNN` et `memoire_proprietaire=oui|non` (le propriétaire est l'`uid` de `jail.json`) pour le plus gros de ces fichiers, puis `meme_systeme_de_fichiers=oui|non` (`stat -c %d` de la racine des jails et du dossier des sandboxes).",
     "Avant de coder, écris dans `docs/ARCHITECTURE.md` trois réponses : à quel moment la VM ne doit plus pouvoir écrire sur son disque, et qu'est-ce qui l'en empêche ; quel est le dernier geste qui rend la pause complète, et ce que voit `Recover` si le worker s'arrête juste avant ; que fait la pause si un geste échoue au milieu, sandbox en marche ou perdue. Reprends le cas de crash laissé ouvert à la tâche 13.3.",
     "Écris `Pause` de `firecrackerVM` (`vm.go`) à partir du client de 13.6, du mode API de 13.5 et des fichiers de 13.4. Un appel qui dépasse son délai ne se rejoue pas : tu tues le cgroup et la sandbox passe en échec. Un refus qui arrive avant que la VM ait été touchée (disque trop petit) la laisse en marche.",
@@ -700,7 +740,9 @@
    "deps": [
     "13.3",
     "13.4",
-    "13.6"
+    "13.6",
+    "13.13",
+    "13.14"
    ],
    "notions": [
     "snapshot_vmm",
@@ -761,7 +803,7 @@
     ]
    },
    "indices": [
-    "Relis dans la doc Firecracker les sections « Pausing the microVM » et « Creating snapshots » : elles disent ce qui est arrêté, et ce qui ne l'est pas.",
+    "Relis dans `docs/snapshotting/snapshot-support.md` de la version de Firecracker que ton hôte exécute les sections « Pausing the microVM » et « Creating snapshots » : elles disent ce qui est arrêté, et ce qui ne l'est pas.",
     "La notion en jeu est la paire disque et mémoire : la mémoire n'a de sens que pour un seul état du disque.",
     "Au moment où ton code écrit la marque, qu'est-ce qui garantit que la VM ne peut plus écrire sur son volume ?"
    ],
@@ -780,8 +822,8 @@
     "Écris `Resume` de `firecrackerVM` : la reprise demande à Firecracker de repartir de la paire mémoire et état dans un processus et un jail neufs, avec l'UID, le volume et le réseau d'avant. Avant de coder, note dans `docs/ARCHITECTURE.md` ce que `Create` acquiert (`vm.go:298`) et ce que `Resume` doit refaire ou garder, puis l'ordre que tu choisis et pourquoi. Réutilise le client de 13.6 avec ses délais : un appel qui dépasse son délai tue le cgroup, comme à 13.7.",
     "Place les fichiers de pause dans le jail par l'assistant de 13.4. Écris dans `docs/ARCHITECTURE.md` ce que la notion `mmap_prive` interdit de faire à ce fichier pendant que la VM tourne.",
     "Pose et tranche par écrit dans `docs/ARCHITECTURE.md` : après une reprise réussie, dans quel ordre retires-tu la marque et les fichiers, et que doit voir `Recover` si le worker s'arrête entre les deux ? Une pause est à usage unique : une seconde reprise des mêmes fichiers n'existe pas.",
-    "Joue à la main l'échec de reprise avec un fichier de pause volontairement illisible : vérifie que la sandbox reste suspendue et que rien ne disparaît.",
-    "Vérifie d'abord le processeur de l'hôte (`xsave=` dans la preuve) : sans XSAVE, la capture passe mais le chargement échoue (`KVM_SET_XCRS`, recherche 31 §14.4), et ce n'est pas un bug de ton code. Déploie le worker, puis joue la preuve : le compteur tourne, tu mets en pause, tu attends huit secondes, tu reprends : le compteur continue sans repartir de zéro et le processus Firecracker n'est plus le même."
+    "Refuse la reprise quand la marque de 13.3 ne correspond plus à la machine : avant de lancer quoi que ce soit, compare ses faits (version exacte de Firecracker, version majeure du format, noyau de l'hôte, modèle de CPU, `xsave`, transport) à ceux de l'hôte maintenant. Un écart rend une erreur qui nomme le fait, laisse la sandbox suspendue et ne touche à aucun fichier. Écris `TestResumeRefusedWhenAHostFactDiffers` avec les faits de l'hôte injectés, un fait changé à la fois. Joue ensuite à la main un fichier de pause volontairement illisible : la sandbox reste suspendue et rien ne disparaît.",
+    "Vérifie d'abord l'hôte. Le processeur : `xsave=` dans la preuve (XSAVE est une extension du processeur qui sauve l'état des registres vectoriels, `grep -c -w xsave /proc/cpuinfo` rend 0 si elle manque) : sans elle, la capture passe mais le chargement échoue, et ce n'est pas un bug de ton code. Firecracker : `firecracker --version` du binaire du worker doit annoncer 1.16.2 ou plus (l'étape 4 monte à 1.19). En 1.16.1, une connexion ouverte par l'hôte après la reprise peut se bloquer (ticket #6100, non reproduit ici) : la reprise « réussit » et le premier exec de la preuve pend. Le client de la preuve lit `FIRE2_TOKEN`, la première commande le prend dans `.sandbox/token-local` si besoin. Déploie le worker, puis joue la preuve : le compteur tourne, tu mets en pause, tu attends huit secondes, tu reprends : le compteur continue sans repartir de zéro et le processus Firecracker n'est plus le même."
    ],
    "ou": [
     {
@@ -822,14 +864,20 @@
     "jail_jetable",
     "mmap_prive",
     "lien_dur",
-    "mode_api"
+    "mode_api",
+    "xsave"
    ],
    "prediction": "Le worker plante après la fin d'une reprise réussie, juste avant de supprimer la marque de pause. Que voit `Recover` au redémarrage : une sandbox vivante, une sandbox suspendue, ou les deux ?",
    "apres": "Une sandbox suspendue revient avec son état mémoire, dans un processus Firecracker qui n'est plus celui d'avant.",
    "preuve": {
-    "commandes": "echo \"== processeur de l'hôte\"\necho xsave=$(f2h 'grep -c -w xsave /proc/cpuinfo')\ngo build -o /tmp/fire2-q13 ./cmd/fire2 && echo build=ok\nid=$(f2 new)\n/tmp/fire2-q13 exec --detach --tag compteur \"$id\" -- sh -c 'i=0; while true; do i=$((i+1)); echo $i > /tmp/n.tmp; mv /tmp/n.tmp /tmp/n; sleep 0.2; done' >/dev/null\nsleep 2\nn1=$(f2 run \"$id\" 'cat /tmp/n' | head -1)\np1=$(f2h \"set -- observe $id; $(cat test/pause/hote.sh)\" | sed -n 's/^pid_firecracker=//p')\necho \"== pause huit secondes, puis reprise\"\nf2h \"set -- pause $id; $(cat test/pause/hote.sh)\"\nf2h \"set -- observe $id; $(cat test/pause/hote.sh)\" | grep -E 'procs_cgroup|gros_fichiers' | sed 's/^/pause /'\nsleep 8\nf2h \"set -- resume $id; $(cat test/pause/hote.sh)\"\nfor k in 1 2 3 4 5; do n2=$(f2 run \"$id\" 'cat /tmp/n' | head -1); case \"$n2\" in ''|*[!0-9]*) sleep 1;; *) break;; esac; done\np2=$(f2h \"set -- observe $id; $(cat test/pause/hote.sh)\" | sed -n 's/^pid_firecracker=//p')\nf2h \"set -- observe $id; $(cat test/pause/hote.sh)\" | grep -E 'procs_cgroup|gros_fichiers|volume' | sed 's/^/apres /'\nsleep 2\nn3=$(f2 run \"$id\" 'cat /tmp/n' | head -1)\necho \"compteur n1=$n1 n2=$n2 n3=$n3\"\necho \"pid_change=$([ -n \"$p1\" ] && [ \"$p1\" != \"$p2\" ] && echo oui || echo non)\"\necho \"compteur_continue=$([ \"$n2\" -ge \"$n1\" ] 2>/dev/null && [ \"$n3\" -gt \"$n2\" ] && echo oui || echo non)\"\necho \"== reprise d'une sandbox inconnue\"\nf2h \"set -- resume 00000000-0000-4000-8000-000000000000; $(cat test/pause/hote.sh)\" | sed 's/^/inconnue /'\nf2 clean",
+    "commandes": "echo \"== reprise refusée si la machine a changé\"\ngo test -count=1 -v -run '^TestResumeRefusedWhenAHostFactDiffers$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(--- |ok|FAIL|panic)'\necho \"== processeur de l'hôte\"\necho xsave=$(f2h 'grep -c -w xsave /proc/cpuinfo')\nexport FIRE2_TOKEN=${FIRE2_TOKEN:-$(cat .sandbox/token-local 2>/dev/null)}\ngo build -o /tmp/fire2-q13 ./cmd/fire2 && echo build=ok\nid=$(f2 new)\n/tmp/fire2-q13 exec --detach --tag compteur \"$id\" -- sh -c 'i=0; while true; do i=$((i+1)); echo $i > /tmp/n.tmp; mv /tmp/n.tmp /tmp/n; sleep 0.2; done' >/dev/null\nsleep 2\nn1=$(f2 run \"$id\" 'cat /tmp/n' | head -1)\np1=$(f2h \"set -- observe $id; $(cat test/pause/hote.sh)\" | sed -n 's/^pid_firecracker=//p')\necho \"== pause huit secondes, puis reprise\"\nf2h \"set -- pause $id; $(cat test/pause/hote.sh)\"\nf2h \"set -- observe $id; $(cat test/pause/hote.sh)\" | grep -E 'procs_cgroup|gros_fichiers' | sed 's/^/pause /'\nsleep 8\nf2h \"set -- resume $id; $(cat test/pause/hote.sh)\"\nfor k in 1 2 3 4 5; do n2=$(f2 run \"$id\" 'cat /tmp/n' | head -1); case \"$n2\" in ''|*[!0-9]*) sleep 1;; *) break;; esac; done\np2=$(f2h \"set -- observe $id; $(cat test/pause/hote.sh)\" | sed -n 's/^pid_firecracker=//p')\nf2h \"set -- observe $id; $(cat test/pause/hote.sh)\" | grep -E 'procs_cgroup|gros_fichiers|volume' | sed 's/^/apres /'\nsleep 2\nn3=$(f2 run \"$id\" 'cat /tmp/n' | head -1)\necho \"compteur n1=$n1 n2=$n2 n3=$n3\"\necho \"pid_change=$([ -n \"$p1\" ] && [ \"$p1\" != \"$p2\" ] && echo oui || echo non)\"\necho \"compteur_continue=$([ \"$n2\" -ge \"$n1\" ] 2>/dev/null && [ \"$n3\" -gt \"$n2\" ] && echo oui || echo non)\"\necho \"== reprise d'une sandbox inconnue\"\nf2h \"set -- resume 00000000-0000-4000-8000-000000000000; $(cat test/pause/hote.sh)\" | sed 's/^/inconnue /'\nf2 clean",
     "attendu": "Le compteur n'est pas reparti de zéro (n2 est au moins n1) et il avance encore (n3 plus grand que n2). Le PID de Firecracker a changé. Pendant la pause il n'y a plus de processus et un gros fichier ; après la reprise, un processus, plus de gros fichier et le volume. La reprise d'une sandbox inconnue échoue.",
     "controles": [
+     {
+      "libelle": "la reprise est refusée quand un fait de l'hôte a changé",
+      "motif": "^--- PASS: TestResumeRefusedWhenAHostFactDiffers ",
+      "aide": "Le test manque, est sauté ou échoue : le nom exact est dans la commande."
+     },
      {
       "libelle": "processeur avec XSAVE, pause et reprise réussies",
       "compte": "^(pause_code=0|reprise_code=0|xsave=[1-9]\\d*)$",
@@ -871,12 +919,12 @@
     ]
    },
    "indices": [
-    "`firecrackerVM.Create` (`vm.go`) montre l'ordre dans lequel une VM acquiert UID, volume, jail et shim : la reprise refait la même chaîne, sans en créer de nouveau.",
+    "Dans `docs/snapshotting/snapshot-support.md` de ta version de Firecracker, lis « Loading snapshots » et « Where can I resume my snapshots? », puis `docs/vsock.md` pour la socket. `firecrackerVM.Create` (`vm.go`) montre l'ordre dans lequel une VM acquiert UID, volume, jail et shim : la reprise refait la même chaîne, sans en créer de nouveau.",
     "La notion en jeu est le jail jetable : on ne répare pas un processus Firecracker, on le remplace.",
-    "Entre « la VM tourne » et « les fichiers de pause sont supprimés », que se passe-t-il si le worker s'arrête, et quel état préfères-tu retrouver ?"
+    "Quels chemins (disque, socket vsock) l'état figé a-t-il retenus, et sont-ils les mêmes vus depuis le jail neuf ?"
    ],
-   "exemple_sortie": "== processeur de l'hôte\nxsave=8\nbuild=ok\n== pause huit secondes, puis reprise\npause_code=0\npause procs_cgroup=0\npause gros_fichiers=1\nreprise_code=0\napres procs_cgroup=1\napres volume=oui\napres gros_fichiers=0\ncompteur n1=11 n2=13 n3=23\npid_change=oui\ncompteur_continue=oui\n== reprise d'une sandbox inconnue\ninconnue reprise_code=1\nsuppression http=202",
-   "exemple_rate": "== processeur de l'hôte\nxsave=8\nbuild=ok\n== pause huit secondes, puis reprise\npause_code=0\npause procs_cgroup=0\npause gros_fichiers=1\nreprise_code=0\napres procs_cgroup=1\napres volume=oui\napres gros_fichiers=1\ncompteur n1=11 n2=2 n3=12\npid_change=oui\ncompteur_continue=non\n== reprise d'une sandbox inconnue\ninconnue reprise_code=0"
+   "exemple_sortie": "== reprise refusée si la machine a changé\n--- PASS: TestResumeRefusedWhenAHostFactDiffers (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.09s\n== processeur de l'hôte\nxsave=8\nbuild=ok\n== pause huit secondes, puis reprise\npause_code=0\npause procs_cgroup=0\npause gros_fichiers=1\nreprise_code=0\napres procs_cgroup=1\napres volume=oui\napres gros_fichiers=0\ncompteur n1=11 n2=13 n3=23\npid_change=oui\ncompteur_continue=oui\n== reprise d'une sandbox inconnue\ninconnue reprise_code=1\nsuppression http=202",
+   "exemple_rate": "== reprise refusée si la machine a changé\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.02s [no tests to run]\n== processeur de l'hôte\nxsave=8\nbuild=ok\n== pause huit secondes, puis reprise\npause_code=0\npause procs_cgroup=0\npause gros_fichiers=1\nreprise_code=0\napres procs_cgroup=1\napres volume=oui\napres gros_fichiers=1\ncompteur n1=11 n2=2 n3=12\npid_change=oui\ncompteur_continue=non\n== reprise d'une sandbox inconnue\ninconnue reprise_code=0"
   },
   {
    "id": "13.9",
@@ -930,7 +978,7 @@
    "prediction": "Une VM qui écrit sans arrêt est mise en pause, et un octet de son volume change après que sa mémoire a été sauvegardée. Que voit-on après la reprise, dans le journal et dans `dmesg`, et quand ?",
    "apres": "Cinq pauses de suite sur une VM qui écrit sans arrêt ne perdent et n'abîment rien, et ta preuve sait voir un ordre cassé.",
    "preuve": {
-    "commandes": "go build -o /tmp/fire2-q13 ./cmd/fire2 && echo build=ok\nid=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":900}')\nb=$(base64 -w0 test/pause/ecrivain.py)\nf2 run \"$id\" \"echo $b | base64 -d > /tmp/ecrivain.py\" >/dev/null\n/tmp/fire2-q13 exec --detach --tag ecrivain \"$id\" -- python3 /tmp/ecrivain.py ecrire >/dev/null\nsleep 3\nfor i in 1 2 3 4 5; do\n  f2h \"set -- pause $id; $(cat test/pause/hote.sh)\"\n  f2h \"set -- resume $id; $(cat test/pause/hote.sh)\"\n  sleep 1\ndone\necho \"== relecture dans la VM\"\nf2 run \"$id\" 'pkill -STOP -f \"[e]crivain.py ecrire\"; sync; echo 3 > /proc/sys/vm/drop_caches; python3 /tmp/ecrivain.py verifier; dmesg >/dev/null 2>&1 && echo dmesg_lisible=oui; echo erreurs_ext4=$(dmesg 2>/dev/null | grep -ciE \"ext4.*(error|corrupt)\")'\nf2 clean",
+    "commandes": "export FIRE2_TOKEN=${FIRE2_TOKEN:-$(cat .sandbox/token-local 2>/dev/null)}\ngo build -o /tmp/fire2-q13 ./cmd/fire2 && echo build=ok\nid=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":900}')\nb=$(base64 -w0 test/pause/ecrivain.py)\nf2 run \"$id\" \"echo $b | base64 -d > /tmp/ecrivain.py\" >/dev/null\n/tmp/fire2-q13 exec --detach --tag ecrivain \"$id\" -- python3 /tmp/ecrivain.py ecrire >/dev/null\nsleep 3\nfor i in 1 2 3 4 5; do\n  f2h \"set -- pause $id; $(cat test/pause/hote.sh)\"\n  f2h \"set -- resume $id; $(cat test/pause/hote.sh)\"\n  sleep 1\ndone\necho \"== relecture dans la VM\"\nf2 run \"$id\" 'pkill -STOP -f \"[e]crivain.py ecrire\"; sync; echo 3 > /proc/sys/vm/drop_caches; python3 /tmp/ecrivain.py verifier; dmesg >/dev/null 2>&1 && echo dmesg_lisible=oui; echo erreurs_ext4=$(dmesg 2>/dev/null | grep -ciE \"ext4.*(error|corrupt)\")'\nf2 clean",
     "attendu": "Dix codes de pause et de reprise à zéro. Le journal compte plusieurs centaines de lignes, sans ligne invalide ni trou. `dmesg` est lisible et ne contient aucune erreur `ext4`.",
     "controles": [
      {
@@ -969,7 +1017,7 @@
    "indices": [
     "Relis « Snapshot files management » dans la doc Firecracker : le disque n'est pas dans le snapshot.",
     "La notion en jeu est la paire disque et mémoire : un état mémoire n'est valable que pour un seul état du disque.",
-    "Quel geste de ta pause fixe l'instant de la mémoire, quel geste empêche le disque de bouger, et lequel des deux vient en premier dans ton code ?"
+    "À chaque instant de ta pause, qu'est-ce qui peut encore écrire sur le volume, et qu'est-ce qui fixe la mémoire ?"
    ],
    "exemple_sortie": "build=ok\npause_code=0\nreprise_code=0\npause_code=0\nreprise_code=0\npause_code=0\nreprise_code=0\npause_code=0\nreprise_code=0\npause_code=0\nreprise_code=0\n== relecture dans la VM\nfstype_journal=ext4\nlignes=1342 invalides=0 trous=0 ignorees=0\ndmesg_lisible=oui\nerreurs_ext4=0\nexit=0\nsuppression http=202",
    "exemple_rate": "build=ok\npause_code=0\nreprise_code=0\npause_code=0\nreprise_code=0\npause_code=0\nreprise_code=0\npause_code=0\nreprise_code=0\npause_code=0\nreprise_code=0\n== relecture dans la VM\nfstype_journal=ext4\nlignes=1342 invalides=3 trous=0 ignorees=0\nerreurs_ext4=2\nexit=0"
@@ -987,7 +1035,7 @@
     "Dans `Resume`, après le chargement, attends que l'agent réponde (un appel court, avec délai, sur une connexion neuve) avant de passer l'état à `Running`. Si l'agent ne répond pas dans le délai, la reprise échoue et tu retombes sur le cas de 13.8.",
     "Décide ce que devient un exec en vol quand la sandbox est suspendue : l'appelant reçoit une erreur dès la coupure, sans attendre la reprise. Observe, dans la preuve, ce qui reste de la commande dans l'invité après la reprise et écris-le dans `docs/ARCHITECTURE.md`, sans le déduire.",
     "Vérifie qu'un suiveur de journal de l'étape 8 qui se reconnecte avec son dernier curseur après la reprise reçoit la suite exacte du journal. Si ce n'est pas le cas, regarde si le processus de fond a survécu, et ne touche pas au journal.",
-    "Non vérifié ici : si ton binaire Firecracker est resté en 1.16.1, une connexion de l'hôte vers l'invité peut se bloquer après la reprise (corrigé dans les versions suivantes) ; l'étape 4 monte à 1.19. Vérifie la version de ton hôte avant de chercher ailleurs."
+    "Rappel de 13.8, non vérifié ici : si ton binaire Firecracker est resté en 1.16.1, une connexion de l'hôte vers l'invité peut se bloquer après la reprise (corrigé dans les versions suivantes) ; l'étape 4 monte à 1.19. Vérifie la version de ton hôte avant de chercher ailleurs."
    ],
    "ou": [
     {
@@ -1026,7 +1074,7 @@
    "prediction": "Un exec de huit secondes est en vol quand la sandbox est mise en pause, puis reprise trois secondes plus tard. Quand l'appelant reçoit-il son erreur, et la commande est-elle encore vivante dans l'invité ?",
    "apres": "Après une reprise, personne ne reste suspendu à une connexion morte, et le premier exec suit la reprise sans délai arbitraire.",
    "preuve": {
-    "commandes": "go build -o /tmp/fire2-q13 ./cmd/fire2 && echo build=ok\nid=$(f2 new)\np=$(/tmp/fire2-q13 exec --detach --tag tic \"$id\" -- sh -c 'i=0; while true; do i=$((i+1)); echo tic $i; sleep 0.2; done' | sed -n 's/^process=//p')\nsleep 2\n/tmp/fire2-q13 logs --cursor 0 --wait 1s \"$id\" \"$p\" > /tmp/fire2-q13-a.txt\nnb=$(wc -c < /tmp/fire2-q13-a.txt)\n(f2 run \"$id\" 'sleep 8; echo fini' > /tmp/fire2-q13-vol.txt 2>&1 &)\nsleep 1\nf2h \"set -- pause $id; $(cat test/pause/hote.sh)\"\nsleep 3\nf2h \"set -- resume $id; $(cat test/pause/hote.sh)\"\nf2 run \"$id\" 'echo vivant' | sed 's/^/immediat /'\nsleep 8\n/tmp/fire2-q13 logs --cursor \"$nb\" --wait 3s \"$id\" \"$p\" > /tmp/fire2-q13-b.txt\ncat /tmp/fire2-q13-a.txt /tmp/fire2-q13-b.txt | awk '/^tic [0-9]+$/ {l++; if ($2 != n+1) bad++; n=$2} END {print \"lignes_journal=\" l+0; print \"journal_sans_trou=\" (l>0 && bad==0 ? \"oui\" : \"non\")}'\necho \"exec_en_vol_coupe=$([ -s /tmp/fire2-q13-vol.txt ] && ! grep -q '^fini$' /tmp/fire2-q13-vol.txt && echo oui || echo non)\"\nf2 clean",
+    "commandes": "export FIRE2_TOKEN=${FIRE2_TOKEN:-$(cat .sandbox/token-local 2>/dev/null)}\ngo build -o /tmp/fire2-q13 ./cmd/fire2 && echo build=ok\nid=$(f2 new)\np=$(/tmp/fire2-q13 exec --detach --tag tic \"$id\" -- sh -c 'i=0; while true; do i=$((i+1)); echo tic $i; sleep 0.2; done' | sed -n 's/^process=//p')\nsleep 2\n/tmp/fire2-q13 logs --cursor 0 --wait 1s \"$id\" \"$p\" > /tmp/fire2-q13-a.txt\nnb=$(wc -c < /tmp/fire2-q13-a.txt)\n(f2 run \"$id\" 'sleep 8; echo fini' > /tmp/fire2-q13-vol.txt 2>&1 &)\nsleep 1\nf2h \"set -- pause $id; $(cat test/pause/hote.sh)\"\nsleep 3\nf2h \"set -- resume $id; $(cat test/pause/hote.sh)\"\nf2 run \"$id\" 'echo vivant' | sed 's/^/immediat /'\nsleep 8\n/tmp/fire2-q13 logs --cursor \"$nb\" --wait 3s \"$id\" \"$p\" > /tmp/fire2-q13-b.txt\ncat /tmp/fire2-q13-a.txt /tmp/fire2-q13-b.txt | awk '/^tic [0-9]+$/ {l++; if ($2 != n+1) bad++; n=$2} END {print \"lignes_journal=\" l+0; print \"journal_sans_trou=\" (l>0 && bad==0 ? \"oui\" : \"non\")}'\necho \"exec_en_vol_coupe=$([ -s /tmp/fire2-q13-vol.txt ] && ! grep -q '^fini$' /tmp/fire2-q13-vol.txt && echo oui || echo non)\"\nf2 clean",
     "attendu": "La reprise rend 0. Un exec lancé tout de suite après répond `vivant` avec `exit=0`. L'exec qui était en vol a rendu une erreur et pas `fini`. Le journal relu depuis l'ancien curseur continue sans trou.",
     "controles": [
      {
@@ -1080,12 +1128,12 @@
    "minutes": 75,
    "piece": "m.gel",
    "seul": true,
-   "but": "Après une reprise, l'heure murale de la VM est celle de l'hôte, à une ou deux secondes près, quelle qu'ait été la durée de la pause. L'agent a un appel qui fixe l'heure, le worker le lance après la reprise, et une sandbox d'une image plus ancienne reprend quand même, avec un avertissement.",
+   "but": "Après une reprise, l'heure murale de la VM est celle de l'hôte, à une ou deux secondes près, quelle qu'ait été la durée de la pause. L'agent sait recevoir l'heure de l'hôte, le worker la lui donne après la reprise, et une sandbox d'une image plus ancienne reprend quand même, avec un avertissement.",
    "pourquoi": "L'horloge murale de l'invité reprend à l'instant de la capture, sans rattraper la durée de la pause : une pause de dix minutes laisse la VM dix minutes en retard. L'agent n'a aucun code d'horloge aujourd'hui. Un certificat, un jeton signé ou un `make` qui regarde les dates lit alors une heure fausse.",
    "pas": [
-    "Lance d'abord la preuve avant d'avoir écrit une ligne : `retard_secondes` doit valoir à peu près la durée de la pause. Tu as le défaut sous les yeux avant de le corriger.",
-    "Ajoute à `proto/agent/v1/agent.proto` un appel qui fixe l'heure murale de l'invité à une valeur donnée, puis régénère (`make proto`). Dans l'agent, applique l'heure seulement si l'écart dépasse un seuil nommé : un petit saut inutile gêne les programmes qui lisent l'heure souvent. L'horloge monotone ne bouge pas.",
-    "Dans `Resume`, après l'attente de l'agent (13.10), appelle-le avec l'heure de l'hôte. Si l'agent répond `Unimplemented` (image plus ancienne), la reprise réussit quand même, avec un avertissement dans le journal du worker : ne refuse pas la sandbox.",
+    "Lance d'abord la preuve avant d'avoir écrit une ligne et lis `retard_secondes` : c'est ta mesure de départ (rien n'a été observé ici). Tu as le défaut sous les yeux avant de le corriger.",
+    "Fais que l'agent puisse recevoir l'heure murale de l'hôte et la fixer, avec un seuil nommé en constante : il n'applique l'heure que si l'écart le dépasse, parce qu'un petit saut inutile gêne les programmes qui lisent l'heure souvent. L'horloge monotone ne bouge pas. Recommandation : un appel gRPC de plus dans `proto/agent/v1/agent.proto`, puis `make proto`, comme les autres appels de l'agent. Choisis une autre voie seulement si tu peux dire pourquoi elle serait plus simple.",
+    "Dans `Resume`, après l'attente de l'agent (13.10), donne-lui l'heure de l'hôte. Si le canal que tu as choisi n'existe pas dans l'agent de la sandbox (image plus ancienne : avec un appel gRPC, l'agent répond `Unimplemented`), la reprise réussit quand même, avec un avertissement dans le journal du worker : ne refuse pas la sandbox.",
     "L'agent vit dans le rootfs : reconstruis l'image avec la recette de l'étape 9 (`rootfs/install-agent.sh`) et redéploie le worker. Une sandbox créée avant la reconstruction garde l'ancien agent.",
     "Rejoue la preuve : un cycle d'échauffement, qui absorbe un éventuel décalage de départ, puis le cycle mesuré. Écris dans `docs/ARCHITECTURE.md` le seuil que tu as choisi et pourquoi."
    ],
@@ -1165,7 +1213,7 @@
    "minutes": 90,
    "piece": "m.gel",
    "but": "Un serveur et un compteur tournent dans une sandbox, tu la mets en pause, tu redémarres le worker, tu la reprends : le compteur continue et le motif écrit en mémoire avant la pause est identique. Après suppression, `residu=0`.",
-   "pourquoi": "Chaque morceau a été prouvé seul : le banc, les états, le redémarrage, les droits, la reprise, la cohérence, les connexions, l'horloge. Il reste à les voir ensemble, avec le cas qui les faisait casser : le redémarrage du worker pendant que la sandbox est en pause, où `Recover` supprimait tout.",
+   "pourquoi": "Chaque morceau a été prouvé seul : les états, le redémarrage, les droits, la reprise, la cohérence, les connexions, l'horloge. Il reste à les voir ensemble, avec le cas qui les faisait casser : le redémarrage du worker pendant que la sandbox est en pause, où `Recover` supprimait tout.",
    "demo": "Une sandbox tient un serveur HTTP et un compteur, et garde en mémoire un motif aléatoire de 64 Mio. Tu la mets en pause, tu redémarres le worker, tu la reprends : le compteur continue à partir de sa valeur d'avant et le condensat du motif est identique.",
    "pas": [
     "Écris `test/pause/motif.py` : un programme Python qui construit en mémoire un motif de 64 Mio avec `os.urandom` au lancement (une graine différente à chaque exécution, jamais écrite sur le disque), lance un fil qui incrémente un compteur toutes les 50 ms, et sert sur `127.0.0.1:8080` une seule ligne, `compteur=N motif=<SHA-256 des octets gardés en mémoire>`. Le condensat se recalcule à chaque requête : il ne se retrouve que si la mémoire est restaurée.",
@@ -1208,7 +1256,7 @@
    ],
    "apres": "Une sandbox survit à une pause, à un redémarrage du worker et à une reprise avec sa mémoire, son disque, ses processus et son heure.",
    "preuve": {
-    "commandes": "go build -o /tmp/fire2-q13 ./cmd/fire2 && echo build=ok\nf2 inv avant >/dev/null\nid=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":900}')\nb=$(base64 -w0 test/pause/motif.py)\nf2 run \"$id\" \"echo $b | base64 -d > /tmp/motif.py\" >/dev/null\n/tmp/fire2-q13 exec --detach --tag web \"$id\" -- python3 /tmp/motif.py >/dev/null\nvu() { f2 run \"$id\" 'curl -s --retry 15 --retry-delay 1 --retry-connrefused http://127.0.0.1:8080/' | head -1; }\na=$(vu); echo \"avant $a\"\necho \"== pause, redémarrage du worker, reprise\"\nf2h \"set -- pause $id; $(cat test/pause/hote.sh)\"\nS=$(f2 api POST \"/api/sandboxes/$id/exec\" '{\"command\":[\"echo\",\"vivant\"]}' | sed -n 's/^http=//p')\n[ \"$S\" = 400 ] && echo exec_refuse=oui || echo exec_refuse=non\nf2h \"set -- restart; $(cat test/pause/hote.sh)\"\nf2h \"set -- observe $id; $(cat test/pause/hote.sh)\" | grep -E 'gros_fichiers|volume' | sed 's/^/apres_redemarrage /'\nf2h \"set -- resume $id; $(cat test/pause/hote.sh)\"\nb2=$(vu); echo \"apres $b2\"\nsleep 2\nc=$(vu); echo \"plus_tard $c\"\nm() { sed 's/.*motif=//' <<<\"$1\"; }\nn() { sed -n 's/^compteur=\\([0-9]*\\) .*/\\1/p' <<<\"$1\"; }\necho \"motif_identique=$([ -n \"$(m \"$a\")\" ] && [ \"$(m \"$a\")\" = \"$(m \"$c\")\" ] && echo oui || echo non)\"\necho \"compteur_continue=$([ -n \"$(n \"$a\")\" ] && [ \"$(n \"$b2\")\" -ge \"$(n \"$a\")\" ] && [ \"$(n \"$c\")\" -gt \"$(n \"$b2\")\" ] && echo oui || echo non)\"\nf2 clean\nsleep 5\nf2 inv apres | grep residu",
+    "commandes": "export FIRE2_TOKEN=${FIRE2_TOKEN:-$(cat .sandbox/token-local 2>/dev/null)}\ngo build -o /tmp/fire2-q13 ./cmd/fire2 && echo build=ok\nf2 inv avant >/dev/null\nid=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":900}')\nb=$(base64 -w0 test/pause/motif.py)\nf2 run \"$id\" \"echo $b | base64 -d > /tmp/motif.py\" >/dev/null\n/tmp/fire2-q13 exec --detach --tag web \"$id\" -- python3 /tmp/motif.py >/dev/null\nvu() { f2 run \"$id\" 'curl -s --retry 15 --retry-delay 1 --retry-connrefused http://127.0.0.1:8080/' | head -1; }\na=$(vu); echo \"avant $a\"\necho \"== pause, redémarrage du worker, reprise\"\nf2h \"set -- pause $id; $(cat test/pause/hote.sh)\"\nS=$(f2 api POST \"/api/sandboxes/$id/exec\" '{\"command\":[\"echo\",\"vivant\"]}' | sed -n 's/^http=//p')\n[ \"$S\" = 400 ] && echo exec_refuse=oui || echo exec_refuse=non\nf2h \"set -- restart; $(cat test/pause/hote.sh)\"\nf2h \"set -- observe $id; $(cat test/pause/hote.sh)\" | grep -E 'gros_fichiers|volume' | sed 's/^/apres_redemarrage /'\nf2h \"set -- resume $id; $(cat test/pause/hote.sh)\"\nb2=$(vu); echo \"apres $b2\"\nsleep 2\nc=$(vu); echo \"plus_tard $c\"\nm() { sed 's/.*motif=//' <<<\"$1\"; }\nn() { sed -n 's/^compteur=\\([0-9]*\\) .*/\\1/p' <<<\"$1\"; }\necho \"motif_identique=$([ -n \"$(m \"$a\")\" ] && [ \"$(m \"$a\")\" = \"$(m \"$c\")\" ] && echo oui || echo non)\"\necho \"compteur_continue=$([ -n \"$(n \"$a\")\" ] && [ \"$(n \"$b2\")\" -ge \"$(n \"$a\")\" ] && [ \"$(n \"$c\")\" -gt \"$(n \"$b2\")\" ] && echo oui || echo non)\"\nf2 clean\nsleep 5\nf2 inv apres | grep residu",
     "attendu": "Le motif lu après la reprise est identique à celui d'avant la pause, le compteur ne repart pas de zéro et continue, le worker a redémarré avec un nouveau PID, la sandbox était toujours là (fichier de pause et volume) après le redémarrage, l'exec pendant la pause est refusé, et `residu=0` à la fin.",
     "controles": [
      {

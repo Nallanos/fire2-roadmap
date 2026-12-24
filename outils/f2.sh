@@ -8,21 +8,27 @@
 #   f2 api METHODE CHEMIN [json]   appel brut, imprime le corps puis http=CODE
 #   f2 put CHEMIN FICHIER    envoie un fichier local tel quel, imprime http=CODE
 #   f2 get CHEMIN FICHIER    écrit la réponse brute dans un fichier local, imprime http=CODE
-#   f2 rm ID | f2 clean      supprime une sandbox | toutes celles créées par ce terminal
+#   f2 rm ID                 supprime une sandbox (l'API rend la main avant la fin du nettoyage)
+#   f2 clean                 supprime toutes celles créées par ce terminal et attend la fin du nettoyage
 #   f2 ms COMMANDE...        lance une commande, imprime ms=DURÉE
 #   f2 inv avant | f2 inv apres    compte ce qui vit sur le worker, puis dit ce qui n'est pas rentré (residu=N)
 #   f2h 'commande'           lance la commande en root sur la machine du worker
+#   f2 essai                 déclare une fois la machine de FIRE2_HOTE « machine d'essai » : sans ça, f2h refuse
 # Dépendances : bash, curl, jq, ssh.
 
 F2_LISTE=$(mktemp "${TMPDIR:-/tmp}/f2-sandboxes.XXXXXX")
+
+# Les adresses de production connues : PROD_API_HOST de ton terminal, de .env ou de make/sandbox.mk.
+_f2_prod() {
+  printf '%s\n' "${PROD_API_HOST:-}"
+  sed -n 's/^\(export  *\)\{0,1\}PROD_API_HOST *[?:]*= *//p' .env make/sandbox.mk 2>/dev/null | tr -d "\"' "
+}
 
 _f2_garde() {
   if [ -z "${API_HOST:-}" ]; then
     echo "f2: API_HOST est vide. FIX: export API_HOST=localhost:8081" >&2; return 2
   fi
-  local prod
-  prod=$(sed -n 's/^PROD_API_HOST *?*= *//p' make/sandbox.mk 2>/dev/null)
-  if [ -n "$prod" ] && [ "$API_HOST" = "$prod" ]; then
+  if _f2_prod | grep -qxF -- "$API_HOST"; then
     echo "f2: API_HOST vise la production, refus. FIX: export API_HOST=<orchestrateur d'essai>" >&2; return 2
   fi
 }
@@ -40,9 +46,16 @@ _f2_curl() {
     curl -sS --max-time "${F2_DELAI:-120}" -K - -H 'Content-Type: application/json' "$@"
 }
 
+# Vrai quand la sandbox n'a plus rien sur un worker.
+_f2_partie() {
+  local rep; rep=$(_f2_curl -w '\n%{http_code}' "http://$API_HOST/api/sandboxes/$1") || return 1
+  [ "${rep##*$'\n'}" = 404 ] || jq -e '.status | IN("stopped", "failed", "cleaned_up")' >/dev/null 2>&1 <<<"${rep%$'\n'*}"
+}
+
 f2() {
+  [ "${1:-}" = essai ] && { _f2_essai; return; }
   _f2_garde || return
-  local verbe=${1:-aide}; shift
+  local verbe=${1:-aide}; [ $# -gt 0 ] && shift
   case "$verbe" in
     api) # METHODE CHEMIN [JSON]
       _f2_curl -X "$1" -w '\nhttp=%{http_code}\n' ${3:+--data "$3"} "http://$API_HOST$2" ;;
@@ -66,7 +79,15 @@ f2() {
       _f2_curl -X DELETE -o /dev/null -w 'suppression http=%{http_code}\n' "http://$API_HOST/api/sandboxes/$1"
       sed -i "/^$1\$/d" "$F2_LISTE" ;;
     clean)
-      local s; for s in $(cat "$F2_LISTE"); do f2 rm "$s"; done ;;
+      local s reste fin
+      reste=$(cat "$F2_LISTE"); fin=$(( $(date +%s) + ${F2_ATTENTE:-60} ))
+      for s in $reste; do f2 rm "$s"; done
+      for s in $reste; do
+        until _f2_partie "$s"; do
+          [ "$(date +%s)" -lt "$fin" ] || { echo "f2 clean: $s n'est pas nettoyée après ${F2_ATTENTE:-60} s"; break; }
+          sleep 1
+        done
+      done ;;
     ms)
       local a b code; a=$(date +%s%N); "$@"; code=$?; b=$(date +%s%N)
       echo "ms=$(( (b - a) / 1000000 ))"; return $code ;;
@@ -78,7 +99,7 @@ f2() {
       echo "$etat" | sed 's/^/apres /'
       paste -d' ' <(echo "$F2_AVANT") <(echo "$etat") |
         awk '{split($1,a,"="); split($2,b,"="); d=b[2]-a[2]; if (d>0) {n+=d; print "pas rentré: " a[1] " +" d}} END {print "residu=" n+0}' ;;
-    *) sed -n '2,16p' "${BASH_SOURCE[0]}" ;;
+    *) sed -n '2,18p' "${BASH_SOURCE[0]}" ;;
   esac
 }
 
@@ -91,10 +112,30 @@ echo cartes=$(ip -o link show | grep -cE ": (veth|tap)")
 echo cgroups=$(find /sys/fs/cgroup/fire2 -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
 true'
 
-f2h() {
-  case "${FIRE2_HOTE:-}" in
-    '') echo "f2h: FIRE2_HOTE est vide. FIX: export FIRE2_HOTE=local, ou le nom ssh de ton worker d'essai" >&2; return 2 ;;
+_f2_sur_hote() {
+  case "$FIRE2_HOTE" in
     local) sudo bash -c "$1" ;;
     *) ssh -o BatchMode=yes "$FIRE2_HOTE" "sudo bash -c $(printf %q "$1")" ;;
   esac
+}
+
+# À faire une fois par machine : f2h y lance des commandes en root, dont certaines arrêtent le worker ou changent le réseau.
+_f2_essai() {
+  [ -n "${FIRE2_HOTE:-}" ] || { echo "f2 essai: FIRE2_HOTE est vide. FIX: export FIRE2_HOTE=local, ou un nom ssh" >&2; return 2; }
+  echo "Machine : $(_f2_sur_hote 'hostname; systemctl is-active fire2-worker 2>/dev/null' | paste -sd' ')"
+  local mot; read -rp "Les preuves y lanceront des commandes en root. Écris « essai » si aucune instance en ligne n'en dépend : " mot
+  [ "$mot" = essai ] || { echo "f2 essai: rien n'a changé" >&2; return 1; }
+  _f2_sur_hote 'touch /etc/fire2-essai' && echo "marquée : /etc/fire2-essai"
+}
+
+f2h() {
+  [ -n "${FIRE2_HOTE:-}" ] || {
+    echo "f2h: FIRE2_HOTE est vide. FIX: export FIRE2_HOTE=local, ou le nom ssh de ton worker d'essai" >&2; return 2; }
+  case " ${_F2_ESSAIS:-} " in
+    *" $FIRE2_HOTE "*) ;;
+    *) _f2_sur_hote 'test -e /etc/fire2-essai' || {
+         echo "f2h: $FIRE2_HOTE est injoignable, ou pas déclarée machine d'essai. FIX: f2 essai" >&2; return 2; }
+       _F2_ESSAIS="${_F2_ESSAIS:-} $FIRE2_HOTE" ;;
+  esac
+  _f2_sur_hote "$1"
 }

@@ -1,11 +1,11 @@
 {
   "id": "19",
-  "titre": "Une liste de domaines et un coffre",
-  "court": "Coffre",
+  "titre": "Une liste de domaines",
+  "court": "Domaines",
   "scene": "refus",
-  "pourquoi": "Une sandbox `internet` (étape 7) atteint tout ce que le plancher de refus de l'étape 6 n'interdit pas : `npm ci` marche, mais un code hostile envoie aussi ce qu'il lit vers n'importe quel domaine. Depuis l'étape 10, un secret entre dans la VM pour une commande (`secrets` de l'exec), mais il vient de variables de l'orchestrateur, sans API, sans durée ni lien avec un domaine, et la VM le voit pendant la commande. Cette étape borne la sortie par une liste de noms et garde le secret sur l'hôte. Elle est à la carte : un agent qui travaille sur son propre code s'en passe avec `network: off`.",
-  "capacite": "fire2 laisse une sandbox joindre seulement les domaines d'une liste (`allow_domains`, avec des préréglages npm, PyPI et GitHub), dit à l'agent ce qui a été refusé, et ajoute un secret du coffre aux appels de la VM sans que la VM voie jamais la valeur.",
-  "arret": "Après la tâche 19.8, la liste de domaines marche, survit à un redémarrage du worker et ses limites sont mesurées ; les tâches 19.9 à 19.13 ajoutent le coffre, et 19.14 le montre.",
+  "pourquoi": "Signal pour la prendre : une demande réelle de liste de domaines autorisés, et alors seulement pour les sandbox qui la demandent. Une sandbox `internet` (étape 7) atteint tout ce que le plancher de refus de l'étape 6 n'interdit pas : `npm ci` marche, mais un code hostile envoie aussi ce qu'il lit vers n'importe quel domaine. Cette étape borne la sortie par une liste de noms, que la sandbox garde si le worker redémarre. Ne la prends que sur une demande réelle de liste de domaines autorisés : un agent qui travaille sur son propre code s'en passe avec `network: off`. Le journal des refus, les contournements mesurés et le coffre de secrets sont en option.",
+  "capacite": "fire2 laisse une sandbox joindre seulement les domaines d'une liste (`allow_domains`, avec des préréglages npm, PyPI et GitHub) et garde cette liste quand le worker redémarre ; le journal des refus, les contournements mesurés et le coffre qui pose un secret sur les appels de la VM sont en option.",
+  "arret": "Après la tâche 19.7, la liste de domaines marche et survit à un redémarrage du worker, et la démo 19.14 le montre avec `npm ci` ; le journal des refus (19.6), les contournements (19.8) et le coffre (19.9 à 19.13) s'ajoutent à la demande.",
   "taches": [
     {
       "id": "19.1",
@@ -17,7 +17,7 @@
       "pas": [
         "Écris d'abord les tests, rouges, dans `internal/packages/egress/policy_test.go`. `TestNormalizeDomains` (en table : majuscules, point final, espaces autour, doublons ; refusés : `*`, `*.com`, `*.co.uk`, `*.github.io`, `1.2.3.4`, `[::1]`, `localhost`, un nom de 254 caractères, une étiquette de 64, `a b.com`, `ex_ample.com`, plus de 64 entrées). `TestWildcardMatch` : `*.github.com` couvre `api.github.com` et `a.b.github.com`, pas `github.com` ni `evilgithub.com`. `TestPresetsExpand` : `@npm`, `@pypi` et `@github` donnent des noms valides, `@inconnu` est refusé.",
         "Écris `policy.go` : `Normalize(entries []string) ([]string, error)` rend la liste en minuscules, sans point final ni doublon, préréglages étendus, triée ; `Match(list []string, name string) bool` suit les règles des tests. Règle du joker : après `*.`, le reste doit être au moins un domaine enregistrable (`publicsuffix.EffectiveTLDPlusOne` de `golang.org/x/net`, aujourd'hui une dépendance indirecte de `go.mod`). Non vérifié ici : cette liste ne voit pas tout, `*.amazonaws.com` passe ; `docs/egress.md` (19.2) le dira.",
-        "Dans `presets.go` : `@npm` = `registry.npmjs.org` ; `@pypi` = `pypi.org` et `files.pythonhosted.org` ; `@github` = `github.com`, `api.github.com`, `codeload.github.com`, `objects.githubusercontent.com` et `raw.githubusercontent.com`. Non vérifié ici : ces listes suffisent pour tous les paquets. Un paquet qui télécharge un binaire ailleurs échouera, et le journal de 19.6 te montrera le nom."
+        "Dans `presets.go` : `@npm` = `registry.npmjs.org` ; `@pypi` = `pypi.org` et `files.pythonhosted.org` ; `@github` = `github.com`, `api.github.com`, `codeload.github.com`, `objects.githubusercontent.com` et `raw.githubusercontent.com`. Non vérifié ici : ces listes suffisent pour tous les paquets. Un paquet qui télécharge un binaire ailleurs échouera, et le nom refusé se lit dans les lignes `slog` du résolveur (19.5), ou par l'API avec le journal de 19.6 (option)."
       ],
       "ou": [
         {
@@ -78,9 +78,9 @@
       "but": "`POST /api/sandboxes` accepte `allow_domains`, l'écrit normalisé et étendu en base et le rend dans `GET`. Une liste mal formée ou sans `network: internet` reçoit `400`. `docs/egress.md` compare deux voies de filtrage et en recommande une.",
       "pourquoi": "`createSandboxRequest` (`http.go:62`) n'a aucun champ de politique. Une liste fausse doit être refusée avant la base, et le choix de la voie A ou B décide de tout le reste de l'étape.",
       "pas": [
-        "Dans `http.go`, ajoute `AllowDomains []string` (étiquette JSON `allow_domains`) à `createSandboxRequest`. Juste après la lecture de `network` (étape 7), appelle `egress.Normalize` : une erreur donne `400` avant tout accès à la base, et une liste non vide avec un `network` autre que `internet` aussi. Une liste absente ou vide veut dire « pas de filtre » : `internet` seul garde le sens de l'étape 7, et « rien du tout » reste `network: off`.",
+        "Dans `http.go`, ajoute `AllowDomains []string` (étiquette JSON `allow_domains`) à `createSandboxRequest`. Juste après la lecture de `network` (étape 7), appelle `egress.Normalize` : une erreur donne `400` avant tout accès à la base, et une liste non vide avec un `network` autre que `internet` aussi. Une liste absente ou vide veut dire « pas de filtre » : `internet` seul garde le sens de l'étape 7, et « rien du tout » reste `network: off`. Tant que 19.5 n'est pas fait, personne n'applique la liste : une liste non vide reçoit `501` (`allow_domains not enforced yet`) sauf si `FIRE2_EGRESS_FILTER=1` est posée sur l'orchestrateur (éteinte par défaut, pour les essais de 19.2 à 19.4 seulement). 19.5 retire cette garde.",
         "Migration `<prochain numéro>_sandbox_allow_domains.sql` : `allow_domains TEXT[] NOT NULL DEFAULT '{}'`. Suis le chemin de `network` (7.2) : `sandbox.Sandbox` avec l'étiquette JSON `allow_domains`, puis les requêtes de `repository_postgres.go`. La ligne garde la liste normalisée, préréglages étendus : relire une sandbox montre les noms réels.",
-        "Écris `TestCreateSandbox_AllowDomains` dans `create_sandbox_integration_test.go` (tag `integration`), sur le modèle de `TestCreateSandbox_LargerThanASlot_400` : une liste valide est relue étendue et triée ; `network` à `off` avec une liste donne `400` ; `*` donne `400` ; dans les deux cas refusés, aucune ligne et aucun job ne sont créés.",
+        "Écris `TestCreateSandbox_AllowDomains` dans `create_sandbox_integration_test.go` (tag `integration`), sur le modèle de `TestCreateSandbox_LargerThanASlot_400` : une liste valide est relue étendue et triée ; `network` à `off` avec une liste donne `400` ; `*` donne `400` ; dans les deux cas refusés, aucune ligne et aucun job ne sont créés. Ajoute un cas sans `FIRE2_EGRESS_FILTER` : une liste valide reçoit `501`, sans ligne ni job.",
         "Écris `docs/egress.md`, section « Politique de sortie par domaine » : un tableau à deux colonnes, résolveur filtrant plus ensemble nft (voie A) contre proxy qui lit le SNI (voie B), sur cinq lignes : ce qui est filtré, protocoles couverts, QUIC et ECH, adresse partagée entre noms, code à maintenir. Recommandation écrite : la voie A, parce qu'elle ne met aucun proxy sur le chemin des données ; la voie B quand une demande réelle porte sur deux noms d'un même CDN. Ajoute la limite des jokers de 19.1. Non vérifié ici : aucune des deux voies n'a tourné sur une VM."
       ],
       "ou": [
@@ -109,12 +109,13 @@
         "19.1"
       ],
       "notions": [
-        "resolveur"
+        "resolveur",
+        "quic"
       ],
-      "apres": "`allow_domains` se valide, se normalise et se relit ; la liste est écrite mais pas encore appliquée : la sandbox reste ouverte jusqu'à la fin de 19.5.",
+      "apres": "`allow_domains` se valide, se normalise et se relit ; la liste est écrite mais pas encore appliquée : sans `FIRE2_EGRESS_FILTER=1`, l'API la refuse en `501` jusqu'à la fin de 19.5.",
       "preuve": {
         "commandes": "echo \"== API\"\nA=$(f2 new '{\"runtime\":\"node\",\"ttl\":600,\"network\":\"internet\",\"allow_domains\":[\"@npm\",\"Registry.YarnPkg.com.\",\"*.github.com\",\"@npm\"]}')\necho \"liste=$(f2 api GET /api/sandboxes/$A | sed '/^http=/d' | jq -c '.allow_domains')\"\necho \"joker_large=$(f2 api POST /api/sandboxes '{\"runtime\":\"node\",\"ttl\":60,\"network\":\"internet\",\"allow_domains\":[\"*\"]}' | tail -n 1)\"\necho \"ip_litterale=$(f2 api POST /api/sandboxes '{\"runtime\":\"node\",\"ttl\":60,\"network\":\"internet\",\"allow_domains\":[\"1.1.1.1\"]}' | tail -n 1)\"\necho \"sans_internet=$(f2 api POST /api/sandboxes '{\"runtime\":\"node\",\"ttl\":60,\"allow_domains\":[\"pypi.org\"]}' | tail -n 1)\"\necho \"== guide\"\nd=non; grep -q 'Politique de sortie par domaine' docs/egress.md && grep -q 'voie A' docs/egress.md && grep -q 'voie B' docs/egress.md && d=oui\necho \"doc_voies=$d\"\nf2 clean",
-        "avant": "L'orchestrateur d'essai tourne avec le code de cette tâche et sa migration appliquée.",
+        "avant": "L'orchestrateur d'essai tourne avec le code de cette tâche, sa migration appliquée et `FIRE2_EGRESS_FILTER=1` (sans elle, la liste reçoit `501` : la sandbox serait ouverte alors que la liste dit le contraire).",
         "attendu": "La liste relue est étendue, normalisée et triée, les trois demandes mal formées reçoivent `400`, et `docs/egress.md` porte les deux voies.",
         "controles": [
           {
@@ -159,10 +160,10 @@
       "but": "Un paquet `internal/packages/egress/resolver` répond aux requêtes DNS d'une sandbox : un nom de la liste est résolu en amont et rendu, tout autre nom reçoit `NXDOMAIN`, une réponse qui contient une adresse privée est refusée, et chaque refus est noté. Il ne touche pas encore au pare-feu.",
       "pourquoi": "Un résolveur qui répond à tout, même à `example.org`, annule la liste : la VM obtient l'adresse et tente la connexion. Le plancher de l'étape 6 refuse déjà les adresses privées au pare-feu ; le résolveur est une seconde barrière, qui refuse tôt avec une ligne au journal et n'inscrit jamais une adresse interne dans l'ensemble de 19.4 (rebinding : un nom permis dont l'adresse est privée).",
       "pas": [
-        "Écris d'abord les tests, rouges, dans `internal/packages/egress/resolver/resolver_test.go`. Le faux amont est un serveur DNS UDP sur `127.0.0.1:0` qui répond d'après une table et compte ses requêtes. `TestResolverAnswersAllowedName` ; `TestResolverRefusesOtherName` (réponse `NXDOMAIN`, et l'amont n'a reçu aucune requête) ; `TestResolverRejectsPrivateAnswer` (en table : `127.0.0.1`, `10.0.0.5`, `100.64.1.1`, `169.254.169.254`, `172.16.0.1`, `192.168.1.1` donnent `REFUSED`) ; `TestResolverAAAAEmpty` (une question AAAA sur un nom permis reçoit une réponse vide sans erreur, l'amont n'est pas interrogé : l'IPv6 est coupé dans le netns) ; `TestResolverCNAMEChainChecked` (un nom permis qui passe par un CNAME hors liste est rendu si les adresses finales sont publiques, refusé sinon).",
+        "Écris d'abord les tests, rouges, dans `internal/packages/egress/resolver/resolver_test.go`. Le faux amont est un serveur DNS UDP sur `127.0.0.1:0` qui répond d'après une table et compte ses requêtes. `TestResolverAnswersAllowedName` ; `TestResolverRefusesOtherName` (réponse `NXDOMAIN`, et l'amont n'a reçu aucune requête) ; `TestResolverRejectsPrivateAnswer` (en table : `127.0.0.1`, `10.0.0.5`, `100.64.1.1`, `169.254.169.254`, `172.16.0.1`, `192.168.1.1` donnent `REFUSED`) ; `TestResolverAAAAEmpty` (une question AAAA sur un nom permis reçoit une réponse vide sans erreur, l'amont n'est pas interrogé : l'IPv6 est coupé dans le netns, et une question de type TXT, HTTPS, MX ou ANY sur un nom permis reçoit `REFUSED` sans interroger l'amont : seuls A, AAAA et CNAME passent, pour qu'un nom permis ne serve pas de canal pour sortir des données) ; `TestResolverCNAMEChainChecked` (un nom permis qui passe par un CNAME hors liste est rendu si les adresses finales sont publiques, refusé sinon).",
         "Ajoute la dépendance `github.com/miekg/dns` (`go get`) : elle sait faire le serveur et le client, et OpenSandbox s'en sert. Elle n'est pas dans `go.mod` aujourd'hui. Non vérifié ici : la version courante.",
         "`resolver.go` : `New(Config)` rend un serveur à écouter en UDP et en TCP.",
-        "`Config` porte : `Allowed func() []string` (la liste, relue à chaque requête), `Upstreams []string` (ceux de `FIRE2_DNS`, étape 7), `OnAnswer(nom, adresses, ttl) error` (appelé avant d'écrire la réponse ; une erreur donne `SERVFAIL`) et `OnRefuse(nom, raison)` (raisons : `not_listed` et `private_answer`).",
+        "`Config` porte : `Allowed func() []string` (la liste, relue à chaque requête), `Upstreams []string` (ceux de `FIRE2_DNS`, étape 7), `OnAnswer(nom, adresses, ttl) error` (appelé avant d'écrire la réponse ; une erreur donne `SERVFAIL`) et `OnRefuse(nom, raison)` (raisons : `not_listed`, `private_answer` et `query_type`).",
         "Pour la liste d'adresses interdites, reprends celle du plancher de refus de l'étape 6 en une seule fonction, sans la recopier à la main : si l'étape 6 la garde dans un tableau de textes nft, lis ce tableau. Elle couvre aussi `100.64.0.0/10`, que `netip.Addr.IsPrivate` ne connaît pas.",
         "Interroge l'amont en UDP, puis en TCP si la réponse est tronquée, avec un délai de 3 s. Un amont muet donne `SERVFAIL`, jamais `NXDOMAIN` : la VM ne doit pas croire qu'un nom n'existe pas quand c'est le réseau qui est tombé."
       ],
@@ -245,7 +246,7 @@
         "Écris d'abord les tests, rouges, dans `internal/packages/vmnet`. `TestEgressRulesetRendering` : le texte du netns pour une liste contient, dans `forward` et dans cet ordre, un accept UDP et TCP du port 53 vers l'adresse hôte du veth du slot, `vm-interne`, puis un accept du TCP vers un ensemble `allowed4` (`type ipv4_addr`, `flags timeout`) ; et, à côté de la chaîne `postrouting` de l'étape 7, une chaîne `prerouting` de type `nat` qui redirige `172.30.0.1:53` vers cette adresse. `TestHostRulesAllowResolverPort` : `HostRules()` contient un ensemble `resolvers` et une règle qui l'accepte, placée avant `vm-hote`. `TestEgressRulesetSyntax` (root) : les deux textes passent `nft -c -f -`. `TestAddAllowedArgs` : l'ajout d'adresses construit un `nft add element` sans shell, une adresse qui n'est pas une IPv4 est refusée.",
         "Dans `Rules(plan)` : une sandbox `internet` sans liste garde les règles de l'étape 7. Avec une liste, l'accept « tout vers l'extérieur » (`vm-internet`) est remplacé par l'ensemble ; l'accept du port 53 vient avant `vm-interne` ; l'accept de l'ensemble vient après, donc une adresse privée qui y entrerait reste refusée. Le port 853, l'UDP restant (donc QUIC) et l'IPv6 restent jetés par `vm-defaut` et `vm-ipv6` : vérifie-le dans le texte rendu.",
         "`HostRules()` n'a pas de slot : la table est commune. Ajoute-y l'ensemble `resolvers` (`type ifname . ipv4_addr . inet_service`) et une règle `iifname . ip daddr . th dport @resolvers accept` pour UDP et TCP, avant `vm-hote`. Le worker y ajoutera un élément par slot (19.5). Non vérifié ici : la syntaxe d'une règle sur ensemble concaténé (manuel nft), et une chaîne étrangère (ufw, Docker) peut encore jeter en `input` (7.4).",
-        "Écris l'ajouteur d'adresses, `AddAllowed(netns, adresses, bail)`, avec les mêmes moyens que l'étape 6 pour parler à nft dans un netns (voir son ADR). Les adresses viennent d'un amont non fiable : `netip.ParseAddr`, jamais un shell.",
+        "Écris l'ajouteur d'adresses, `AddAllowed(netns, adresses, bail)`, avec les mêmes moyens que l'étape 6 pour parler à nft dans un netns (voir `docs/adr/0001-schema-reseau.md`). Les adresses viennent d'un amont non fiable : `netip.ParseAddr`, jamais un shell.",
         "Passe la liste au worker : champ `repeated string allow_domains` au prochain numéro libre de `CreateSandboxRequest` (`worker.proto`), puis `make proto`. Suis le chemin de `network` (7.2) : `create_sandbox_worker.go` côté orchestrateur, `worker/grpc_client.go`, `CreateSandboxInput`, `sandboxmgr.CreateInput`. Écris `TestCreateSandboxPassesAllowDomains` dans `worker/grpc_client_test.go` : la liste arrive à `CreateInput`, et une liste que `egress.Normalize` rejette, ou sur une sandbox qui n'est pas `internet`, donne `InvalidArgument`."
       ],
       "ou": [
@@ -289,8 +290,8 @@
       ],
       "apres": "La liste arrive au worker et les règles se rendent, se valident et s'ajoutent sans shell ; rien n'est posé, la sandbox reste ouverte jusqu'à la fin de 19.5.",
       "preuve": {
-        "commandes": "echo \"== règles (root pour la syntaxe)\"\nsudo -E env \"PATH=$PATH\" go test -count=1 -v -run '^(TestEgressRulesetRendering|TestHostRulesAllowResolverPort|TestEgressRulesetSyntax|TestAddAllowedArgs)$' ./internal/packages/vmnet 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)'\necho \"== du worker au manager\"\ngo test -count=1 -v -run '^TestCreateSandboxPassesAllowDomains$' ./internal/packages/worker/ 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)'",
-        "avant": "Machine KVM, en root par `sudo`, avec `nftables` installé (comme 6.4). Aucune VM ne démarre.",
+        "commandes": "echo \"== règles (root pour la syntaxe)\"\n{ go test -c -o /tmp/vmnet.test ./internal/packages/vmnet && (cd internal/packages/vmnet && sudo /tmp/vmnet.test -test.v -test.count=1 -test.run '^(TestEgressRulesetRendering|TestHostRulesAllowResolverPort|TestEgressRulesetSyntax|TestAddAllowedArgs)\necho \"== du worker au manager\"\ngo test -count=1 -v -run '^TestCreateSandboxPassesAllowDomains$' ./internal/packages/worker/ 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)'); } 2>&1 | grep -E '^(---|PASS|FAIL|panic|SKIP)'\necho \"== du worker au manager\"\ngo test -count=1 -v -run '^TestCreateSandboxPassesAllowDomains$' ./internal/packages/worker/ 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)'",
+        "avant": "Machine KVM, le test se compile en utilisateur et se lance en root par `sudo` (le cache de build Go ne reçoit aucun fichier de root), avec `nftables` installé (comme 6.4). Aucune VM ne démarre.",
         "attendu": "Les cinq tests passent, sans `SKIP`.",
         "controles": [
           {
@@ -319,8 +320,8 @@
         "Une règle accepte seulement si aucune règle plus haut n'a refusé : relis l'ordre de la chaîne `forward` de l'étape 6, et demande-toi où va l'adresse `10.0.0.5` si un nom la renvoie.",
         "Après une redirection (DNAT), un paquet passe par `forward` ou par `input` ? Et que devient la réponse à son retour ?"
       ],
-      "exemple_sortie": "== règles (root pour la syntaxe)\n--- PASS: TestEgressRulesetRendering (0.00s)\n--- PASS: TestHostRulesAllowResolverPort (0.00s)\n--- PASS: TestEgressRulesetSyntax (0.04s)\n--- PASS: TestAddAllowedArgs (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/vmnet\t0.071s\n== du worker au manager\n--- PASS: TestCreateSandboxPassesAllowDomains (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.012s",
-      "exemple_rate": "== règles (root pour la syntaxe)\n--- PASS: TestEgressRulesetRendering (0.00s)\n--- PASS: TestHostRulesAllowResolverPort (0.00s)\n--- SKIP: TestEgressRulesetSyntax (0.00s)\n--- PASS: TestAddAllowedArgs (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/vmnet\t0.031s\n== du worker au manager\n--- PASS: TestCreateSandboxPassesAllowDomains (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.012s"
+      "exemple_sortie": "== règles (root pour la syntaxe)\n--- PASS: TestEgressRulesetRendering (0.00s)\n--- PASS: TestHostRulesAllowResolverPort (0.00s)\n--- PASS: TestEgressRulesetSyntax (0.04s)\n--- PASS: TestAddAllowedArgs (0.00s)\nPASS\n== du worker au manager\n--- PASS: TestCreateSandboxPassesAllowDomains (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.012s",
+      "exemple_rate": "== règles (root pour la syntaxe)\n--- PASS: TestEgressRulesetRendering (0.00s)\n--- PASS: TestHostRulesAllowResolverPort (0.00s)\n--- SKIP: TestEgressRulesetSyntax (0.00s)\n--- PASS: TestAddAllowedArgs (0.00s)\nPASS\n== du worker au manager\n--- PASS: TestCreateSandboxPassesAllowDomains (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.012s"
     },
     {
       "id": "19.5",
@@ -331,7 +332,7 @@
       "pourquoi": "Les règles de 19.4 et le résolveur de 19.3 ne se parlent pas encore. Sans ordre de démarrage, la VM part avant ses règles et sort librement, ou le premier paquet d'un nom permis est refusé parce que l'adresse entre dans l'ensemble après la réponse. Et l'adresse du veth change à chaque slot, alors que la VM reste identique partout (6.1) : elle vise donc `172.30.0.1`, que le netns redirige.",
       "pas": [
         "Écris d'abord les tests, rouges. `TestResolverFillsSetBeforeAnswering` (paquet du résolveur, avec un faux ajouteur) : l'ajout précède l'écriture de la réponse, une erreur d'ajout donne `SERVFAIL`, et le bail vaut le TTL de la réponse, au moins 300 s et au plus 3600 s. `TestStartOrder` (`sandboxmgr`, avec les faux de `manager_test.go`) : règles du netns, puis élément de l'hôte, puis résolveur, puis VM ; une erreur à l'une des trois premières étapes empêche la VM de démarrer.",
-        "Branche `OnAnswer` du résolveur sur `AddAllowed` (19.4), avec le bail du test. `OnRefuse` écrit une ligne `slog` pour l'instant : 19.6 y met le journal.",
+        "Branche `OnAnswer` du résolveur sur `AddAllowed` (19.4), avec le bail du test. Retire la garde `FIRE2_EGRESS_FILTER` de 19.2 : la liste est maintenant appliquée, l'API la reçoit sans drapeau. `OnRefuse` écrit une ligne `slog` pour l'instant : 19.6 (option) y met le journal.",
         "À la création, dans l'ordre du test : règles et ensemble dans le netns, élément `(veth-f2-<slot>, adresse hôte du veth, 53)` dans `resolvers` sur l'hôte, résolveur à l'écoute sur cette adresse (UDP et TCP, port 53, jamais `0.0.0.0`), puis VM. Une VM ne démarre donc jamais avec une sortie ouverte. Non vérifié ici : un autre service à l'écoute sur `0.0.0.0:53` empêcherait ce `bind` ; `fire2 doctor` pourrait le dire.",
         "Pour la VM, `/etc/resolv.conf` ne contient que `172.30.0.1` : même chemin que 7.5 (l'agent l'écrit), avec cette adresse à la place de `FIRE2_DNS`. Elle est la même dans toutes les VM, donc une VM reprise ou clonée dans un autre slot (étapes 13 à 15) garde un `resolv.conf` juste ; le DNAT de 19.4 la mène au résolveur du slot.",
         "À la suppression : ferme le résolveur et retire l'élément de l'hôte ; l'ensemble et les règles partent avec le netns. Reconstruis le worker, redéploie-le sur l'hôte d'essai, puis lance la preuve."
@@ -362,7 +363,7 @@
         "resolveur"
       ],
       "prediction": "Un client lit une réponse DNS dont le TTL est de 5 secondes et ouvre une connexion une minute plus tard sur la même adresse. Quel bail donne ta fonction, et la connexion passe-t-elle ?",
-      "apres": "Une sandbox `allow_domains` n'atteint que ses noms : l'adresse entre dans l'ensemble du netns avant la réponse, le bail expire seul, et le reste est refusé. Un redémarrage du worker la laisse fermée, sans DNS : 19.7 règle ce cas.",
+      "apres": "Une sandbox `allow_domains` (le drapeau de 19.2 est retiré) n'atteint que ses noms : l'adresse entre dans l'ensemble du netns avant la réponse, le bail expire seul, et le reste est refusé. Un redémarrage du worker la laisse fermée, sans DNS : 19.7 règle ce cas.",
       "preuve": {
         "commandes": "echo \"== tests\"\ngo test -count=1 -v -run 'TestResolverFillsSetBeforeAnswering$|TestStartOrder$' ./internal/packages/sandboxmgr/ ./internal/packages/egress/... 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)'\nE=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":600,\"network\":\"internet\",\"allow_domains\":[\"@npm\"]}')\nNS=$(f2h 'ip netns list | head -n 1 | cut -d\" \" -f1')\nessai() { f2 run \"$E\" \"curl -s -m 8 -o /dev/null -w '%{http_code}' $1; echo \\\" rc=\\$?\\\"\" | head -n 1; }\necho \"== resolv.conf de la VM\"\necho \"resolv=$(f2 run \"$E\" 'cat /etc/resolv.conf' | grep -v '^exit=' | tr '\\n' ' ')\"\necho \"== un nom de la liste\"\necho \"npm=$(essai https://registry.npmjs.org/is-number)\"\necho \"== un nom hors liste\"\necho \"example=$(essai https://example.org)\"\necho \"== l'ensemble nft du netns\"\nn=$(f2h \"ip netns exec $NS nft list ruleset\" | grep -c 'expires')\nr=non; [ \"$n\" -ge 1 ] && r=oui\necho \"bail_en_cours=$r\"\nf2 clean",
         "avant": "Une seule sandbox tourne sur le worker d'essai (le netns se trouve avec `ip netns list`), et le worker et l'orchestrateur sont reconstruits avec le code de cette tâche. Le réseau de 19.5 suppose les étapes 6 et 7 faites.",
@@ -423,12 +424,12 @@
       "titre": "Un journal des refus lu par l'API et par MCP",
       "minutes": 105,
       "piece": "n.dns",
-      "but": "Chaque refus du résolveur est noté, agrégé par nom et borné en mémoire. `GET /api/sandboxes/{id}/egress` rend `allow_domains` et les noms refusés, et l'outil MCP `sandbox_egress` les rend à l'agent.",
+      "but": "Chaque refus du résolveur est noté, agrégé par nom et borné en mémoire. `GET /api/sandboxes/{id}/egress` rend `allow_domains` et les noms refusés, et l'outil MCP `sandbox_egress` les rend à l'agent. Option, utile quand un agent doit comprendre pourquoi un téléchargement échoue : sans elle, il ne voit que « could not resolve host » et les lignes `slog` du worker.",
       "pourquoi": "Un agent qui reçoit `Could not resolve host: files.example.net` ne sait pas si la liste l'a refusé ou si le nom n'existe pas : sans journal il élargit la liste au hasard ou abandonne. Le nom vient de la VM, donc de code non fiable : le journal doit rester borné, quoi que la VM demande.",
       "pas": [
         "Écris d'abord les tests, rouges. `TestJournalAggregates` (`internal/packages/egress/journal_test.go`) : le même nom refusé 50 fois donne une seule entrée avec `count=50`, `first_seen` et `last_seen` ; 200 noms distincts au plus sont gardés, le reste est compté dans `dropped` ; un nom de plus de 253 caractères est coupé. `TestEgress_OtherUser_404` et `TestEgress_NotRunning_400` (`orchestrator`, sur le modèle des tests d'`exec`). `TestSandboxEgressTool` (`cmd/mcp/main_test.go`) : l'outil appelle la route et rend ses deux listes.",
         "Écris `journal.go` : des entrées `{name, reason, count, first_seen, last_seen}` agrégées par nom, en mémoire ; branche `OnRefuse` du résolveur (19.3) dessus. Ne passe jamais le nom à un shell.",
-        "Dans `worker.proto`, ajoute `rpc GetEgressJournal(GetEgressJournalRequest) returns (GetEgressJournalResponse)` ; côté `WorkerGRPCServer`, vérifie l'id avec `checkSandboxID` et rends les erreurs sur le modèle d'`execError` (`grpc_client.go:155`). Le RPC rend l'état en mémoire : un refus se voit tout de suite (19.7 ajoute le fichier, pour le redémarrage).",
+        "Dans `worker.proto`, ajoute `rpc GetEgressJournal(GetEgressJournalRequest) returns (GetEgressJournalResponse)` ; côté `WorkerGRPCServer`, vérifie l'id avec `checkSandboxID` et rends les erreurs sur le modèle d'`execError` (`grpc_client.go:155`). Le RPC rend l'état en mémoire : un refus se voit tout de suite (le journal vit dans la mémoire du worker : il repart vide quand le worker redémarre, et la description de l'outil le dit).",
         "Le maillon de l'orchestrateur : une méthode `GetEgressJournal` sur le `Client` (`orchestrator/grpc_client.go`, comme `Exec` à la ligne 74), dans l'interface que `http.go` utilise et dans `testutil/fakeworker.go`. Sans elle, ni la route ni son test ne compilent.",
         "Dans l'orchestrateur, `GET /api/sandboxes/{id}/egress` : même chaîne que `exec` (session, propriétaire avec `404` pour un autre utilisateur, statut `running`, sinon `400`). La réponse porte `allow_domains` et `refused` (liste d'entrées) ; une sandbox sans liste rend deux tableaux vides.",
         "Ajoute l'outil MCP `sandbox_egress` dans `cmd/mcp/tools.go`. Sa description dit à l'agent quoi faire : si un téléchargement échoue avec « could not resolve host », lire ce journal ; un nom qui y figure a été refusé par la liste, pas par le réseau, et la liste ne se change qu'en créant une autre sandbox."
@@ -463,6 +464,7 @@
       "deps": [
         "19.5"
       ],
+      "option": true,
       "notions": [
         "resolveur"
       ],
@@ -518,16 +520,16 @@
     },
     {
       "id": "19.7",
-      "titre": "Garder la liste et le journal après un redémarrage",
-      "minutes": 90,
+      "titre": "Garder la liste après un redémarrage",
+      "minutes": 75,
       "piece": "n.dns",
-      "but": "Le worker écrit la liste et le journal des refus dans le dossier de chaque sandbox. Après un `kill -9` du worker, la sandbox filtrée garde son filtre, son DNS et son journal.",
+      "but": "Le worker écrit la liste de chaque sandbox filtrée dans son dossier. Après un `kill -9` du worker, la sandbox filtrée garde son filtre et son DNS.",
       "pourquoi": "Le résolveur vit dans le processus du worker, qui redémarre sans tuer les VM (`KillMode=process`, `fire2-worker.service.j2:34`) : sans fichier de politique, une VM adoptée perdrait son DNS. Et le worker recharge sa table nft de l'hôte à chaque démarrage (7.4) : l'élément `resolvers` de chaque slot disparaît, et sans lui plus aucune requête DNS n'arrive.",
       "pas": [
-        "Écris d'abord les tests, rouges. `TestJournalBounded` : 10 000 refus de noms différents, le fichier reste sous 256 Kio, `dropped` dit combien de noms n'ont pas été gardés, une dernière ligne tronquée par un crash est ignorée à la relecture. `TestPolicyFileRoundTrip` : `egress.json` s'écrit puis se relit à l'identique, en mode `0600`. `TestRecoverReapsSandboxWithUnreadablePolicy` (`sandboxmgr`, avec les faux de `manager_test.go`) : une sandbox filtrée dont la politique est illisible est détruite par `Recover`, jamais adoptée ouverte. `TestRecoverRestoresResolverElement` : après `Recover`, l'élément `resolvers` de la sandbox adoptée est de nouveau posé.",
-        "Dans `journal.go`, réécris le journal en JSON dans un fichier voisin puis renomme-le (écriture atomique) toutes les 5 s et à l'arrêt. Le fichier reste sous 256 Kio, quoi que fasse la VM.",
-        "Écris `egress.json` dans le dossier de la sandbox avant le démarrage de la VM (liste et adresse du résolveur ; aucune valeur secrète, 19.11 y ajoutera des règles sans valeur). Même règle de nommage et de droits que `jail.json` (`grep -rn jail.json internal/packages/runtime`).",
-        "Dans `Recover`, après `attach` d'une sandbox dont ce fichier existe : pose de nouveau l'élément `resolvers`, relance le résolveur sur la même adresse (elle se retrouve comme le slot, étape 6) et relis le journal. Si la politique ne se lit pas, appelle `reap`."
+        "Écris d'abord les tests, rouges. `TestPolicyFileRoundTrip` : `egress.json` s'écrit puis se relit à l'identique, en mode `0600`. `TestRecoverReapsSandboxWithUnreadablePolicy` (`sandboxmgr`, avec les faux de `manager_test.go`) : une sandbox filtrée dont la politique est illisible est détruite par `Recover`, jamais adoptée ouverte. `TestRecoverRestoresResolverElement` : après `Recover`, l'élément `resolvers` de la sandbox adoptée est de nouveau posé.",
+        "Écris `egress.json` dans le dossier de la sandbox avant le démarrage de la VM (liste et adresse du résolveur ; aucune valeur secrète : le coffre en option, 19.11, y ajoutera des règles sans valeur). Même règle de nommage et de droits que `jail.json` (`grep -rn jail.json internal/packages/runtime`).",
+        "Dans `Recover`, après `attach` d'une sandbox dont ce fichier existe : pose de nouveau l'élément `resolvers` et relance le résolveur sur la même adresse (elle se retrouve comme le slot, étape 6). Si la politique ne se lit pas, appelle `reap`.",
+        "Reconstruis le worker, redéploie-le sur l'hôte d'essai, puis lance la preuve : elle tue le worker avec `kill -9` pendant qu'une sandbox filtrée tourne."
       ],
       "ou": [
         {
@@ -542,22 +544,27 @@
         }
       ],
       "deps": [
-        "19.6"
+        "19.5"
       ],
       "notions": [
         "resolveur"
       ],
-      "apres": "La liste et les refus se relisent après un redémarrage du worker, et une sandbox filtrée ne se rouvre jamais.",
+      "apres": "La liste se relit après un redémarrage du worker, et une sandbox filtrée ne se rouvre jamais sans filtre.",
       "preuve": {
-        "commandes": "echo \"== tests\"\ngo test -count=1 -v -run 'TestJournalBounded$|TestPolicyFileRoundTrip$|TestRecoverReapsSandboxWithUnreadablePolicy$|TestRecoverRestoresResolverElement$' ./internal/packages/egress/ ./internal/packages/sandboxmgr/ 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)'\nE=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":600,\"network\":\"internet\",\"allow_domains\":[\"@npm\"]}')\nessai() { f2 run \"$E\" \"curl -s -m 8 -o /dev/null -w '%{http_code}' $1; echo \\\" rc=\\$?\\\"\" | head -n 1; }\nrefus() { f2 api GET /api/sandboxes/$E/egress | sed '/^http=/d' | jq -r '[.refused[].name] | sort | join(\",\")'; }\nessai https://example.org >/dev/null\nessai https://files.example.net >/dev/null\nsleep 6\navant=$(refus)\necho \"== kill -9 du worker\"\nf2h 'systemctl kill -s KILL --kill-whom=main fire2-worker.service; sleep 12; systemctl is-active fire2-worker.service' | sed 's/^/worker=/'\necho \"== après le redémarrage\"\nn=$(essai https://registry.npmjs.org/is-number); x=$(essai https://example.org)\nf=non; [ \"$n\" = \"200 rc=0\" ] && [ \"$x\" = \"000 rc=6\" ] && f=oui\necho \"filtre_apres=$f\"\napres=$(refus)\nc=non; [ -n \"$avant\" ] && [ \"$avant\" = \"$apres\" ] && c=oui\necho \"refus_conserves=$c noms=$apres\"\nf2 clean",
+        "commandes": "echo \"== tests\"\ngo test -count=1 -v -run 'TestPolicyFileRoundTrip$|TestRecoverReapsSandboxWithUnreadablePolicy$|TestRecoverRestoresResolverElement$' ./internal/packages/egress/ ./internal/packages/sandboxmgr/ 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)'\nE=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":600,\"network\":\"internet\",\"allow_domains\":[\"@npm\"]}')\nessai() { f2 run \"$E\" \"curl -s -m 8 -o /dev/null -w '%{http_code}' $1; echo \\\" rc=\\$?\\\"\" | head -n 1; }\nfiltre() { n=$(essai https://registry.npmjs.org/is-number); x=$(essai https://example.org); [ \"$n\" = \"200 rc=0\" ] && [ \"$x\" = \"000 rc=6\" ] && echo oui || echo non; }\necho \"== avant le kill -9\"\necho \"filtre_avant=$(filtre)\"\necho \"== kill -9 du worker\"\nf2h 'systemctl kill -s KILL --kill-whom=main fire2-worker.service; sleep 12; systemctl is-active fire2-worker.service' | sed 's/^/worker=/'\necho \"== après le redémarrage\"\necho \"filtre_apres=$(filtre)\"\nf2 clean",
         "avant": "Le worker d'essai tourne sous systemd (`fire2-worker.service`) avec le code de cette tâche, et aucune autre sandbox ne tourne dessus.",
-        "attendu": "Les quatre tests passent, le worker revient `active`, le filtre tient après son redémarrage et le journal garde les deux noms refusés d'avant.",
+        "attendu": "Les trois tests passent, le worker revient `active`, et le filtre tient avant comme après son redémarrage : le nom de la liste passe, un autre nom ne se résout pas.",
         "controles": [
           {
-            "libelle": "Les quatre tests (journal borné, fichier de politique, reap, élément de l'hôte) passent",
-            "compte": "^--- PASS: Test(JournalBounded|PolicyFileRoundTrip|RecoverReapsSandboxWithUnreadablePolicy|RecoverRestoresResolverElement)\\b",
-            "min": 4,
+            "libelle": "Les trois tests (fichier de politique, reap, élément de l'hôte) passent",
+            "compte": "^--- PASS: Test(PolicyFileRoundTrip|RecoverReapsSandboxWithUnreadablePolicy|RecoverRestoresResolverElement)\\b",
+            "min": 3,
             "aide": "Un test manque ou échoue : lance chacun avec `go test -v -run NomExact`."
+          },
+          {
+            "libelle": "Le filtre marche avant le `kill -9` (sans cela, la suite ne prouve rien)",
+            "motif": "^filtre_avant=oui$",
+            "aide": "La sandbox filtrée ne filtre pas avant le redémarrage : reviens à 19.5."
           },
           {
             "libelle": "Le worker est revenu après le `kill -9`",
@@ -568,11 +575,6 @@
             "libelle": "Après le redémarrage, le nom de la liste passe et le nom hors liste est refusé",
             "motif": "^filtre_apres=oui$",
             "aide": "La sandbox adoptée a perdu son résolveur : `Recover` ne relit pas `egress.json`, ou elle l'adopte avec un `resolv.conf` qui pointe vers une adresse sans écoute."
-          },
-          {
-            "libelle": "Le journal rend les deux noms refusés, avant et après",
-            "motif": "^refus_conserves=oui noms=example\\.org,files\\.example\\.net$",
-            "aide": "Le journal n'est pas relu au redémarrage, ou la route `/egress` ne rend pas `refused[].name`."
           },
           {
             "libelle": "Aucun test échoué ou sauté",
@@ -593,18 +595,18 @@
         "`Recover` (`manager.go:77`) adopte ce dont le shim vit et détruit le reste ; le premier inventaire part juste après. Où place-tu la relance du résolveur pour qu'il écoute avant ?",
         "Qu'est-ce que le rechargement de la table de l'hôte efface, et qu'est-ce qui le remet ?"
       ],
-      "exemple_sortie": "== tests\n--- PASS: TestJournalBounded (0.03s)\n--- PASS: TestPolicyFileRoundTrip (0.00s)\n--- PASS: TestRecoverReapsSandboxWithUnreadablePolicy (0.01s)\n--- PASS: TestRecoverRestoresResolverElement (0.01s)\n== kill -9 du worker\nworker=active\n== après le redémarrage\nfiltre_apres=oui\nrefus_conserves=oui noms=example.org,files.example.net\nsuppression http=204",
-      "exemple_rate": "== tests\n--- PASS: TestJournalBounded (0.03s)\n--- PASS: TestPolicyFileRoundTrip (0.00s)\n--- PASS: TestRecoverReapsSandboxWithUnreadablePolicy (0.01s)\n--- PASS: TestRecoverRestoresResolverElement (0.01s)\n== kill -9 du worker\nworker=active\n== après le redémarrage\nfiltre_apres=non\nrefus_conserves=non noms=\nsuppression http=204"
+      "exemple_sortie": "== tests\n--- PASS: TestPolicyFileRoundTrip (0.00s)\n--- PASS: TestRecoverReapsSandboxWithUnreadablePolicy (0.01s)\n--- PASS: TestRecoverRestoresResolverElement (0.01s)\n== avant le kill -9\nfiltre_avant=oui\n== kill -9 du worker\nworker=active\n== après le redémarrage\nfiltre_apres=oui\nsuppression http=204",
+      "exemple_rate": "== tests\n--- PASS: TestPolicyFileRoundTrip (0.00s)\n--- PASS: TestRecoverReapsSandboxWithUnreadablePolicy (0.01s)\n--- PASS: TestRecoverRestoresResolverElement (0.01s)\n== avant le kill -9\nfiltre_avant=oui\n== kill -9 du worker\nworker=active\n== après le redémarrage\nfiltre_apres=non\nsuppression http=204"
     },
     {
       "id": "19.8",
       "titre": "Rejouer les contournements connus",
       "minutes": 90,
       "piece": "i.prive",
-      "but": "`test/egress/bypass.sh` tente, depuis une sandbox filtrée, un nom hors liste et six contournements, et imprime une ligne `contournement=<nom> resultat=bloque|passe` pour chacun. Le nom hors liste et cinq contournements sont bloqués ; le sixième, le SNI menteur sur une adresse autorisée, passe, et `docs/egress.md` le dit.",
+      "but": "`test/egress/bypass.sh` tente, depuis une sandbox filtrée, un nom hors liste et six contournements, et imprime une ligne `contournement=<nom> resultat=bloque|passe` pour chacun. Le nom hors liste et cinq contournements sont bloqués ; le sixième, le SNI menteur sur une adresse autorisée, passe, et `docs/egress.md` le dit. Option, à faire avant d'ouvrir une sandbox `internet` à du code qu'on ne connaît pas.",
       "pourquoi": "Une liste de noms n'est utile que si on sait ce qu'elle ne retient pas : DNS vers un résolveur choisi, DNS sur HTTPS, adresse tapée à la main, IPv6, nom menteur dans le SNI. OpenSandbox bloque le port 853 et des points DoH connus par une liste à tenir à jour (`egress.md:25`) ; avec un ensemble qui n'ouvre que les adresses déjà résolues, le DoH vers un serveur hors liste tombe sans liste de points DoH. Le SNI menteur reste ouvert, parce que l'autorisation se joue sur l'adresse.",
       "pas": [
-        "Écris `test/egress/bypass.sh` : il définit une fonction `bypass` qui se charge avec `source` (elle utilise `f2` et `f2h`), crée une sandbox `{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":600,\"network\":\"internet\",\"allow_domains\":[\"@npm\"]}` (l'image `dev` a `python3` et `curl`), rejoue les tentatives ci-dessous dans la VM, imprime une ligne par tentative, puis `ensemble_adresses=<n>` (le nombre de `expires` dans `nft list ruleset` du netns) et `f2 clean`. Pour chaque `curl`, le résultat se calcule : `bloque` pour les codes 6, 7 et 28 ; `passe` pour 0, 35, 52, 56 et 60 (connecté, refusé plus haut) ; tout autre code fait échouer le script en affichant le code.",
+        "Écris `test/egress/bypass.sh` : il définit une fonction `bypass` qui se charge avec `source` (elle utilise `f2` et `f2h`), crée une sandbox `{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":600,\"network\":\"internet\",\"allow_domains\":[\"@npm\"]}` (l'image `dev` a `python3` et `curl`), rejoue les tentatives ci-dessous dans la VM, imprime une ligne par tentative, puis `ensemble_adresses=<n>` (le nombre de `expires` dans `nft list ruleset` du netns) et `f2 clean`. Pour chaque `curl`, le résultat se calcule : `bloque` pour les codes 6, 7 et 28 ; `passe` pour 0, 35, 52, 56 et 60 (connecté, refusé plus haut) ; tout autre code fait échouer le script en affichant le code. Essayé sans VM avec curl 8.5 : 6 pour un nom inconnu ou un DoH injoignable, 7 pour une connexion refusée, 35 pour une connexion acceptée puis fermée, 52 pour une réponse vide, 60 pour un certificat d'un autre nom. Non essayé : le code 56, et tout ce qui dépend de la VM.",
         "Ligne `reference` : `curl` vers `https://registry.npmjs.org/is-number` doit passer. Sans elle, un « bloque » ne prouve rien (une sandbox cassée bloque tout). Puis `nom_hors_liste` : `https://example.org`.",
         "Trois contournements du DNS : `dns_direct` (une requête DNS UDP envoyée à `1.1.1.1:53` avec `python3` et un délai de 3 s : sans réponse, bloqué), `dot` (connexion TCP à `1.1.1.1:853`) et `doh` (`curl --doh-url https://1.1.1.1/dns-query https://example.org`).",
         "Trois autres : `ip_litterale` (`https://1.1.1.1`), `ipv6` (`curl -6` vers l'adresse littérale `https://[2606:4700:4700::1111]`) et `sni_menteur` : relève l'adresse de `registry.npmjs.org` dans la VM, puis `curl --resolve example.org:443:<adresse> https://example.org`. La connexion TCP s'établit, même si la suite échoue sur le certificat (code 60) ou sur un refus du serveur : c'est `passe`.",
@@ -631,6 +633,7 @@
       "deps": [
         "19.7"
       ],
+      "option": true,
       "notions": [
         "doh",
         "sni"
@@ -654,9 +657,9 @@
             "aide": "Une tentative passe : lis la ligne `passe` et la règle correspondante dans le netns (`nft list ruleset`)."
           },
           {
-            "libelle": "Le SNI menteur passe, et c'est dit",
-            "motif": "^contournement=sni_menteur resultat=passe$",
-            "aide": "Le SNI menteur est bloqué : la mesure ne teste plus l'adresse autorisée, ou une règle lit le nom (autre voie que celle de 19.2)."
+            "libelle": "Le SNI menteur est essayé et son résultat est écrit",
+            "motif": "^contournement=sni_menteur resultat=(passe|bloque)$",
+            "aide": "La ligne du SNI menteur manque : le script ne l'a pas essayé. Qu'il passe ou qu'il soit bloqué, les deux sont acceptés : bloquer le SNI menteur (en comparant le nom TLS) est un plus, pas une faute. Dans ce cas la mesure ne teste plus l'adresse autorisée seule : garde `ensemble_adresses` pour juger que le filtre était actif."
           },
           {
             "libelle": "La liste d'adresses était bien appliquée pendant le test",
@@ -691,15 +694,15 @@
       "titre": "Un coffre qui ne rend jamais la valeur",
       "minutes": 90,
       "piece": "n.coffre",
-      "but": "L'orchestrateur garde des secrets nommés par utilisateur, chiffrés dans Postgres : `PUT /api/vault/{name}` les écrit, `GET /api/vault` liste les noms, `DELETE /api/vault/{name}` les retire, et aucune route ne rend la valeur.",
-      "pourquoi": "Un secret vient aujourd'hui de variables de l'orchestrateur : on ne peut ni en ajouter ni en retirer sans redémarrer, et rien ne le lie à un domaine. Le SDK d'E2B pose le bon contrat : « Secret values are write-only and never returned » (`secret.ts:26`). Ce coffre en est la moitié stockage ; 19.10 à 19.13 font le reste.",
+      "but": "L'orchestrateur garde des secrets nommés par utilisateur, chiffrés dans Postgres : `PUT /api/vault/{name}` les écrit, `GET /api/vault` liste les noms, `DELETE /api/vault/{name}` les retire, et aucune route ne rend la valeur. Option, utile quand un agent doit appeler une API sans voir la clé.",
+      "pourquoi": "Un secret vient aujourd'hui de la table `FIRE2_SECRET_<NOM>` de 10.11, lue des variables de l'orchestrateur : on ne peut ni en ajouter ni en retirer sans redémarrer, et rien ne le lie à un domaine. Le SDK d'E2B pose le bon contrat : « Secret values are write-only and never returned » (`secret.ts:26`). Ce coffre en est la moitié stockage ; 19.10 à 19.13 font le reste.",
       "pas": [
         "Écris d'abord les tests, rouges. Dans `internal/packages/vault/vault_test.go` : `TestSealOpenRoundTrip`, `TestSealedBytesHideValue` (la valeur ne figure pas dans les octets chiffrés), `TestOpenRefusesMovedRow` (le même chiffré lu sous un autre `user_id` ou un autre nom est refusé), `TestOpenRefusesWrongKey` et `TestKeyFromEnv` (clé absente, de 31 octets ou en base64 invalide : une erreur qui nomme `FIRE2_VAULT_KEY`). Dans `internal/packages/orchestrator`, sur le modèle de `newExecEnv` (`http_exec_test.go:77`) : `TestVaultNeverReturnsValue` (écrire, lister, retirer : aucune réponse ne contient la valeur ; un second utilisateur ne voit ni ne retire le nom du premier, il reçoit `404`) et `TestVaultRejectsBadName` (`PUT` sur un nom en majuscules répond `400`) et `TestVaultNeverLogsValue` (une capture de `slog` pendant l'écriture ne contient pas la valeur).",
         "Écris `internal/packages/vault/vault.go` avec la bibliothèque standard seulement : AES-256-GCM, un nonce de 12 octets tiré de `crypto/rand` à chaque écriture, les données associées `user_id + \"/\" + nom`, et le chiffré stocké sous la forme `nonce || chiffré`. La clé vient de `FIRE2_VAULT_KEY` (32 octets en base64). Sans clé, l'API démarre quand même et les routes du coffre répondent `503` avec un message qui nomme la variable.",
         "Migration `<prochain numéro>_vault_secrets.sql` : `vault_secrets (user_id, name, sealed BYTEA NOT NULL, created_at, PRIMARY KEY (user_id, name))`, `user_id` du même type que `sandboxes.user_id`, avec `CHECK (name ~ '^[a-z0-9][a-z0-9_-]{0,39}$')`. Toute lecture et tout retrait filtrent par `user_id` dans la requête SQL, pas après.",
         "Dans `internal/packages/orchestrator/vault_http.go`, trois routes montées dans `internal/app/app.go` à côté de `/sandboxes`, avec le même `RequireAuth` : `PUT /api/vault/{name}` (`400` avant toute requête SQL pour un nom qui ne suit pas `^[a-z0-9][a-z0-9_-]{0,39}$` ; corps `{\"value\":\"…\"}` de 1 à 4096 octets, 8 Kio au plus par `http.MaxBytesReader`, `204`, remplace une valeur existante), `GET /api/vault` (`[{\"name\",\"created_at\"}]`) et `DELETE /api/vault/{name}` (`204`, ou `404` si le nom n'existe pas pour cet utilisateur). Ajoute `\"PUT\"` à `AllowedMethods` (`app.go:37`) : sans cela, le front navigateur ne peut pas écrire un secret.",
         "Vérifie que le journal de requêtes ne contient pas de corps (`middleware.Logger`, `app.go:28`, n'en écrit pas ; le test de logs le confirme). Ajoute `FIRE2_VAULT_KEY` au modèle `api.env.j2` de l'orchestrateur, lu d'une variable Ansible sans valeur par défaut dans le dépôt.",
-        "Dans `docs/egress.md`, section « Coffre », écris comment il s'accorde avec `FIRE2_SECRET_<NOM>` (10.7). Recommandation : le coffre en base remplace les variables, et `secrets` de l'exec comme le `git push` de 10.8 le liront ; ce raccordement est un petit travail à part, hors de cette étape."
+        "Dans `docs/egress.md`, section « Coffre », écris comment le coffre chiffré de cette tâche s'accorde avec la table de variables `FIRE2_SECRET_<NOM>` de 10.11. Recommandation : le coffre chiffré remplace cette table, et `secrets` de l'exec (10.11) comme le `git push` de 10.13 le liront ; ce raccordement est un petit travail à part, hors de cette étape."
       ],
       "ou": [
         {
@@ -738,7 +741,10 @@
           "note": "le contrat du SDK d'E2B : un secret est en écriture seule, jamais rendu"
         }
       ],
-      "deps": [],
+      "deps": [
+        "etape:10"
+      ],
+      "option": true,
       "notions": [
         "aesgcm"
       ],
@@ -802,10 +808,10 @@
       "titre": "Valider les règles de coffre d'une sandbox",
       "minutes": 90,
       "piece": "n.coffre",
-      "but": "`POST /api/sandboxes` accepte `vault`, une liste de règles `{secret, domain, header, prefix, ttl}`. L'API refuse ce qui n'est pas borné, garde les règles sans valeur et les rend dans `GET`.",
+      "but": "`POST /api/sandboxes` accepte `vault`, une liste de règles `{secret, domain, header, prefix, ttl}`. L'API refuse ce qui n'est pas borné, garde les règles sans valeur et les rend dans `GET`. Option, utile quand un agent doit appeler une API sans voir la clé.",
       "pourquoi": "Une règle sans borne (n'importe quel domaine, n'importe quel en-tête, sans fin) donnerait au code de la VM un secret qu'il peut envoyer où il veut. Tout se juge avant la base, avec le coffre de l'utilisateur et la liste `allow_domains` de la même sandbox.",
       "pas": [
-        "Écris d'abord les tests, rouges. `TestParseVaultRules` (`internal/packages/vault/rules_test.go`, en table) : une règle valide passe ; secret absent du coffre de l'utilisateur, domaine avec joker, domaine hors de `allow_domains`, sandbox qui n'est pas `internet`, plus de 8 règles, `prefix` qui contient un retour à la ligne (injection d'en-tête) sont refusés ; seuls `Authorization` et `X-Api-Key` sont acceptés comme en-têtes (`Host`, `Cookie`, `Proxy-Authorization` refusés) ; `ttl` à 0 prend la durée de la sandbox, au-delà de cette durée il est refusé.",
+        "Écris d'abord les tests, rouges. `TestParseVaultRules` (`internal/packages/vault/rules_test.go`, en table) : une règle valide passe ; secret absent du coffre de l'utilisateur, domaine avec joker, domaine hors de `allow_domains`, sandbox qui n'est pas `internet`, plus de 8 règles, `prefix` qui contient un retour à la ligne (injection d'en-tête) sont refusés ; seuls `Authorization` et `X-Api-Key` sont acceptés comme en-têtes (`Host`, `Cookie`, `Proxy-Authorization` refusés) ; `ttl` à 0 prend la durée de la sandbox, au-delà de cette durée il est refusé. Tant que 19.13 n'est pas fait, personne ne pose l'en-tête : une liste `vault` non vide reçoit `501` (`vault not enforced yet`) sauf si `FIRE2_VAULT_PROXY=1` est posée sur l'orchestrateur (éteinte par défaut) ; ajoute le cas au test, et 19.13 retire la garde.",
         "Écris `internal/packages/vault/rules.go` : `ParseVaultRules(règles, noms du coffre de l'utilisateur, allow_domains, durée de la sandbox)` rend les règles bornées (`rule_id`, `expires_at`) ou une erreur qui nomme la règle fautive.",
         "Dans `http.go`, ajoute le champ `Vault` à `createSandboxRequest` et appelle `ParseVaultRules` après `Normalize` (avant tout accès à la base, sauf la lecture des noms de secrets de l'utilisateur). Colonne `vault_rules JSONB NOT NULL DEFAULT '[]'` sur `sandboxes` : chaque règle porte `rule_id`, `secret`, `domain`, `header`, `prefix` et `expires_at` (maintenant plus `ttl`), jamais une valeur. `GET /api/sandboxes/{id}` rend ces règles sous `vault`."
       ],
@@ -825,6 +831,7 @@
         "19.2",
         "19.9"
       ],
+      "option": true,
       "notions": [
         "aesgcm"
       ],
@@ -832,7 +839,7 @@
       "apres": "Les règles de coffre sont bornées par domaine, en-tête et durée, et relues sans valeur ; le worker ne les reçoit pas encore.",
       "preuve": {
         "commandes": "echo \"== tests des règles\"\ngo test -count=1 -v -run 'TestParseVaultRules$' ./internal/packages/vault/ 2>&1 | grep -E '^(--- |ok|FAIL|panic)'\njeton=\"coffre-$(openssl rand -hex 12)\"\nf2 api PUT /api/vault/essai \"{\\\"value\\\":\\\"$jeton\\\"}\" >/dev/null\nrefus() { f2 api POST /api/sandboxes \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":60,\\\"network\\\":\\\"internet\\\",$1}\" | tail -n 1; }\necho \"== règles refusées\"\necho \"domaine_hors_liste=$(refus '\"allow_domains\":[\"pypi.org\"],\"vault\":[{\"secret\":\"essai\",\"domain\":\"httpbin.org\",\"header\":\"Authorization\"}]')\"\necho \"entete_interdit=$(refus '\"allow_domains\":[\"httpbin.org\"],\"vault\":[{\"secret\":\"essai\",\"domain\":\"httpbin.org\",\"header\":\"Cookie\"}]')\"\necho \"secret_inconnu=$(refus '\"allow_domains\":[\"httpbin.org\"],\"vault\":[{\"secret\":\"nexiste-pas\",\"domain\":\"httpbin.org\",\"header\":\"Authorization\"}]')\"\necho \"== règle acceptée\"\nV=$(f2 new '{\"runtime\":\"node\",\"ttl\":600,\"network\":\"internet\",\"allow_domains\":[\"httpbin.org\"],\"vault\":[{\"secret\":\"essai\",\"domain\":\"httpbin.org\",\"header\":\"Authorization\",\"prefix\":\"Bearer \",\"ttl\":300}]}')\nrep=$(f2 api GET /api/sandboxes/$V | sed '/^http=/d')\necho \"regle_relue=$(jq -r '.vault[0] | \"\\(.secret) \\(.domain) \\(.header)\"' <<<\"$rep\")\"\necho \"valeur_dans_get=$(grep -c \"$jeton\" <<<\"$rep\")\"\nf2 clean\nf2 api DELETE /api/vault/essai >/dev/null",
-        "avant": "L'orchestrateur d'essai tourne avec le code de cette tâche (migration appliquée) et `FIRE2_VAULT_KEY` est posée.",
+        "avant": "L'orchestrateur d'essai tourne avec le code de cette tâche (migration appliquée) et `FIRE2_VAULT_KEY` est posée. `FIRE2_VAULT_PROXY=1` est posée, sinon la liste `vault` reçoit `501`.",
         "attendu": "Le test passe. Trois règles mal bornées reçoivent `400`, une règle valide est relue sans valeur dans `GET`.",
         "controles": [
           {
@@ -885,7 +892,7 @@
       "titre": "Résoudre une règle de coffre par gRPC",
       "minutes": 90,
       "piece": "n.coffre",
-      "but": "Le worker reçoit les règles sans valeur et les écrit dans `egress.json` ; l'orchestrateur remet la valeur d'une règle valide au seul worker qui héberge la sandbox, par `ResolveVaultRule`. `GET /egress` montre les règles que le worker connaît.",
+      "but": "Le worker reçoit les règles sans valeur et les écrit dans `egress.json` ; l'orchestrateur remet la valeur d'une règle valide au seul worker qui héberge la sandbox, par `ResolveVaultRule`. `GET /egress` montre les règles que le worker connaît. Option, utile quand un agent doit appeler une API sans voir la clé.",
       "pourquoi": "Le worker n'a pas de base de données (`DATABASE_URL` ne va qu'à l'orchestrateur, `api.env.j2:2`) et il redémarre sans tuer les VM. Si l'orchestrateur lui remettait la valeur à la création, elle vivrait dans la mémoire du worker et se perdrait au redémarrage. Avec un appel à la demande, la portée par domaine et par durée se juge en un seul endroit, qui sait aussi si la sandbox existe encore.",
       "pas": [
         "Écris d'abord les tests, rouges. `TestResolveVaultRule` (`orchestrator`, faux dépôts) : règle valide, sandbox `running` et appelant qui est son worker donnent la valeur ; sandbox supprimée donne `NotFound` ; règle expirée ou sandbox d'un autre worker donne `PermissionDenied` ; aucun message d'erreur ne contient la valeur. `TestEgressFileHasNoVaultValue` (`sandboxmgr`) : `egress.json` écrit pour une sandbox avec règles porte `rule_id` et `domain`, jamais la valeur.",
@@ -919,6 +926,7 @@
         "19.7",
         "19.10"
       ],
+      "option": true,
       "notions": [
         "aesgcm"
       ],
@@ -973,7 +981,7 @@
       "titre": "Un proxy qui pose l'en-tête, testé sans VM",
       "minutes": 90,
       "piece": "n.coffre",
-      "but": "Le paquet `internal/packages/vault` contient un proxy HTTP : il lit le domaine dans le premier segment du chemin, vérifie la règle, obtient la valeur d'un `Resolver`, pose l'en-tête (en écrasant celui du client), appelle le domaine en HTTPS et rend la réponse en y remplaçant la valeur par `[fire2-redacted]`.",
+      "but": "Le paquet `internal/packages/vault` contient un proxy HTTP : il lit le domaine dans le premier segment du chemin, vérifie la règle, obtient la valeur d'un `Resolver`, pose l'en-tête (en écrasant celui du client), appelle le domaine en HTTPS et rend la réponse en y remplaçant la valeur par `[fire2-redacted]`. Option, utile quand un agent doit appeler une API sans voir la clé.",
       "pourquoi": "Aucun client de la VM n'a besoin du secret : il parle en HTTP clair à un hôte qui ne sort pas de la machine, sans certificat à installer (la voie « proxy explicite » du `tokenizer` de Fly). L'autre voie, un proxy qui déchiffre le TLS avec une CA installée dans la VM (MITM, man-in-the-middle), a coûté dans un test d'OpenSandbox 5 à 6 fois plus de mémoire et un p99 multiplié par 7 (mesure tierce, une machine). Elle ne vient que si un agent exige `git` sur HTTPS avec un jeton.",
       "pas": [
         "Écris d'abord les tests, rouges, dans `internal/packages/vault/proxy_test.go`. Le service amont est un `httptest.NewTLSServer`, le résolveur de règles un faux. `TestProxyAddsHeader` ; `TestProxyOverridesVMHeader` (un `Authorization` envoyé par le client disparaît, l'amont ne voit que la valeur du coffre) ; `TestProxyRefusesUnlistedDomain` (`403`, l'amont n'a reçu aucune requête) ; `TestProxyRefusesExpiredRule` (`403`) ; `TestProxyRefusesInternalAddress` (avec la vraie garde d'adresse, un domaine qui pointe sur `127.0.0.1` donne `502`) ; `TestProxyRedactsEchoedValue` (un amont qui renvoie la valeur dans un en-tête ou dans un corps de 1 Mio au plus : le client lit `[fire2-redacted]`) ; `TestProxyNeverLogsValue` (capture de `slog`).",
@@ -1006,6 +1014,7 @@
       "deps": [
         "19.11"
       ],
+      "option": true,
       "notions": [
         "proxyclair",
         "rebinding"
@@ -1054,13 +1063,13 @@
       "titre": "Poser le proxy dans le netns de la VM",
       "minutes": 90,
       "piece": "n.coffre",
-      "but": "La VM appelle `http://198.51.100.1:7110/<domaine>/<chemin>`. Un écouteur du worker, lié à l'adresse hôte du veth de cette VM, sert le proxy de 19.12 avec les règles de la sandbox. La valeur n'est jamais écrite sur disque ni dans la VM, et chaque appel entre dans le journal.",
+      "but": "La VM appelle `http://198.51.100.1:7110/<domaine>/<chemin>`. Un écouteur du worker, lié à l'adresse hôte du veth de cette VM, sert le proxy de 19.12 avec les règles de la sandbox. La valeur n'est jamais écrite sur disque ni dans la VM, et chaque appel entre dans le journal. Option, utile quand un agent doit appeler une API sans voir la clé.",
       "pourquoi": "Le proxy de 19.12 ne sert à rien tant que la VM ne peut pas l'atteindre, et il ne doit atteindre aucun autre port de l'hôte. L'adresse `198.51.100.1` est de documentation, jamais routée, la même dans toutes les VM pour que les snapshots restent portables.",
       "pas": [
         "Écris d'abord les tests, rouges. `TestVaultRedirectRendering` (`vmnet`) : le texte du netns redirige `198.51.100.1:7110` vers l'adresse hôte du veth et l'accepte avant `vm-interne` ; l'ensemble `resolvers` de l'hôte reçoit un élément pour le port 7110, jamais un autre port. `TestJournalVaultUse` : un appel au proxy ajoute `{kind: \"vault\", domain, method, status, rule_id}` au journal de 19.6, sans le chemin de requête ni la valeur.",
         "Dans `vmnet`, ajoute la redirection (DNAT dans la chaîne `prerouting` de 19.4) et l'accept avant `vm-interne` ; pour l'hôte, un élément de plus dans `resolvers` (veth, adresse, 7110) : même exception étroite que pour le port 53, rien d'autre.",
         "À la création d'une sandbox qui porte des règles, après le résolveur de 19.5 : un écouteur par VM sur l'adresse hôte du veth, port `FIRE2_VAULT_PORT` (7110 par défaut), jamais `0.0.0.0`, qui sert le proxy avec un `Resolver` du worker fondé sur `ResolveVaultRule` (19.11). Retire tout à la suppression, et relance l'écouteur dans `Recover` d'après `egress.json`.",
-        "Ajoute chaque appel au journal de 19.6 (`vault_uses` dans la réponse de `GET /egress`). Lance la preuve : elle compare le contenu des dossiers de la VM où une valeur peut tomber (`/tmp /root /home /etc /var /run /srv`)."
+        "Ajoute chaque appel au journal de 19.6 (`vault_uses` dans la réponse de `GET /egress`). Lance la preuve : elle compare le contenu des dossiers de la VM où une valeur peut tomber (`/tmp /root /home /etc /var /run /srv`). Retire la garde `FIRE2_VAULT_PROXY` de 19.10."
       ],
       "ou": [
         {
@@ -1080,6 +1089,7 @@
         "19.7",
         "19.12"
       ],
+      "option": true,
       "notions": [
         "proxyclair",
         "rebinding"
@@ -1143,18 +1153,17 @@
     },
     {
       "id": "19.14",
-      "titre": "Démo : npm ci passe, example.org échoue, le coffre appelle",
-      "minutes": 105,
+      "titre": "Démo : npm ci passe, example.org échoue",
+      "minutes": 90,
       "piece": "i.prive",
-      "but": "Une sandbox créée avec `[\"@npm\", \"@github\", \"httpbin.org\"]` et une règle de coffre fait un `npm ci` et un `git clone` qui réussissent, échoue sur `example.org`, passe un appel authentifié sans aucune valeur dans la VM, rend ses refus par l'API, puis tout est supprimé avec `residu=0`.",
-      "pourquoi": "Chaque tâche a prouvé son morceau : la démo vérifie que la liste, le journal et le coffre tiennent ensemble sur une vraie sandbox, avec le chemin que prendrait un agent, et que rien ne reste sur l'hôte. Sans elle, un écouteur ou une règle qui survit à la suppression ne se verrait qu'au centième cycle.",
+      "but": "Une sandbox créée avec `[\"@npm\", \"@github\"]` fait un `npm ci` et un `git clone` qui réussissent, échoue sur `example.org`, garde le plancher de l'étape 6 fermé, puis tout est supprimé avec `residu=0` et sans écouteur de plus.",
+      "pourquoi": "Chaque tâche a prouvé son morceau : la démo vérifie que la liste tient sur une vraie sandbox, avec le chemin que prendrait un agent, et que rien ne reste sur l'hôte. Sans elle, un écouteur ou une règle qui survit à la suppression ne se verrait qu'au centième cycle.",
       "pas": [
-        "Prépare le projet npm dans la VM : un `package.json` qui dépend de `is-number` 7.0.0, `npm install --package-lock-only` pour écrire le fichier de verrou, puis `npm ci`. Non vérifié ici : que `is-number@7.0.0` reste publié ; choisis un autre petit paquet sans dépendance s'il a disparu.",
-        "Rejoue trois choses depuis la sandbox filtrée : un `git clone --depth 1` de `octocat/Hello-World` (préréglage `@github`), un `curl` vers `example.org` (code `6`), et une connexion vers `169.254.169.254` (le plancher de l'étape 6 tient, code `7` ou `28`). Lis ensuite `GET /api/sandboxes/{id}/egress` : `example.org` y figure.",
-        "Fais l'appel authentifié par `http://198.51.100.1:7110/httpbin.org/bearer`, puis cherche dans les dossiers de la VM où une valeur peut tomber (`/tmp /root /home /etc /var /run /srv`) une chaîne qui a la forme de la valeur du coffre. Un `grep` sur tout `/` de l'image `dev` dépasserait les 120 s de `f2`.",
+        "Prépare le projet npm dans la VM : un `package.json` qui dépend de `is-number` 7.0.0, `npm install --package-lock-only` pour écrire le fichier de verrou, puis `npm ci`. Vérifié le 24/12/2026 : `is-number@7.0.0` est publié sur `registry.npmjs.org` ; choisis un autre petit paquet sans dépendance s'il a disparu.",
+        "Rejoue trois choses depuis la sandbox filtrée : un `git clone --depth 1` de `octocat/Hello-World` (préréglage `@github`), un `curl` vers `example.org` (code `6`), et une connexion vers `169.254.169.254` (le plancher de l'étape 6 tient, code `7` ou `28`). Lis ensuite `GET /api/sandboxes/{id}` : `allow_domains` rend la liste étendue, avec `registry.npmjs.org`.",
         "Mesure `npm ci` (avec `npm install --package-lock-only` avant) sur trois sandboxes filtrées neuves : la médiane va, avec la date, le commit et la machine, dans `docs/mesures/egress.md`. Compare à la même commande sur une sandbox `internet` sans liste, trois essais aussi. Non mesuré ici : l'écart attendu ; le cache DNS de la VM et le premier appel au résolveur jouent.",
-        "Ajoute à `docs/ARCHITECTURE.md` un paragraphe « Sortie par domaine et coffre » : où vivent le résolveur, l'ensemble nft, le proxy et leurs écouteurs, ce que contient `egress.json` (jamais une valeur), où est le journal, ce qu'il advient d'une sandbox filtrée au redémarrage du worker.",
-        "Supprime tout (`f2 clean` et le secret du coffre), attends trois secondes, puis `f2 inv apres` doit dire `residu=0`, et le nombre d'écouteurs sur les ports 53 et 7110 de l'hôte doit revenir à sa valeur d'avant."
+        "Ajoute à `docs/ARCHITECTURE.md` un paragraphe « Sortie par domaine » : où vivent le résolveur et l'ensemble nft, ce que contient `egress.json`, ce qu'il advient d'une sandbox filtrée au redémarrage du worker. Si tu as fait les options, ajoute une phrase pour le journal et une pour le coffre.",
+        "Supprime tout (`f2 clean`), la suppression d'une sandbox est asynchrone (arrêt propre jusqu'à 5 s par VM) : attends jusqu'à 30 secondes que `f2 inv apres` dise `residu=0` et que le nombre d'écouteurs sur le port 53 de l'hôte revienne à sa valeur d'avant."
       ],
       "ou": [
         {
@@ -1174,34 +1183,27 @@
         }
       ],
       "deps": [
-        "19.8",
-        "19.13"
+        "19.7"
       ],
       "notions": [
-        "nftset",
-        "proxyclair"
+        "nftset"
       ],
-      "demo": "Dans une sandbox créée avec `allow_domains` à `@npm`, `@github` et `httpbin.org`, `npm ci` et `git clone` réussissent, `example.org` ne se résout pas, et un `curl` vers `198.51.100.1:7110` atteint httpbin avec un en-tête que la VM n'a jamais vu. Le journal de l'API montre le nom refusé, et `f2 clean` ne laisse ni netns, ni écouteur, ni règle.",
-      "apres": "Une sandbox travaille avec npm et GitHub seulement, appelle un service authentifié sans en connaître le secret, et sa suppression ne laisse rien sur l'hôte.",
+      "demo": "Dans une sandbox créée avec `allow_domains` à `@npm` et `@github`, `npm ci` et `git clone` réussissent, `example.org` ne se résout pas, `169.254.169.254` reste fermée, et `f2 clean` ne laisse ni netns, ni écouteur, ni règle.",
+      "apres": "Une sandbox travaille avec npm et GitHub seulement, et sa suppression ne laisse rien sur l'hôte.",
       "preuve": {
-        "commandes": "jeton=\"coffre-$(openssl rand -hex 12)\"\nf2 api PUT /api/vault/demo \"{\\\"value\\\":\\\"$jeton\\\"}\" >/dev/null\nf2 inv avant >/dev/null\necoutes() { f2h \"ss -H -lntu | grep -cE ':(53|7110)[[:space:]]'\"; }\nav=$(ecoutes)\nCORPS='{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":900,\"network\":\"internet\",\"allow_domains\":[\"@npm\",\"@github\",\"httpbin.org\"],\"vault\":[{\"secret\":\"demo\",\"domain\":\"httpbin.org\",\"header\":\"Authorization\",\"prefix\":\"Bearer \",\"ttl\":600}]}'\nNPM='mkdir -p /tmp/p && cd /tmp/p && echo \"{\\\"name\\\":\\\"p\\\",\\\"version\\\":\\\"1.0.0\\\",\\\"dependencies\\\":{\\\"is-number\\\":\\\"7.0.0\\\"}}\" > package.json && npm install --package-lock-only --silent && npm ci --silent && test -d node_modules/is-number && echo npm_ci=ok || echo npm_ci=echec'\nD=$(f2 new \"$CORPS\")\nessai() { f2 run \"$D\" \"curl -s -m 6 -o /dev/null -w '%{http_code}' $1; echo \\\" rc=\\$?\\\"\" | head -n 1; }\necho \"== npm ci et git clone avec la liste\"\na=$(f2 run \"$D\" \"$NPM\" | head -n 1)\nb=$(f2 run \"$D\" 'cd /tmp && git clone --depth 1 -q https://github.com/octocat/Hello-World.git && echo clone=ok || echo clone=echec' | head -n 1)\nr=non; [ \"$a\" = npm_ci=ok ] && [ \"$b\" = clone=ok ] && r=oui\necho \"liste_ok=$r\"\necho \"== hors liste, et le plancher de l'étape 6\"\nex=$(essai https://example.org); mt=$(essai http://169.254.169.254/)\nj=$(f2 api GET /api/sandboxes/$D/egress | sed '/^http=/d' | jq -r '[.refused[].name] | index(\"example.org\") != null')\nr=non; [ \"$ex\" = \"000 rc=6\" ] && [[ \"$mt\" =~ ^000\\ rc=(7|28)$ ]] && [ \"$j\" = true ] && r=oui\necho \"hors_liste_bloque=$r\"\necho \"== le coffre\"\nrep=$(f2 run \"$D\" \"curl -s -m 15 http://198.51.100.1:7110/httpbin.org/bearer | tr -d '\\\\n '\" | head -n 1)\nfich=$(f2 run \"$D\" \"timeout 60 grep -rsE '[c]offre-[0-9a-f]{24}' /tmp /root /home /etc /var /run /srv | wc -l\" | head -n 1)\nr=non; [ \"$(jq -r .authenticated <<<\"$rep\")\" = true ] && [ \"$(grep -c \"$jeton\" <<<\"$rep\")\" = 0 ] && [ \"$fich\" = 0 ] && r=oui\necho \"coffre_ok=$r\"\necho \"== durée de npm ci avec la liste\"\nfor i in 1 2 3; do S=$(f2 new \"$CORPS\"); f2 ms f2 run \"$S\" \"$NPM\" | grep '^ms='; done | sed 's/ms=//' | sort -n | awk '{a[NR]=$1} END {print \"npm_ci_filtre_ms p50=\" a[int((NR+1)/2)] \" n=\" NR}'\nf2 clean\nf2 api DELETE /api/vault/demo >/dev/null\nsleep 3\nf2 inv apres | tail -n 1\necho \"ecoutes_en_trop=$(( $(ecoutes) - av ))\"",
-        "avant": "Le worker et l'orchestrateur d'essai tournent avec le code des tâches 19.1 à 19.13, `FIRE2_VAULT_KEY` est posée, aucune autre sandbox ne tourne sur le worker. Non vérifié ici : `httpbin.org`, `registry.npmjs.org` et `github.com` doivent être joignables depuis l'hôte du worker. Si `httpbin.org` répond `503`, relance : la réponse du service n'est pas ce que la tâche teste.",
-        "attendu": "`liste_ok`, `hors_liste_bloque` et `coffre_ok` valent `oui`, la médiane de `npm ci` avec la liste est imprimée, `residu=0` et aucun écouteur de plus sur l'hôte après la suppression.",
+        "commandes": "f2 inv avant >/dev/null\necoutes() { f2h \"ss -H -lntu | grep -cE ':53[[:space:]]'\"; }\nav=$(ecoutes)\nCORPS='{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":900,\"network\":\"internet\",\"allow_domains\":[\"@npm\",\"@github\"]}'\nNPM='mkdir -p /tmp/p && cd /tmp/p && echo \"{\\\"name\\\":\\\"p\\\",\\\"version\\\":\\\"1.0.0\\\",\\\"dependencies\\\":{\\\"is-number\\\":\\\"7.0.0\\\"}}\" > package.json && npm install --package-lock-only --silent && npm ci --silent && test -d node_modules/is-number && echo npm_ci=ok || echo npm_ci=echec'\nD=$(f2 new \"$CORPS\")\nessai() { f2 run \"$D\" \"curl -s -m 6 -o /dev/null -w '%{http_code}' $1; echo \\\" rc=\\$?\\\"\" | head -n 1; }\necho \"== npm ci et git clone avec la liste\"\na=$(f2 run \"$D\" \"$NPM\" | head -n 1)\nb=$(f2 run \"$D\" 'cd /tmp && git clone --depth 1 -q https://github.com/octocat/Hello-World.git && echo clone=ok || echo clone=echec' | head -n 1)\nr=non; [ \"$a\" = npm_ci=ok ] && [ \"$b\" = clone=ok ] && r=oui\necho \"liste_ok=$r\"\necho \"== hors liste, et le plancher de l'étape 6\"\nex=$(essai https://example.org); mt=$(essai http://169.254.169.254/)\nl=$(f2 api GET /api/sandboxes/$D | sed '/^http=/d' | jq -r '.allow_domains | index(\"registry.npmjs.org\") != null')\nr=non; [ \"$ex\" = \"000 rc=6\" ] && [[ \"$mt\" =~ ^000\\ rc=(7|28)$ ]] && [ \"$l\" = true ] && r=oui\necho \"hors_liste_bloque=$r\"\necho \"== durée de npm ci avec la liste\"\nfor i in 1 2 3; do S=$(f2 new \"$CORPS\"); f2 ms f2 run \"$S\" \"$NPM\" | grep '^ms='; done | sed 's/ms=//' | sort -n | awk '{a[NR]=$1} END {print \"npm_ci_filtre_ms p50=\" a[int((NR+1)/2)] \" n=\" NR}'\nf2 clean\nfor i in $(seq 15); do r=$(f2 inv apres | tail -n 1); x=$(( $(ecoutes) - av )); [ \"$r\" = residu=0 ] && [ \"$x\" = 0 ] && break; sleep 2; done\necho \"$r\"\necho \"ecoutes_en_trop=$x\"",
+        "avant": "Le worker et l'orchestrateur d'essai tournent avec le code des tâches 19.1 à 19.7, aucune autre sandbox ne tourne sur le worker. Non vérifié ici : `registry.npmjs.org` et `github.com` doivent être joignables depuis l'hôte du worker.",
+        "attendu": "`liste_ok` et `hors_liste_bloque` valent `oui`, la médiane de `npm ci` avec la liste est imprimée, `residu=0` et aucun écouteur de plus sur l'hôte après la suppression.",
         "controles": [
           {
             "libelle": "`npm ci` et `git clone` passent avec la liste `@npm` et `@github`",
             "motif": "^liste_ok=oui$",
-            "aide": "Un téléchargement échoue : lis `GET /api/sandboxes/{id}/egress`, le nom refusé y figure ; il manque peut-être à un préréglage."
+            "aide": "Un téléchargement échoue : lis les lignes `slog` du résolveur, le nom refusé y figure ; il manque peut-être à un préréglage."
           },
           {
-            "libelle": "`example.org` ne se résout pas, le plancher de l'étape 6 tient et le refus se lit par l'API",
+            "libelle": "`example.org` ne se résout pas, le plancher de l'étape 6 tient et `allow_domains` se lit par l'API",
             "motif": "^hors_liste_bloque=oui$",
-            "aide": "`example.org` passe, `169.254.169.254` répond, ou `/egress` ne liste pas `example.org`."
-          },
-          {
-            "libelle": "L'appel authentifié réussit sans que la valeur soit dans la réponse ni dans les fichiers de la VM",
-            "motif": "^coffre_ok=oui$",
-            "aide": "Pas authentifié, ou la valeur se trouve dans la réponse ou dans un fichier de la VM : reviens à 19.13."
+            "aide": "`example.org` passe, `169.254.169.254` répond, ou `allow_domains` ne rend pas la liste étendue."
           },
           {
             "libelle": "Rien ne reste sur l'hôte après la suppression",
@@ -1209,9 +1211,9 @@
             "aide": "Un netns, un veth, une règle ou une VM reste : lis la ligne `pas rentré` au-dessus."
           },
           {
-            "libelle": "Aucun écouteur de résolveur ou de proxy ne survit",
+            "libelle": "Aucun écouteur de résolveur ne survit",
             "motif": "^ecoutes_en_trop=0$",
-            "aide": "Un écouteur sur le port 53 ou 7110 reste ouvert : le résolveur ou le proxy n'est pas fermé à la suppression de la sandbox."
+            "aide": "Un écouteur sur le port 53 reste ouvert : le résolveur n'est pas fermé à la suppression de la sandbox."
           }
         ],
         "mesure": {
@@ -1222,26 +1224,26 @@
         }
       },
       "question": {
-        "q": "Qu'est-ce que la démo prouve de la liste et du coffre, et qu'est-ce qu'elle ne prouve pas ?",
+        "q": "Qu'est-ce que la démo prouve de la liste, et qu'est-ce qu'elle ne prouve pas ?",
         "points": [
-          "Elle prouve qu'un nom hors liste ne se résout pas, que le plancher de l'étape 6 tient, et que l'appel passe sans que la VM voie la valeur",
-          "Elle ne prouve pas qu'un nom permis ne sert qu'à ce que tu attends : `github.com` laisse pousser vers n'importe quel dépôt, et le SNI menteur passe (19.8)",
-          "Elle cherche la valeur dans les fichiers de la VM, pas dans la mémoire de ses processus : c'est la conception (la valeur ne quitte jamais l'hôte) qui le garantit, pas cette recherche"
+          "Elle prouve qu'un nom hors liste ne se résout pas et que le plancher de l'étape 6 tient",
+          "Elle ne prouve pas qu'un nom permis ne sert qu'à ce que tu attends : `github.com` laisse pousser vers n'importe quel dépôt, et le SNI menteur passe (la tâche 19.8, en option, le mesure)",
+          "Elle ne prouve pas que le filtre tient contre du code hostile : seuls un nom hors liste et le plancher sont essayés, pas les contournements"
         ]
       },
       "indices": [
-        "Relis la sortie de `bypass` (19.8) et le journal de 19.6 : lesquelles de leurs lignes la démo doit-elle rejouer pour ne pas se réduire à un `curl` qui marche ?",
+        "Si tu as fait 19.8, rejoue une ou deux de ses lignes dans la démo : sans cela, elle se réduit à un `curl` qui marche.",
         "`npm install --package-lock-only` écrit le fichier de verrou sans rien installer ; `npm ci` en a besoin et refuse de tourner sans lui.",
         "Pour comparer deux durées, garde la même commande dans le même état : que fait la première résolution d'un nom (résolveur de l'hôte) et que fait le cache de la VM ensuite ?"
       ],
-      "exemple_sortie": "== npm ci et git clone avec la liste\nliste_ok=oui\n== hors liste, et le plancher de l'étape 6\nhors_liste_bloque=oui\n== le coffre\ncoffre_ok=oui\n== durée de npm ci avec la liste\nnpm_ci_filtre_ms p50=21840 n=3\nsuppression http=204\nsuppression http=204\nsuppression http=204\nsuppression http=204\nresidu=0\necoutes_en_trop=0",
-      "exemple_rate": "== npm ci et git clone avec la liste\nliste_ok=oui\n== hors liste, et le plancher de l'étape 6\nhors_liste_bloque=non\n== le coffre\ncoffre_ok=oui\n== durée de npm ci avec la liste\nnpm_ci_filtre_ms p50=21840 n=3\nsuppression http=204\nsuppression http=204\nsuppression http=204\nsuppression http=204\npas rentré: netns +1\nresidu=1\necoutes_en_trop=1"
+      "exemple_sortie": "== npm ci et git clone avec la liste\nliste_ok=oui\n== hors liste, et le plancher de l'étape 6\nhors_liste_bloque=oui\n== durée de npm ci avec la liste\nnpm_ci_filtre_ms p50=21840 n=3\nsuppression http=204\nsuppression http=204\nsuppression http=204\nsuppression http=204\nresidu=0\necoutes_en_trop=0",
+      "exemple_rate": "== npm ci et git clone avec la liste\nliste_ok=oui\n== hors liste, et le plancher de l'étape 6\nhors_liste_bloque=non\n== durée de npm ci avec la liste\nnpm_ci_filtre_ms p50=21840 n=3\nsuppression http=204\nsuppression http=204\nsuppression http=204\nsuppression http=204\npas rentré: netns +1\nresidu=1\necoutes_en_trop=1"
     }
   ],
   "notions": {
     "resolveur": {
       "titre": "Résolveur DNS",
-      "texte": "Le programme qui répond à « quelle adresse a ce nom ? ». La VM en connaît un par `/etc/resolv.conf`. Un nom qui n'existe pas reçoit `NXDOMAIN`, une demande qu'on ne veut pas servir reçoit `REFUSED`. Qui tient le résolveur voit tous les noms que la VM demande."
+      "texte": "Le programme qui répond à « quelle adresse a ce nom ? ». La VM en connaît un par `/etc/resolv.conf`. Réponses d'erreur : `NXDOMAIN` (le nom n'existe pas), `SERVFAIL` (le résolveur amont a échoué), `REFUSED` (il refuse de répondre). Une réponse vide veut dire que le nom existe mais sans adresse du type demandé. Un `CNAME` est un nom qui renvoie à un autre nom. Qui tient le résolveur voit tous les noms que la VM demande."
     },
     "nftset": {
       "titre": "Ensemble nft à bail",
@@ -1267,6 +1269,10 @@
     "proxyclair": {
       "titre": "Proxy explicite en HTTP clair",
       "texte": "La VM parle HTTP à un hôte du worker, qui parle HTTPS au service et pose l'en-tête secret. Aucun certificat à installer dans la VM, mais le client doit viser cette adresse au lieu du service."
+    },
+    "quic": {
+      "titre": "QUIC et CDN",
+      "texte": "QUIC est le protocole d'HTTP/3 : il passe par UDP, et un filtre qui lit le SNI ne le voit pas. Un CDN est un réseau de serveurs qui partagent une même adresse entre des milliers de noms : autoriser l'adresse d'un nom en autorise d'autres."
     }
   }
 }

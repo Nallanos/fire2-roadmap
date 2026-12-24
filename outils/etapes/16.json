@@ -3,13 +3,13 @@
  "titre": "Un deuxième worker en une commande",
  "court": "Renfort",
  "scene": "tailnet",
- "pourquoi": "Aujourd'hui, ajouter un worker veut dire Ansible, une clé SSH, un compte Tailscale et l'adresse de l'orchestrateur écrite en dur dans deux fichiers de `group_vars`. L'API appelle le worker à l'adresse qu'il déclare, en gRPC sans TLS (`worker_pool.go:83`), et rien ne permet de vider un worker. Après les étapes 3, 11 et 15, le plan de contrôle est fermé, installable et sait où sont les pauses ; celle-ci enlève l'obligation d'être sur le même réseau privé.",
- "capacite": "fire2 ajoute une machine derrière un NAT avec une commande, la liste avec sa version et sa capacité, la vide et la retire sans perdre une sandbox.",
- "arret": "Après la tâche 16.5, tu peux lister, vider, retirer et mettre à jour un worker proprement sur ton réseau actuel, sans tunnel ni certificat.",
+ "pourquoi": "Aujourd'hui, ajouter un worker veut dire Ansible, une clé SSH, un compte Tailscale et l'adresse de l'orchestrateur écrite en dur dans deux fichiers de `group_vars`. Un worker n'annonce ni sa version ni son protocole, et `RegisterWorker` ne contrôle que `worker_id` (`event_grpc.go:124-137`) : une machine ajoutée avec un vieux binaire rejoint le parc sans que rien ne la signale. Le placement est tiré au hasard (`ChooseLeastUsedWorker`, `scheduler.go:49`), donc rien ne permet de viser la machine qu'on vient d'ajouter. Après les étapes 3, 11 et 15, le plan de contrôle est fermé et installable ; celle-ci lui apprend à refuser un worker trop ancien et à accueillir une machine de ton réseau privé avec un jeton et une commande.",
+ "capacite": "fire2 ajoute une machine de ton réseau privé avec un jeton à usage unique et une commande, refuse un worker dont le protocole est trop ancien, et place une sandbox sur la machine qu'on nomme.",
+ "arret": "Après la tâche 16.6, l'orchestrateur refuse un worker sous `MIN_WORKER_PROTOCOL` et rend un jeton d'enrôlement à usage unique pour un nom ; la machine se configure encore à la main, la tâche 16.15 enchaîne le tout en une commande.",
  "taches": [
   {
    "id": "16.1",
-   "titre": "Lister les workers avec version et capacité",
+   "titre": "Lister les workers, leurs sandboxes et leur heartbeat",
    "minutes": 60,
    "piece": "x.vm",
    "deps": [
@@ -17,23 +17,24 @@
     "etape:11",
     "etape:15"
    ],
+   "option": true,
    "notions": [
-    "semver"
+    "fencing"
    ],
-   "but": "`GET /api/workers` rend, en plus des champs de l'étape 3, le nombre de sandboxes que porte le worker, l'âge de son dernier heartbeat et la date de sa dernière inscription.",
-   "pourquoi": "Après l'étape 3, la route donne la version et la capacité, mais ni le nombre de sandboxes, ni l'âge du heartbeat, ni la date de dernière inscription : tu ne sais pas quelle machine vider, ni si elle bat encore.",
+   "but": "`GET /api/workers` rend, en plus des champs de l'étape 3, le nombre de sandboxes que porte le worker, l'âge de son dernier heartbeat et la date de sa dernière inscription (utile dès que le parc compte plus d'une machine et que tu veux savoir laquelle bat encore).",
+   "pourquoi": "Après l'étape 3, la route donne l'état et la capacité, mais ni le nombre de sandboxes, ni l'âge du heartbeat, ni la date de dernière inscription : tu ne sais pas quelle machine porte quoi, ni si elle bat encore.",
    "pas": [
-    "Relis `GET /api/workers` de la tâche 3.8 : `id`, `status`, `version`, `commit`, `protocol`, `capacity`, `last_heartbeat`. Garde ces noms et ajoute `sandboxes`, `last_heartbeat_age_s` et `registered_at`. Si la route rend un objet, passe à un tableau JSON.",
-    "Écris d'abord `TestListWorkers_Fields` dans `internal/packages/orchestrator/workers_http_test.go` (tag `integration`) : deux workers en base (un qui bat, un muet depuis une minute), un appel authentifié, les trois champs ajoutés vérifiés. Le test est rouge.",
-    "Dans `internal/packages/orchestrator/workers_http.go`, lis `workerRepo.List` et compte les sandboxes de chaque worker : toutes les lignes dont `worker_id` est ce worker, quel que soit le statut. `cleanup_pending` garde sa VM jusqu'au nettoyage, et une sandbox `paused` (étape 15) garde son `worker_id` et ses fichiers. C'est le compte que le retrait de la tâche 16.3 contrôle.",
-    "Calcule l'âge du heartbeat dans la requête SQL (`now() - last_heartbeat`), pas dans Go. N'expose ni l'adresse, ni le port, ni le jeton de fencing du worker.",
-    "La route est montée depuis la tâche 3.8, derrière `RequireAuth` : étends sa projection, ne la monte pas deux fois."
+    "Relis `GET /api/workers` de la tâche 3.12 : `id`, `status`, `capacity`, `last_heartbeat` (la tâche 16.4 y ajoutera `version`, `commit` et `protocol`). Garde ces noms et ajoute `sandboxes`, `last_heartbeat_age_s` et `registered_at`. Si la route rend un objet, passe à un tableau JSON.",
+    "Écris d'abord `TestListWorkers_Fields` dans `internal/app/app_integration_test.go` (tag `integration`), à côté de `TestListWorkers_Minimal` : deux workers en base (un qui bat, un muet depuis une minute), un appel authentifié, les trois champs ajoutés vérifiés. Le test est rouge.",
+    "Dans le handler de la route, lis `workerRepo.List` et compte les sandboxes de chaque worker : toutes les lignes dont `worker_id` est ce worker, quel que soit le statut. `cleanup_pending` garde sa VM jusqu'au nettoyage, et une sandbox `paused` (étape 15) garde son `worker_id` et ses fichiers. C'est le compte que le retrait de la tâche 16.3 contrôle. `registered_at` est déjà une colonne (migration 013), mais pas dans `workerColumns`.",
+    "Calcule l'âge du heartbeat dans la requête SQL (`now() - last_heartbeat`), pas dans Go. N'expose ni l'adresse, ni le port, ni le jeton de fencing du worker (notion `fencing`).",
+    "La route est montée depuis la tâche 3.12, derrière `RequireAuth` : étends sa projection, ne la monte pas deux fois."
    ],
    "ou": [
     {
      "nom": "internal/app/app.go:56-63",
      "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/app.go#L56-L63",
-     "note": "les routes montées au commit lu : auth et sandboxes ; 3.8 y ajoute celle des workers"
+     "note": "les routes montées au commit lu : auth et sandboxes ; 3.12 y ajoute celle des workers"
     },
     {
      "nom": "internal/packages/worker/repository.go:237-254",
@@ -64,10 +65,10 @@
     "Notion : une projection d'API n'est pas une ligne de table. Rendre ce qu'un opérateur doit voir ne veut pas dire tout rendre.",
     "Question : quelle colonne de `worker` donnerait à celui qui la lit le moyen d'appeler un worker ou de prendre sa place ?"
    ],
-   "apres": "L'orchestrateur rend la liste de ses workers avec version, capacité, nombre de sandboxes et âge du heartbeat, et la refuse sans identifiant.",
+   "apres": "L'orchestrateur rend la liste de ses workers avec capacité, nombre de sandboxes et âge du heartbeat, et la refuse sans identifiant.",
    "preuve": {
-    "commandes": "echo \"== liste des workers\"\nf2 api GET /api/workers | sed '/^http=/d' | jq -c '(if type==\"array\" then . else .workers end)[] | {id,status,version,capacity,sandboxes}'\necho \"== les champs ajoutés\"\nf2 api GET /api/workers | sed '/^http=/d' | jq -r '(if type==\"array\" then . else .workers end) | (all(.[]; has(\"id\") and has(\"status\") and has(\"version\") and has(\"capacity\") and has(\"sandboxes\") and has(\"last_heartbeat_age_s\") and has(\"registered_at\"))) as $ok | \"workers=\\(length) champs_ok=\\(if $ok then \"oui\" else \"non\" end)\"'\necho \"== sans identifiant\"\ncurl -s -o /dev/null -w 'sans_jeton_http=%{http_code}\\n' http://$API_HOST/api/workers\necho \"== test\"\ngo test -tags integration -count=1 -v -run '^TestListWorkers_Fields$' ./internal/packages/orchestrator/ 2>&1 | grep -E '^(--- |ok|FAIL)'",
-    "attendu": "Une ligne JSON par worker avec ses cinq champs principaux, `champs_ok=oui` avec au moins un worker, `sans_jeton_http=401` et le test qui passe.",
+    "commandes": "echo \"== liste des workers\"\nf2 api GET /api/workers | sed '/^http=/d' | jq -c '(if type==\"array\" then . else .workers end)[] | {id,status,capacity,sandboxes}'\necho \"== les champs ajoutés\"\nf2 api GET /api/workers | sed '/^http=/d' | jq -r '(if type==\"array\" then . else .workers end) | (all(.[]; has(\"id\") and has(\"status\") and has(\"capacity\") and has(\"sandboxes\") and has(\"last_heartbeat_age_s\") and has(\"registered_at\"))) as $ok | \"workers=\\(length) champs_ok=\\(if $ok then \"oui\" else \"non\" end)\"'\necho \"== sans identifiant\"\ncurl -s -o /dev/null -w 'sans_jeton_http=%{http_code}\\n' http://$API_HOST/api/workers\necho \"== test\"\ngo test -tags integration -count=1 -v -run '^TestListWorkers_Fields$' ./internal/app/ 2>&1 | grep -E '^(--- |ok|FAIL)'",
+    "attendu": "Une ligne JSON par worker avec ses quatre champs principaux, `champs_ok=oui` avec au moins un worker, `sans_jeton_http=401` et le test qui passe.",
     "controles": [
      {
       "libelle": "au moins un worker est listé, avec les champs ajoutés",
@@ -75,9 +76,9 @@
       "aide": "La route ne rend pas les champs ajoutés, ou aucun worker n'est inscrit sur ton orchestrateur d'essai."
      },
      {
-      "libelle": "chaque ligne porte statut, version et capacité",
-      "motif": "^\\{\"id\":\"[^\"]+\",\"status\":\"[a-z]+\",\"version\":\"[^\"]*\",\"capacity\":\\d+",
-      "aide": "La ligne JSON n'a pas l'ordre id, status, version, capacity : regarde la projection du handler."
+      "libelle": "chaque ligne porte statut, capacité et nombre de sandboxes",
+      "motif": "^\\{\"id\":\"[^\"]+\",\"status\":\"[a-z]+\",\"capacity\":\\d+,\"sandboxes\":\\d+\\}$",
+      "aide": "La ligne JSON n'a pas l'ordre id, status, capacity, sandboxes : regarde la projection du handler."
      },
      {
       "libelle": "sans identifiant, la route refuse",
@@ -92,7 +93,7 @@
     ],
     "avant": "Docker doit tourner : le test porte le tag `integration`."
    },
-   "exemple_sortie": "== liste des workers\n{\"id\":\"w1\",\"status\":\"active\",\"version\":\"0.1.0\",\"capacity\":6,\"sandboxes\":2}\n{\"id\":\"w2\",\"status\":\"inactive\",\"version\":\"0.1.0\",\"capacity\":6,\"sandboxes\":0}\n== les champs ajoutés\nworkers=2 champs_ok=oui\n== sans identifiant\nsans_jeton_http=401\n== test\n--- PASS: TestListWorkers_Fields (1.92s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t2.31s",
+   "exemple_sortie": "== liste des workers\n{\"id\":\"w1\",\"status\":\"active\",\"capacity\":6,\"sandboxes\":2}\n{\"id\":\"w2\",\"status\":\"inactive\",\"capacity\":6,\"sandboxes\":0}\n== les champs ajoutés\nworkers=2 champs_ok=oui\n== sans identifiant\nsans_jeton_http=401\n== test\n--- PASS: TestListWorkers_Fields (1.92s)\nok  \tgithub/nallanos/fire2/internal/app\t2.31s",
    "exemple_rate": "== liste des workers\n{\"id\":\"w1\",\"status\":\"active\",\"capacity\":6}\n== les champs ajoutés\nworkers=1 champs_ok=non\n== sans identifiant\nsans_jeton_http=200\n== test\n--- FAIL: TestListWorkers_Fields (0.02s)\nFAIL"
   },
   {
@@ -103,17 +104,18 @@
    "deps": [
     "16.1"
    ],
+   "option": true,
    "notions": [
     "vidange"
    ],
-   "but": "Un worker en vidange (`draining`) ne reçoit plus de sandbox, neuve ou reprise d'une pause, garde et sert celles qu'il porte, et l'annulation de la vidange le remet en service.",
+   "but": "Un worker en vidange (`draining`) ne reçoit plus de sandbox, neuve ou reprise d'une pause, garde et sert celles qu'il porte, et l'annulation de la vidange le remet en service (utile quand tu retires une machine : sans vidange, ses sandboxes sont échouées après 2 minutes).",
    "pourquoi": "Aujourd'hui, le seul moyen de vider une machine est de l'arrêter : ses sandboxes sont alors échouées après `SANDBOX_WORKER_LOST_TIMEOUT` (2 minutes par défaut). Sans état de vidange, retirer une machine coûte les sandboxes qu'elle porte.",
    "pas": [
-    "Scénario rouge d'abord : `TestG1_DrainedWorkerGetsNoNewSandbox` dans `test/divergence/scenarios_drain_test.go` (les lettres A à F sont prises, par les étapes 3 et 15). Deux workers, `w2` plein (`SetCapacity(1)` et une sandbox), `w1` en vidange : une création échoue et `w1` n'héberge rien de neuf. Puis annulation : la création réussit sur `w1`. Seule la vidange peut expliquer le refus, puisque `w2` est plein.",
+    "Scénario rouge d'abord : `TestG1_DrainedWorkerGetsNoNewSandbox` dans `test/divergence/scenarios_drain_test.go` (les lettres A à F sont prises par l'étape 3, et S par les étapes 12 et 15). Deux workers, `w2` plein (`SetCapacity(1)` et une sandbox), `w1` en vidange : une création échoue et `w1` n'héberge rien de neuf. Puis annulation : la création réussit sur `w1`. Seule la vidange peut expliquer le refus, puisque `w2` est plein.",
     "Migration `internal/db/migrations/NNN_worker_draining.sql` (prends le numéro libre suivant) : une colonne `draining_since TIMESTAMPTZ` nulle par défaut. Pas dans `status` : `Update` et `Register` le réécrivent à chaque heartbeat avec ce que dit le worker, toujours `active`, donc une vidange écrite là disparaît au battement suivant, 5 secondes plus tard.",
     "Dans `workerColumns`, rends `draining` comme statut quand `draining_since` est posé et que `status` vaut `active`. Ajoute `SetDraining(ctx, id, bool)` à l'interface `Repository`. `isActiveWorker` écarte ce statut tant qu'un autre worker est actif ; mais avec un seul worker en vidange, `ChooseLeastUsedWorker` retombe sur `pickWeightedRandom(candidates, false)`, qui prend n'importe quel candidat. Écarte aussi les `draining` de ce repli, avec `TestChooseLeastUsedWorker_OnlyDrainingWorkerIsNotChosen` dans `scheduler_test.go` (rouge d'abord).",
     "`AssignWorker` verrouille déjà la ligne `worker` (`FOR UPDATE`) et lit `capacity` : lis aussi `draining_since` et traite une vidange comme `ErrWorkerFull`. C'est ce contrôle qui fait foi : une sandbox choisie avant la vidange s'attribue sinon après. Fais de même dans `BeginResume` (étape 15), avec `TestBeginResume_RefusedWhileDraining` dans `internal/packages/sandbox` (tag `integration`) : une `paused` dont le worker est en vidange reste `paused`, sa reprise est refusée.",
-    "Ajoute `POST /api/workers/{id}/drain` et `DELETE /api/workers/{id}/drain` (annule) dans `workers_http.go` : 204, idempotents, 404 si l'id est inconnu. La commande `fire2 worker drain` vient à la tâche suivante.",
+    "Ajoute `POST /api/workers/{id}/drain` et `DELETE /api/workers/{id}/drain` (annule) dans le fichier du handler de `GET /api/workers` (tâche 3.12) : 204, idempotents, 404 si l'id est inconnu. La commande `fire2 worker drain` vient à la tâche suivante.",
     "Lance le scénario : rouge d'abord (sans le filtre, la création tombe sur `w1`), vert ensuite."
    ],
    "ou": [
@@ -212,15 +214,16 @@
    "deps": [
     "16.2"
    ],
+   "option": true,
    "notions": [
     "vidange"
    ],
-   "but": "`fire2 worker drain <id> --wait` rend la main quand le worker ne porte plus rien, et `DELETE /api/workers/{id}` retire la ligne seulement si aucune sandbox ne la référence et si le worker est muet.",
+   "but": "`fire2 worker drain <id> --wait` rend la main quand le worker ne porte plus rien, et `DELETE /api/workers/{id}` retire la ligne seulement si aucune sandbox ne la référence et si le worker est muet (utile quand tu retires une machine pour de bon).",
    "pourquoi": "La ligne `worker` ne se supprime pas à la main sans dégât : `sandboxes.worker_id` la référence (migration 005), et un worker qui bat encore se réinscrit tout seul quand sa ligne disparaît (le `NotFound` du heartbeat remet `needsRegister` à vrai). Retirer une machine dans le mauvais ordre la fait revenir.",
    "pas": [
     "Scénario rouge : `TestG2_RemovedWorkerStaysGone` dans `test/divergence/scenarios_drain_test.go`. `DELETE` avec une sandbox sur le worker : 409. Sandbox supprimée mais worker qui bat : 409. `w.Crash()`, attente du statut `inactive` : 204, et le dépôt (`workerRepo.Get`) rend `ErrNotFound`. N'utilise pas `Cluster.Worker` pour constater l'absence : il fait échouer le test s'il ne trouve rien.",
-    "Dans `workers_http.go` : `DELETE /api/workers/{id}` compte les lignes `sandboxes` qui référencent le worker, quel que soit leur statut, et répond `{\"error\":\"has_sandboxes\",\"count\":N}` en 409. Il refuse aussi (`still_heartbeating`) un worker dont l'état n'est pas `inactive`.",
-    "Dans `cmd/fire2` (créé à l'étape 7), ajoute `fire2 worker drain <id> [--cancel] [--wait] [--timeout 10m]`. Il lit `FIRE2_API_URL` et `FIRE2_TOKEN`, comme `cmd/mcp`. Avec `--wait`, il interroge `GET /api/workers` toutes les 2 secondes, imprime `<id>: draining, sandboxes=N` quand N change, puis `<id>: drained` et rend 0 à zéro sandbox ; il rend 1 si le délai passe.",
+    "Dans le fichier du handler de `GET /api/workers` : `DELETE /api/workers/{id}` compte les lignes `sandboxes` qui référencent le worker, quel que soit leur statut, et répond `{\"error\":\"has_sandboxes\",\"count\":N}` en 409. Il refuse aussi (`still_heartbeating`) un worker dont l'état n'est pas `inactive`. Un `DELETE` refusé tant que des nettoyages tournent est normal : le job de nettoyage efface `worker_id` même à sa dernière tentative (`cleanup_sandbox_worker.go:62`, `ClearWorker`), donc le refus tombe de lui-même ; un `failed` qui garde son `worker_id` n'a pas été trouvé dans le code, non essayé ici.",
+    "Dans `cmd/fire2` (créé à l'étape 7), ajoute `fire2 worker drain <id> [--cancel] [--wait] [--timeout 10m]`. Il lit `API_HOST` (hôte:port, sans schéma, comme le client de l'étape 8) et `FIRE2_TOKEN`. Avec `--wait`, il interroge `GET /api/workers` toutes les 2 secondes, imprime `<id>: draining, sandboxes=N` quand N change, puis `<id>: drained` et rend 0 à zéro sandbox ; il rend 1 si le délai passe.",
     "Écris `docs/retirer-un-worker.md` : l'ordre (vidange avec `--wait`, arrêt du service sur la machine, `DELETE`), la raison de chaque étape, le piège de la réinscription, et le cas des sandboxes en pause : elles gardent leurs fichiers sur la machine, `--wait` les attend, et une reprise est refusée pendant la vidange ; supprime-les ou laisse-les expirer avant de retirer."
    ],
    "ou": [
@@ -245,9 +248,9 @@
      "note": "délai de 15 s au-delà duquel un heartbeat est considéré expiré (`HeartbeatExpired`)"
     },
     {
-     "nom": "cmd/mcp/main.go:8-9",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/main.go#L8-L9",
-     "note": "`FIRE2_API_URL` et `FIRE2_TOKEN` : les deux variables que lit déjà le serveur MCP, client de l'API comme la CLI"
+     "nom": "internal/packages/orchestrator/cleanup_sandbox_worker.go:55-66",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/cleanup_sandbox_worker.go#L55-L66",
+     "note": "`ClearWorker` est appelé même quand le retrait à distance échoue à la dernière tentative"
     }
    ],
    "question": {
@@ -265,7 +268,7 @@
    ],
    "apres": "Un worker se vide, s'arrête et se retire dans cet ordre, et l'orchestrateur refuse les deux autres.",
    "preuve": {
-    "commandes": "go build -o /tmp/fire2-q16 ./cmd/fire2 && echo \"build=ok\"\nfire2() { FIRE2_API_URL=http://$API_HOST FIRE2_TOKEN=${FIRE2_TOKEN:-$(cat .sandbox/token-local)} /tmp/fire2-q16 \"$@\"; }\nID=$(f2 new)\nW=$(f2 api GET /api/sandboxes/$ID | sed '/^http=/d' | jq -r .worker_id)\necho \"== retrait refusé tant que le worker bat\"\nf2 api DELETE /api/workers/$W | sed -n 's/^http=/retrait_worker_actif_http=/p'\necho \"== vidange avec une sandbox vivante\"\nfire2 worker drain \"$W\" --wait --timeout 20s; echo \"sandbox_vivante_exit=$?\"\necho \"== vidange après suppression\"\nf2 rm $ID >/dev/null\nfire2 worker drain \"$W\" --wait --timeout 60s; echo \"apres_rm_exit=$?\"\nfire2 worker drain \"$W\" --cancel\necho \"== scénario\"\ngo test -tags integration -count=1 -v -run '^TestG2_RemovedWorkerStaysGone$' ./test/divergence/ 2>&1 | grep -E '^(--- |ok|FAIL)'",
+    "commandes": "go build -o /tmp/fire2-q16 ./cmd/fire2 && echo \"build=ok\"\nfire2() { FIRE2_TOKEN=${FIRE2_TOKEN:-$(cat .sandbox/token-local)} /tmp/fire2-q16 \"$@\"; }\nID=$(f2 new)\nW=$(f2 api GET /api/sandboxes/$ID | sed '/^http=/d' | jq -r .worker_id)\necho \"== retrait refusé tant que le worker bat\"\nf2 api DELETE /api/workers/$W | sed -n 's/^http=/retrait_worker_actif_http=/p'\necho \"== vidange avec une sandbox vivante\"\nfire2 worker drain \"$W\" --wait --timeout 20s; echo \"sandbox_vivante_exit=$?\"\necho \"== vidange après suppression\"\nf2 rm $ID >/dev/null\nfire2 worker drain \"$W\" --wait --timeout 60s; echo \"apres_rm_exit=$?\"\nfire2 worker drain \"$W\" --cancel\necho \"== scénario\"\ngo test -tags integration -count=1 -v -run '^TestG2_RemovedWorkerStaysGone$' ./test/divergence/ 2>&1 | grep -E '^(--- |ok|FAIL)'",
     "attendu": "Le retrait d'un worker actif est refusé (409), l'attente de vidange échoue avec le code 1 tant qu'une sandbox vit puis rend 0 après sa suppression, et le scénario passe.",
     "controles": [
      {
@@ -302,28 +305,36 @@
   {
    "id": "16.4",
    "titre": "Refuser un worker trop ancien",
-   "minutes": 90,
+   "minutes": 120,
    "piece": "x.enrole",
    "deps": [
-    "16.1"
+    "etape:3",
+    "etape:11",
+    "etape:15"
    ],
    "notions": [
-    "semver"
+    "protocole"
    ],
-   "but": "L'orchestrateur refuse l'inscription d'un worker dont la version est sous `MIN_WORKER_VERSION`, avec un message qui dit quoi faire, sans toucher aux workers déjà inscrits ; la liste signale ceux qui sont en retard.",
-   "pourquoi": "Après l'étape 3, un worker est refusé sous `MIN_WORKER_PROTOCOL`, mais ce nombre entier se relève à la main et ne dit rien à un opérateur, qui raisonne en versions (`0.3.0`). Sans plancher de version, une machine ajoutée plus tard avec un vieux binaire rejoint la flotte sans que rien ne la signale.",
+   "but": "Chaque worker annonce sa version, son commit et son numéro de protocole en s'inscrivant ; l'orchestrateur refuse l'inscription d'un worker dont le protocole est sous `MIN_WORKER_PROTOCOL`, avec un message qui dit quoi faire, sans toucher aux workers déjà inscrits ; `GET /api/workers` montre les trois champs.",
+   "pourquoi": "Au commit lu, le heartbeat ne porte aucune version et `RegisterWorker` ne contrôle que `worker_id` : une machine ajoutée avec un vieux binaire rejoint le parc, et l'opérateur n'a aucun moyen de voir quelle version tourne où. Le jour où un échange entre l'API et le worker change, le worker ancien est refusé sans que personne sache pourquoi.",
    "pas": [
-    "Tests rouges dans `internal/packages/orchestrator/event_grpc_test.go` (tag `integration`) : `TestRegisterWorker_RefusesOldVersion` (plancher 0.3.0, worker 0.2.9, `InvalidArgument` dont le message nomme les deux versions et dit « redeploy the worker »), `TestRegisterWorker_AcceptsMinimumVersion` (0.3.0 passe) et `TestReportWorkerHeartbeat_KeepsRegisteredWorkerWhenFloorRises`. Dans `workers_http_test.go` : `TestListWorkers_Outdated` (un worker 0.2.9 rendu `outdated:true`, un 0.3.0 rendu `outdated:false`).",
-    "Dans `internal/app/config.go`, ajoute `MIN_WORKER_VERSION` à côté de `MIN_WORKER_PROTOCOL` (tâche 3.8) ; vide, rien n'est refusé. Compare en semver `majeur.mineur.correctif`, comme E2B (`NodeSatisfiesFeatures`). Une version qui n'est pas du semver (`dev`, valeur sans `-ldflags` à l'étape 11) passe avec un avertissement ; une version vide est refusée seulement si le plancher est posé.",
-    "Applique la règle dans `RegisterWorker` seulement, à côté du test de `protocol` de 3.8, avec le même code `InvalidArgument` et la même ligne de log. Pas dans `ReportWorkerHeartbeat` : un heartbeat refusé fait vieillir `last_heartbeat`, le worker devient `inactive` et ses sandboxes sont échouées après `SANDBOX_WORKER_LOST_TIMEOUT`. Relever le minimum ne doit pas tuer un worker qui tourne.",
-    "`InvalidArgument` fait partie des codes que `refusedForGood` classe « pour de bon » : le worker journalise « an old worker against a newer orchestrator », attend de plus en plus, et sort avec 78 après 10 minutes, sans que systemd le relance. Les VM continuent de tourner. Ne change pas ce mécanisme, appuie-toi dessus.",
-    "Ajoute le champ booléen `outdated` à `GET /api/workers` : vrai quand la version du worker est sous le plancher. C'est ce qui montre à l'opérateur les workers à mettre à jour avant leur prochain redémarrage."
+    "Écris d'abord le scénario `TestF5_WorkerBelowMinimumProtocolIsRefused` dans `test/divergence/scenarios_control_test.go` (F1 à F4 viennent de l'étape 3). Ajoute `WithMinWorkerProtocol(n)` aux `ClusterOption` (`cluster.go:88`) et `WithProtocol(n)` aux `WorkerOption` (`simworker.go:79`). Minimum 2 : un worker au protocole 1 reçoit `InvalidArgument` à `RegisterWorker`, le message nomme les deux nombres et dit « redeploy the worker », et la table `worker` n'a pas de ligne à son nom ; un worker au protocole 2 s'inscrit. Il est rouge : rien de tout cela n'existe.",
+    "Écris ensuite `TestRegisterWorker_FloorRisingKeepsRegisteredWorker` dans `internal/packages/orchestrator/event_grpc_test.go` (tag `integration`) : un worker inscrit au protocole 1, puis un second serveur d'événements monté sur la même base avec le minimum 2 ; le `ReportWorkerHeartbeat` du worker est accepté et sa ligne reste `active`. Et `TestListWorkers_BuildFields` dans `internal/app/app_integration_test.go`, à côté de `TestListWorkers_Minimal` (tâche 3.12) : la liste rend `version`, `commit` et `protocol` d'un worker inscrit, et `protocol` vaut 0 pour un worker qui n'en a pas annoncé.",
+    "Dans `WorkerHeartbeat` (`proto/orchestrator/v1/orchestrator.proto:16`), ajoute `version`, `commit` et `protocol` dans les trois numéros libres qui suivent le dernier champ du message : 15 est pris par `snapshots` depuis la tâche 15.6, donc 16, 17 et 18 ; 12 et 13 sont réservés. Relis le fichier avant de choisir, puis `make proto`. Côté worker, `WorkerService` gagne un `SetWorkerBuild(version, commit string, protocol int)` à côté de `SetWorkerIdentity` (`worker_service.go:23`), appelé dans `cmd/worker/main.go` avec les valeurs de `internal/version` (créé à la tâche 11.1 : non vérifié ici, il n'existe pas au commit lu). Un ancien worker n'envoie rien : `protocol` vaut 0.",
+    "Migration `NNN_worker_build.sql` (prends le numéro libre suivant) : colonnes `version` et `commit` (`TEXT NOT NULL DEFAULT ''`) et `protocol` (`INT NOT NULL DEFAULT 0`). `Register` les écrit, pas `Update` : elles ne changent pas tant que le processus vit. Ajoute-les à `workerColumns` (`repository.go:49`) et à `scanWorker`, puis au tableau que rend `GET /api/workers`.",
+    "`app.Config` gagne `MinWorkerProtocol`, lu dans `MIN_WORKER_PROTOCOL` (`config.go`, à côté de `SandboxWorkerLostTimeout`) ; vide ou 0, rien n'est refusé. Dans `RegisterWorker` seulement, refuse `req.GetProtocol()` sous ce minimum par `InvalidArgument` : `worker protocol 1 is below the minimum 2: redeploy the worker`. Pas dans `ReportWorkerHeartbeat` : un heartbeat refusé fait vieillir `last_heartbeat`, le worker devient `inactive` et ses sandboxes sont échouées après `SANDBOX_WORKER_LOST_TIMEOUT` (2 minutes par défaut). Relever le minimum ne doit pas tuer un worker qui tourne.",
+    "`InvalidArgument` est déjà classé « pour de bon » par `refusedForGood` : le worker refusé journalise, attend de plus en plus et sort avec 78 après 10 minutes, sans que systemd le relance, et ses VM continuent de tourner. Ne change pas ce mécanisme. La règle d'ordre est dans `docs/ARCHITECTURE.md` (tâche 3.9) : un champ ajouté au heartbeat, l'orchestrateur d'abord ; le minimum se relève en dernier, quand tous les workers annoncent le nouveau niveau. Ici : champ livré partout, puis seulement `MIN_WORKER_PROTOCOL`."
    ],
    "ou": [
     {
      "nom": "internal/packages/orchestrator/event_grpc.go:124-137",
      "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/event_grpc.go#L124-L137",
-     "note": "`RegisterWorker` : au commit lu, seul contrôle `worker_id` non vide ; la tâche 3.8 y ajoute celui du protocole"
+     "note": "`RegisterWorker` : au commit lu, seul contrôle `worker_id` non vide"
+    },
+    {
+     "nom": "proto/orchestrator/v1/orchestrator.proto:16-37",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/proto/orchestrator/v1/orchestrator.proto#L16-L37",
+     "note": "`WorkerHeartbeat` : champs 1 à 11 et 14 pris, 12 et 13 réservés"
     },
     {
      "nom": "internal/packages/worker/heartbeat.go:105-119",
@@ -336,6 +347,11 @@
      "note": "refus pendant 10 minutes, puis sortie avec le code 78"
     },
     {
+     "nom": "test/divergence/cluster.go:88-109",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/test/divergence/cluster.go#L88-L109",
+     "note": "`ClusterOption` : comment une option change `app.Config` pour un scénario"
+    },
+    {
      "nom": "internal/app/config.go:34-41",
      "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/config.go#L34-L41",
      "note": "`SandboxWorkerLostTimeout` : combien de temps un worker muet garde ses sandboxes"
@@ -343,16 +359,16 @@
     {
      "nom": "e2b-infra packages/api/internal/orchestrator/placement/feature_compatibility.go:196",
      "url": "https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/api/internal/orchestrator/placement/feature_compatibility.go#L196",
-     "note": "`NodeSatisfiesFeatures` : version minimale par fonctionnalité"
+     "note": "`NodeSatisfiesFeatures` : E2B compare des versions semver par fonctionnalité ; fire2 compare un seul entier, plus simple à relever"
     }
    ],
-   "prediction": "Tu relèves le minimum au-dessus de la version de tous tes workers, sans rien redémarrer. Que montre `GET /api/workers` une minute plus tard ? Et après `systemctl restart fire2-worker` sur l'un d'eux ? Écris les deux réponses avant de lancer.",
+   "prediction": "Tu relèves `MIN_WORKER_PROTOCOL` au-dessus du protocole de tous tes workers, sans rien redémarrer. Que montre `GET /api/workers` une minute plus tard ? Et après `systemctl restart fire2-worker` sur l'un d'eux ? Écris les deux réponses avant de lancer.",
    "question": {
-    "q": "Pourquoi la vérification de version a-t-elle lieu à l'inscription et non à chaque heartbeat ?",
+    "q": "Pourquoi le minimum se contrôle-t-il à l'inscription et non à chaque heartbeat, et pourquoi le relève-t-on en dernier ?",
     "points": [
      "un heartbeat refusé laisse `last_heartbeat` vieillir : le worker devient `inactive` et ses sandboxes sont échouées au bout de 2 minutes",
-     "relever le minimum ne doit pas coûter les sandboxes des workers qui tournent déjà",
-     "à l'inscription, seul un nouveau processus est refusé : l'opérateur le voit tout de suite et ses VM ne dépendent pas de lui"
+     "relever le minimum ne doit pas coûter les sandboxes des workers qui tournent déjà ; à l'inscription, seul un nouveau processus est refusé et ses VM ne dépendent pas de lui",
+     "tant qu'un worker n'annonce pas le nouveau niveau, l'exiger refuserait un worker qui n'a rien de cassé : le champ part d'abord, l'exigence ensuite"
     ]
    },
    "indices": [
@@ -360,16 +376,17 @@
     "Notion : un contrôle de compatibilité placé sur un chemin répété peut faire plus de dégâts que la version qu'il refuse.",
     "Question : quelle différence y a-t-il, pour les sandboxes d'un worker, entre un refus à l'inscription et un refus au dixième heartbeat ?"
    ],
-   "apres": "L'orchestrateur refuse les inscriptions sous le minimum de version et signale les workers en retard, sans couper ceux qui tournent.",
+   "apres": "L'orchestrateur refuse les inscriptions sous le protocole minimum et montre la version de chaque worker, sans couper ceux qui tournent.",
    "preuve": {
-    "commandes": "echo \"== refus d'une version trop ancienne\"\ngo test -tags integration -count=1 -v -run '^(TestRegisterWorker_RefusesOldVersion|TestRegisterWorker_AcceptsMinimumVersion|TestReportWorkerHeartbeat_KeepsRegisteredWorkerWhenFloorRises|TestListWorkers_Outdated)$' ./internal/packages/orchestrator/ 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== la liste signale les workers en retard\"\nf2 api GET /api/workers | sed '/^http=/d' | jq -r '(if type==\"array\" then . else .workers end) | \"outdated_type=\\(map(.outdated | type) | unique | join(\",\"))\"'",
-    "attendu": "Quatre tests qui passent (refus, acceptation du plancher, worker déjà inscrit conservé, liste) et un champ `outdated` booléen sur chaque worker de la liste.",
+    "avant": "Docker doit tourner : les tests portent le tag `integration`.",
+    "commandes": "echo \"== le scénario F5 et les tests d'inscription\"\ngo test -tags integration -count=1 -v -run '^(TestF5_WorkerBelowMinimumProtocolIsRefused|TestRegisterWorker_FloorRisingKeepsRegisteredWorker|TestListWorkers_BuildFields)$' ./test/divergence/ ./internal/packages/orchestrator/ ./internal/app/ 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== la liste montre version, commit et protocole\"\nf2 api GET /api/workers | sed '/^http=/d' | jq -r '(if type==\"array\" then . else .workers end) | \"workers=\\(length) build_ok=\\(if all(.[]; has(\"version\") and has(\"commit\") and (.protocol | type) == \"number\") then \"oui\" else \"non\" end)\"'",
+    "attendu": "Les trois tests passent (refus sous le minimum, worker déjà inscrit conservé quand le minimum monte, liste avec version, commit et protocole) et chaque worker de la liste porte ses trois champs.",
     "controles": [
      {
-      "libelle": "le refus, le plancher, la conservation et la liste passent",
-      "compte": "^--- PASS: (TestRegisterWorker_RefusesOldVersion|TestRegisterWorker_AcceptsMinimumVersion|TestReportWorkerHeartbeat_KeepsRegisteredWorkerWhenFloorRises|TestListWorkers_Outdated)",
-      "min": 4,
-      "aide": "Moins de quatre tests passent : un test est rouge ou n'existe pas."
+      "libelle": "le scénario F5 et les deux tests d'inscription passent",
+      "compte": "^--- PASS: (TestF5_WorkerBelowMinimumProtocolIsRefused|TestRegisterWorker_FloorRisingKeepsRegisteredWorker|TestListWorkers_BuildFields) ",
+      "min": 3,
+      "aide": "Moins de trois tests passent : un test est rouge, n'existe pas, ou `-run` ne le trouve pas."
      },
      {
       "libelle": "aucun test en échec",
@@ -377,15 +394,14 @@
       "aide": "Un test est rouge."
      },
      {
-      "libelle": "la liste porte un champ outdated booléen",
-      "motif": "^outdated_type=boolean$",
-      "aide": "Le champ `outdated` manque, n'est pas un booléen, ou la liste est vide."
+      "libelle": "la liste porte version, commit et protocole numérique",
+      "motif": "^workers=[1-9]\\d* build_ok=oui$",
+      "aide": "Un champ manque dans la projection, `protocol` n'est pas un nombre, ou aucun worker n'est inscrit sur ton orchestrateur d'essai."
      }
-    ],
-    "avant": "Docker doit tourner : les tests portent le tag `integration`."
+    ]
    },
-   "exemple_sortie": "== refus d'une version trop ancienne\n--- PASS: TestRegisterWorker_RefusesOldVersion (0.41s)\n--- PASS: TestRegisterWorker_AcceptsMinimumVersion (0.38s)\n--- PASS: TestReportWorkerHeartbeat_KeepsRegisteredWorkerWhenFloorRises (0.52s)\n--- PASS: TestListWorkers_Outdated (0.44s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t1.91s\n== la liste signale les workers en retard\noutdated_type=boolean",
-   "exemple_rate": "== refus d'une version trop ancienne\n--- PASS: TestRegisterWorker_AcceptsMinimumVersion (0.38s)\n--- FAIL: TestRegisterWorker_RefusesOldVersion (0.41s)\nFAIL\n== la liste signale les workers en retard\noutdated_type="
+   "exemple_sortie": "== le scénario F5 et les tests d'inscription\n--- PASS: TestF5_WorkerBelowMinimumProtocolIsRefused (1.84s)\nok  \tgithub/nallanos/fire2/test/divergence\t2.20s\n--- PASS: TestRegisterWorker_FloorRisingKeepsRegisteredWorker (0.52s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t1.91s\n--- PASS: TestListWorkers_BuildFields (0.44s)\nok  \tgithub/nallanos/fire2/internal/app\t1.30s\n== la liste montre version, commit et protocole\nworkers=2 build_ok=oui",
+   "exemple_rate": "== le scénario F5 et les tests d'inscription\n--- FAIL: TestF5_WorkerBelowMinimumProtocolIsRefused (0.41s)\nFAIL\n--- PASS: TestRegisterWorker_FloorRisingKeepsRegisteredWorker (0.52s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t1.91s\n--- PASS: TestListWorkers_BuildFields (0.44s)\n== la liste montre version, commit et protocole\nworkers=1 build_ok=non"
   },
   {
    "id": "16.5",
@@ -395,10 +411,11 @@
    "deps": [
     "16.1"
    ],
+   "option": true,
    "notions": [
     "vidange"
    ],
-   "but": "Redémarrer un worker qui porte trois sandboxes ne coupe aucune VM, le temps de retour est mesuré, et une page écrit l'ordre de mise à jour de l'API et des workers.",
+   "but": "Redémarrer un worker qui porte trois sandboxes ne coupe aucune VM, le temps de retour est mesuré, et une page écrit l'ordre de mise à jour de l'API et des workers (utile à la première mise à jour d'un worker chargé).",
    "pourquoi": "`KillMode=process` fait déjà survivre les VM à un redémarrage du worker, mais aucune mesure ne le montre sur une vraie machine et aucune page ne dit dans quel ordre mettre à jour l'API et les workers. Sans cette trace, la première mise à jour d'un worker chargé reste un pari.",
    "pas": [
     "Écris `docs/mise-a-jour.md` : l'ordre (migrations de base, API, puis workers un par un), la règle « l'API N accepte les workers N et N-1 » (un worker plus récent que l'API peut envoyer un champ que l'API refuse, et finir en code 78) et la règle « un worker N reprend les shims N-1 tant qu'il en existe ». Appuie-toi sur le commentaire de `binary.yml` pour la seconde.",
@@ -491,7 +508,7 @@
    "minutes": 90,
    "piece": "x.enrole",
    "deps": [
-    "16.1"
+    "16.4"
    ],
    "notions": [
     "jeton"
@@ -503,7 +520,7 @@
     "Migration `NNN_worker_enrollment.sql` : table `worker_enrollment` (`id`, `name`, `secret_hash`, `expires_at`, `used_at`, `used_from`). Le secret fait 256 bits tirés de `crypto/rand` (comme les sessions, `auth/service.go`) et n'est stocké que haché : SHA-256 suffit à cette entropie.",
     "`POST /api/workers/tokens` `{\"name\":\"w2\",\"ttl\":3600}` rend `{\"token\":…,\"expires_at\":…}`, pour un utilisateur authentifié. Le nom suit `^[a-z0-9-]{1,40}$` ; la durée par défaut est d'une heure, le minimum d'une seconde (les tests en ont besoin). Refuse en 409 un nom déjà porté par un worker inscrit : sinon le jeton servirait à prendre sa place.",
     "`POST /api/workers/enroll` `{\"token\":…,\"name\":…}`, sans identifiant utilisateur : consomme le jeton avec une seule instruction `UPDATE … SET used_at = now() WHERE secret_hash = $1 AND name = $2 AND used_at IS NULL AND expires_at > now() RETURNING …`. Pas de lecture suivie d'une écriture : deux machines qui présentent le même jeton en même temps ne doivent pas passer toutes les deux. Toute cause de refus rend le même 401.",
-    "Réponse : `{\"worker_id\":…,\"worker_token\":…}`, le jeton durable de ce worker (celui de l'étape 3, qui devient son `WORKER_TOKEN`), par la fonction de l'étape 3 qui le crée. Journalise le nom et l'adresse source de chaque échange, réussi ou non. Non vérifié ici : le code n'a pas de rôle administrateur, donc tout utilisateur authentifié peut créer un jeton, vider ou retirer un worker ; `RequireAuth` suffit tant que l'instance n'a qu'un opérateur, écris-le dans `docs/ajouter-un-worker.md`."
+    "Réponse : `{\"worker_id\":…,\"worker_token\":…}`, le jeton durable de ce worker (celui de l'étape 3, qui devient son `WORKER_TOKEN`), par la fonction de l'étape 3 qui le crée. Journalise le nom et l'adresse source de chaque échange, réussi ou non. Non vérifié ici : le code n'a pas de rôle administrateur, donc tout utilisateur authentifié peut créer un jeton, vider ou retirer un worker ; `RequireAuth` suffit tant que l'instance n'a qu'un opérateur, crée `docs/ajouter-un-worker.md` avec cette phrase (la tâche 16.15 le complète)."
    ],
    "ou": [
     {
@@ -590,17 +607,19 @@
    "deps": [
     "16.6"
    ],
+   "option": true,
    "notions": [
     "ca",
     "mtls",
-    "empreinte"
+    "empreinte",
+    "csr"
    ],
-   "but": "Le jeton embarque l'empreinte d'une CA interne ; l'échange d'une CSR rend un certificat client de 30 jours au nom que porte le jeton, jamais à celui que la CSR demande ; une table porte l'identité du worker.",
+   "but": "Le jeton embarque l'empreinte d'une CA interne ; l'échange d'une CSR rend un certificat client de 30 jours au nom que porte le jeton, jamais à celui que la CSR demande ; une table porte l'identité du worker (utile si tes machines ne partagent pas un réseau privé : sans certificat, le jeton durable passe en clair).",
    "pourquoi": "Un jeton par worker passé en métadonnée gRPC voyage en clair tant que le canal n'est pas chiffré (`insecure.NewCredentials()` des deux côtés, `worker_pool.go:84` et `event_grpc.go:344`), et un worker compromis le garde jusqu'à une rotation à la main. Un certificat de 30 jours lie l'identité à une clé qui ne quitte jamais la machine.",
    "pas": [
     "Tests rouges dans `internal/packages/pki/pki_test.go` : `TestCA_IssuedCertIdentifiesWorker` (le nom commun, CN, du certificat est le nom du worker même quand la CSR en demande un autre, la durée est de 30 jours, la chaîne se vérifie avec la CA) et `TestCA_RejectsCSRWithBadSignature` (une CSR dont la signature ne se vérifie pas est refusée).",
-    "`internal/packages/pki/ca.go` avec `crypto/x509` seulement : au premier démarrage de l'API, crée une CA ECDSA P-256 valable 10 ans dans `FIRE2_PKI_DIR` (clé en 0600, jamais dans une sauvegarde de base). `Issue(csr, workerID, 30*24h)` : vérifie la signature de la CSR, CN égal au nom du worker, usage « authentification client », numéro de série aléatoire de 128 bits.",
-    "Le jeton devient `<sha256 de la CA>.<secret>` (le modèle de K3s) : la route de création le compose, et `enroll` ne hache que la partie après le point.",
+    "`internal/packages/pki/ca.go` avec `crypto/x509` seulement : au premier démarrage de l'API, crée une CA (courbe elliptique ECDSA P-256) valable 10 ans dans `FIRE2_PKI_DIR` (clé en 0600, jamais dans une sauvegarde de base). `Issue(csr, workerID, 30*24h)` : vérifie la signature de la CSR, CN égal au nom du worker, usage « authentification client », numéro de série aléatoire de 128 bits.",
+    "Le jeton devient `<sha256 de la CA>.<secret>` (le modèle de K3s) : l'empreinte est en hexadécimal minuscule, 64 caractères, calculée sur le certificat de la CA au format DER (le binaire, pas le texte PEM) : la route de création le compose, et `enroll` ne hache que la partie après le point.",
     "`POST /api/workers/enroll` accepte `csr` et rend, en plus de `worker_id` et `worker_token` (tâche 16.6), `{certificate, ca, expires_at}`. Table `worker_identity` (`worker_id`, `cert_serial`, `cert_expires_at`, `revoked_at`) : c'est elle, pas la ligne `worker`, qui porte l'identité, puisque la ligne n'existe qu'après la première inscription.",
     "La clé privée est générée sur la machine et n'en sort jamais. Que le client vérifie la CA contre l'empreinte du jeton avant d'envoyer son secret, c'est la tâche suivante : ici la route ne fait que signer."
    ],
@@ -641,7 +660,7 @@
    ],
    "apres": "Un worker obtient un certificat client au nom que son jeton autorise, signé par une CA dont l'empreinte est dans le jeton.",
    "preuve": {
-    "avant": "Le serveur d'essai tourne avec la version de la tâche 16.6, et `openssl`, `jq` et `sha256sum` sont installés sur ton poste.",
+    "avant": "Le serveur d'essai tourne avec la version de la tâche 16.6 et `FIRE2_PKI_DIR` posé (la CA se crée au premier démarrage), et `openssl`, `jq` et `sha256sum` sont installés sur ton poste.",
     "commandes": "N=essai-$RANDOM\nD=$(mktemp -d)\necho \"== jeton et demande de certificat\"\nT=$(f2 api POST /api/workers/tokens \"{\\\"name\\\":\\\"$N\\\",\\\"ttl\\\":600}\" | sed '/^http=/d' | jq -r .token)\nopenssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout $D/w.key -subj \"/CN=usurpe-$RANDOM\" -out $D/w.csr 2>/dev/null\nCORPS=$(jq -nc --arg t \"$T\" --arg n \"$N\" --rawfile c $D/w.csr '{token:$t,name:$n,csr:$c}')\necho \"== échange\"\nf2 api POST /api/workers/enroll \"$CORPS\" | sed '/^http=/d' > $D/rep.json\njq -r .certificate $D/rep.json > $D/w.crt\njq -r .ca $D/rep.json > $D/ca.crt\nopenssl x509 -in $D/w.crt -noout -subject | sed 's/^subject=.*CN *= */sujet_cn=/'\nopenssl verify -CAfile $D/ca.crt $D/w.crt 2>&1 | sed 's/^.*: /verification_ca=/'\nr=non\nif openssl x509 -in $D/w.crt -noout -checkend $((29*86400)) >/dev/null && ! openssl x509 -in $D/w.crt -noout -checkend $((31*86400)) >/dev/null; then r=oui; fi\necho \"validite_30j=$r\"\nF=$(openssl x509 -in $D/ca.crt -outform DER | sha256sum | cut -d' ' -f1)\nr=non; [ \"$F\" = \"${T%%.*}\" ] && r=oui\necho \"empreinte_dans_le_jeton=$r\"\necho \"== même jeton, deuxième fois\"\necho \"reutilisation_http=$(f2 api POST /api/workers/enroll \"$CORPS\" | sed -n 's/^http=//p')\"\necho \"== tests\"\ngo test -count=1 -v -run '^(TestCA_IssuedCertIdentifiesWorker|TestCA_RejectsCSRWithBadSignature)$' ./internal/packages/pki/ 2>&1 | grep -E '^(--- |FAIL)'\nrm -rf $D",
     "attendu": "Le certificat porte le nom du jeton et non celui de la CSR, se vérifie avec la CA reçue, vaut 30 jours, la CA a l'empreinte du jeton, le jeton ne sert pas deux fois, et les deux tests passent.",
     "controles": [
@@ -689,18 +708,19 @@
    "deps": [
     "16.7"
    ],
+   "option": true,
    "notions": [
     "ca",
     "empreinte"
    ],
-   "but": "Le client n'envoie son secret qu'à un serveur qui prouve, par la CA dont l'empreinte est dans le jeton, qu'il est le bon ; l'orchestrateur a un certificat serveur signé par cette CA, et l'échange rend l'adresse du tunnel.",
+   "but": "Le client n'envoie son secret qu'à un serveur qui prouve, par la CA dont l'empreinte est dans le jeton, qu'il est le bon ; l'orchestrateur a un certificat serveur signé par cette CA, et l'échange rend l'adresse du tunnel (utile pour joindre l'orchestrateur par un réseau public).",
    "pourquoi": "Un échange en HTTP clair laisse lire le secret, la CSR et le jeton durable de la réponse, et les utiliser avant la machine : le jeton est à usage unique, donc celui qui passe le premier gagne. C'est la situation de la démo : une machine derrière une box, sur un réseau public.",
    "pas": [
     "Tests rouges dans `internal/packages/pki/pki_test.go` : `TestEnroll_FingerprintMismatchRefused` (le client refuse un serveur dont la CA n'a pas l'empreinte du jeton, avant d'envoyer quoi que ce soit) et `TestCA_IssueServerCertCoversHosts` (certificat d'usage « authentification serveur », noms alternatifs égaux aux hôtes donnés, chaîne vérifiable).",
     "`ca.IssueServer(hosts []string, 90*24h)` : le certificat serveur du tunnel et de l'enrôlement, avec pour noms les hôtes de `FIRE2_TUNNEL_ADDR` et `FIRE2_ENROLL_ADDR` (IP ou DNS). L'API le renouvelle à chaque démarrage.",
     "`FIRE2_ENROLL_ADDR` dans `internal/app/config.go` (vide : désactivé) : un second serveur HTTP, en TLS avec ce certificat et la CA dans la chaîne, qui ne monte que `POST /api/workers/enroll`. Les écoutes existantes ne changent pas.",
     "Client `pki.Enroll(ctx, url, token, name)` : se connecte avec `InsecureSkipVerify` et sa propre `VerifyPeerCertificate`, qui exige que la chaîne présentée se vérifie jusqu'à une CA dont le SHA-256 est celui du jeton. Seulement alors il envoie le secret et la CSR. Il refuse une URL en `http://` hors boucle locale.",
-    "`enroll` rend aussi `tunnel_addr`, la valeur de `FIRE2_TUNNEL_ADDR` (la tâche 16.10 l'écoute). Écris la limite dans `docs/ajouter-un-worker.md` : l'enrôlement en `http://` ne vaut que pour la boucle locale."
+    "`enroll` rend aussi `tunnel_addr`, la valeur de `FIRE2_TUNNEL_ADDR` (la tâche 16.10 l'écoute). Écris la limite dans `docs/ajouter-un-worker.md` (créée à la tâche 16.6) : `fire2 worker join` accepte `http://` seulement pour la boucle locale et le tailnet, et `https://` passe par `pki.Enroll`."
    ],
    "ou": [
     {
@@ -734,7 +754,7 @@
    ],
    "apres": "Un worker n'envoie son secret qu'à un orchestrateur dont la CA est celle de son jeton, et apprend l'adresse du tunnel par la même réponse.",
    "preuve": {
-    "avant": "L'orchestrateur d'essai tourne avec `FIRE2_ENROLL_ADDR` posé, et `FIRE2_ENROLL_HOST` (`hôte:port`) est son adresse vue de ton poste.",
+    "avant": "L'orchestrateur d'essai tourne avec `FIRE2_PKI_DIR`, `FIRE2_ENROLL_ADDR` et `FIRE2_TUNNEL_ADDR` posés (redéploie-le si besoin), et tu exportes `FIRE2_ENROLL_HOST=<hôte:port de l'écoute TLS>`, son adresse vue de ton poste. Cette variable désigne l'écoute TLS d'enrôlement, pas l'API.",
     "commandes": "echo \"== l'écoute d'enrôlement répond en TLS\"\ncurl -sk -o /dev/null -w 'enrolement_https_http=%{http_code}\\n' -X POST -d '{\"token\":\"x.y\",\"name\":\"x\"}' https://$FIRE2_ENROLL_HOST/api/workers/enroll\necho \"== elle ne sert rien d'autre\"\ncurl -sk -o /dev/null -w 'autre_route_http=%{http_code}\\n' https://$FIRE2_ENROLL_HOST/api/sandboxes\necho \"== tests\"\ngo test -count=1 -v -run '^(TestEnroll_FingerprintMismatchRefused|TestCA_IssueServerCertCoversHosts)$' ./internal/packages/pki/ 2>&1 | grep -E '^(--- |FAIL)'",
     "attendu": "L'écoute d'enrôlement répond 401 à un jeton faux en HTTPS, rend 404 pour toute autre route, et les deux tests passent.",
     "controles": [
@@ -772,15 +792,16 @@
    "deps": [
     "16.1"
    ],
+   "option": true,
    "notions": [
     "tunnel",
     "multiplexage"
    ],
-   "but": "Les sept endroits qui calculent l'adresse d'un worker passent par une seule fonction qui choisit entre l'adresse directe et une session ouverte par le worker ; un test fait travailler l'orchestrateur et un worker à travers une session yamux, sans réseau.",
+   "but": "Les sept endroits qui calculent l'adresse d'un worker passent par une seule fonction qui choisit entre l'adresse directe et une session ouverte par le worker ; un test fait travailler l'orchestrateur et un worker à travers une session yamux, sans réseau (utile pour un worker derrière un NAT, sans tailnet).",
    "pourquoi": "Sept appels à `normalizeWorkerAddress(worker.Address, worker.Port)` construisent la cible, et un worker sans port déclaré est ignoré (adresse vide, `continue`). Un worker derrière un NAT n'a pas d'adresse : tant que le calcul est dispersé, ajouter le tunnel veut dire toucher sept fichiers en même temps, avec le banc de divergence comme seul filet.",
    "pas": [
     "Tests rouges dans `internal/packages/orchestrator/tunnel_registry_test.go` : `TestWorkerClient_ThroughSession` (le vrai `WorkerGRPCServer` sert sur une session yamux ouverte par le worker vers l'orchestrateur, sur une boucle locale ; `GetWorkerInfo` répond) et `TestWorkerClient_NoTunnelIsUnavailable` (pas de session : `codes.Unavailable` vite, sans attendre).",
-    "`go get github.com/hashicorp/yamux`. Une `*yamux.Session` est aussi un `net.Listener` (`Accept`, `Close`, `Addr`) : le worker y sert son gRPC tel quel. Licence MPL-2.0, au niveau du fichier : non vérifié ici avec la licence choisie à l'étape 1 ; `rancher/remotedialer` (Apache-2.0) est l'autre option, plus lourde (websocket).",
+    "`go get github.com/hashicorp/yamux`. Une `*yamux.Session` est aussi un `net.Listener` (`Accept`, `Close`, `Addr`) : le worker y sert son gRPC tel quel. Licence MPL-2.0 (Mozilla Public License, qui ne vise que les fichiers de yamux ; page du dépôt, lue le 24/12/2026) : elle s'applique aux fichiers de yamux, pas aux tiens, tant que tu ne les modifies pas, et l'étape 1 pose Apache-2.0 (lecture de la licence, pas un avis juridique) ; `rancher/remotedialer` (Apache-2.0) est l'autre option, plus lourde (websocket).",
     "`internal/packages/orchestrator/tunnel_registry.go` : une table `id de worker → session` protégée par un mutex. `Set` remplace la session précédente et la ferme. `Dialer(id)` rend une fonction pour `grpc.WithContextDialer` qui ouvre un flux de la session, ou `ErrNoTunnel`.",
     "`WorkerClient` prend désormais le `worker` entier. Pour un worker en `tunnel` : cible `passthrough:///<id>` (`grpc.NewClient` résout par défaut avec `dns`) et le dialer du registre. Pour un worker direct : le comportement actuel. La clé du pool devient id, transport et adresse, pour qu'un worker qui revient avec un autre port soit toujours remplacé.",
     "Remplace les sept appels (`grpc_client.go` lignes 86 et 113, `create_sandbox_worker.go` lignes 264 et 386, `remove_sandbox.go` ligne 32, `http.go` lignes 386 et 562) et fais en sorte que `normalizeWorkerAddress` ne soit plus appelée qu'à l'intérieur de la nouvelle fonction.",
@@ -876,20 +897,21 @@
     "16.8",
     "16.9"
    ],
+   "option": true,
    "notions": [
     "tunnel",
     "multiplexage",
     "mtls"
    ],
-   "but": "L'orchestrateur écoute une connexion TLS mutuelle sur un second listener réservé au tunnel, y monte une session yamux par worker, identifie le worker par le CN de son certificat et l'appelle par cette session ; le listener gRPC en clair ne change pas.",
+   "but": "L'orchestrateur écoute une connexion TLS mutuelle sur un second listener réservé au tunnel, y monte une session yamux par worker, identifie le worker par le CN de son certificat et l'appelle par cette session ; le listener gRPC en clair ne change pas (utile pour un worker derrière un NAT, sans tailnet).",
    "pourquoi": "L'API appelle le worker à l'adresse qu'il déclare (`worker_pool.go:83`) : une machine derrière un NAT, sans Tailscale, ne peut pas être appelée. K3s et Nomad font l'inverse, le client ouvre la connexion et le serveur la réutilise. La tâche 16.9 a rendu ce changement local.",
    "prediction": "Un `exec` qui imprime 1 Mio passe par un flux yamux dont la fenêtre par défaut est de 256 Kio (`MaxStreamWindowSize`). Se bloque-t-il, ou ralentit-il seulement ? Écris ta réponse, puis vérifie avec l'`exec` de 1 Mio de `TestG3`.",
    "pas": [
-    "Scénarios rouges d'abord. Ajoute `WithTunnel()` aux options de `SimWorker` (`test/divergence/simworker.go`) : le worker simulé n'ouvre aucun port TCP, il se connecte avec un certificat de test et sert dans la session. `TestG3_WorkerBehindNATServesThroughTunnel` : création, `exec`, `exec` qui imprime 1 Mio, suppression par l'API, et les lignes `G3: ports_ouverts_cote_worker=N` (compte les appels à `net.Listen` du worker simulé, jamais écrit en dur) et `G3: exec_1mio_ms=N`. Puis `TestTunnel_CertNameMustMatchWorkerID` dans `internal/packages/orchestrator/tunnel_test.go` (tag `integration`) : un certificat au nom `a` qui appelle `RegisterWorker`, `ReportWorkerHeartbeat` et `IngestSandboxEvent` avec `worker_id=b` reçoit `PermissionDenied`.",
+    "Scénarios rouges d'abord. Ajoute `WithTunnel()` aux options de `SimWorker` (`test/divergence/simworker.go`) : le worker simulé n'ouvre aucun port TCP, il se connecte avec un certificat de test et sert dans la session. `TestG3_WorkerBehindNATServesThroughTunnel` : création, `exec`, `exec` qui imprime 1 Mio, suppression par l'API, et journalise une seule ligne `G3: ports_ouverts_cote_worker=<N> sandbox=ok exec=ok exec_1mio_ms=<ms> delete=ok`. `N` compte les appels à `net.Listen` du worker simulé (jamais écrit en dur), chaque `ok` n'est écrit que si l'étape a réussi, et `exec_1mio_ms` mesure l'`exec` qui imprime 1 Mio, dont la sortie est comptée octet pour octet. Puis `TestTunnel_CertNameMustMatchWorkerID` dans `internal/packages/orchestrator/tunnel_test.go` (tag `integration`) : un certificat au nom `a` qui appelle `RegisterWorker`, `ReportWorkerHeartbeat` et `IngestSandboxEvent` avec `worker_id=b` reçoit `PermissionDenied`.",
     "Orchestrateur : `FIRE2_TUNNEL_ADDR` dans `internal/app/config.go` (vide : tunnel désactivé). Un `tls.Listen` avec le certificat serveur de la tâche 16.8 et `ClientAuth: tls.RequireAndVerifyClientCert` contre la CA ; pour chaque connexion, `yamux.Server`, identité = CN du certificat, `tunnels.Set(CN, session)`. C'est un second listener : celui de gRPC reste en clair pour Tailscale et garde la garde de la tâche 3.1. Le tunnel s'écoute sur une adresse publique, avec TLS mutuel obligatoire : écris cette exception à `FIRE2_ALLOW_PUBLIC_GRPC_BIND` dans `docs/ARCHITECTURE.md`.",
     "Un `grpc.Server` par session, qui sert `OrchestratorService` (`app.NewEventServer`) avec un intercepteur fabriqué avec l'identité lue dans le certificat de la connexion : dans la session il n'y a plus de TLS par appel, donc l'identité vient de la connexion qui l'a ouverte. L'intercepteur compare le CN au `worker_id` des trois appels et rend `PermissionDenied` sinon.",
     "À l'inscription par une session, écris `transport = tunnel` ; la liste montre `connect:\"tunnel\"`. Une nouvelle session du même worker remplace l'ancienne et la ferme : un worker redémarré se reconnecte avant que l'ancienne session ait expiré.",
-    "Garde `EnableKeepAlive` de yamux et règle l'intervalle à 10 secondes (défaut : 30) : une session d'un worker au repos doit se détecter morte. Valeur non mesurée contre un vrai NAT."
+    "Garde `EnableKeepAlive` de yamux et règle l'intervalle à 10 secondes (défaut de yamux : 30 s, lu dans `mux.go` du dépôt) : une session d'un worker au repos doit se détecter morte. Valeur non mesurée contre un vrai NAT, non vérifiable ici."
    ],
    "ou": [
     {
@@ -946,7 +968,8 @@
       "libelle": "l'exec de 1 Mio passe",
       "motif": "G3: .*exec_1mio_ms=(\\d+)",
       "max": 60000,
-      "aide": "Le flux se bloque : regarde la fenêtre de yamux et la lecture côté orchestrateur."
+      "aide": "Le flux se bloque (regarde la fenêtre de yamux et la lecture côté orchestrateur), ou la durée est 0 : la sortie n'a pas été lue.",
+      "min": 1
      },
      {
       "libelle": "les deux tests passent",
@@ -972,18 +995,20 @@
    "deps": [
     "16.10"
    ],
+   "option": true,
    "notions": [
     "tunnel",
     "nat"
    ],
-   "but": "Le vrai worker ouvre sa connexion TLS mutuelle vers l'orchestrateur, y sert son gRPC, y envoie heartbeats et événements, et la rétablit seul après une coupure.",
+   "but": "Le vrai worker ouvre sa connexion TLS mutuelle vers l'orchestrateur, y sert son gRPC, y envoie heartbeats et événements, et la rétablit seul après une coupure (utile pour un worker derrière un NAT, sans tailnet).",
    "pourquoi": "Tant que le worker ouvre un `net.Listen` (`worker/grpc_client.go:204`), une machine derrière un NAT reste injoignable : le scheduler la voit, l'API ne peut pas l'appeler. Et une connexion sortante qui tombe sans reprise automatique laisserait le worker muet jusqu'à `SANDBOX_WORKER_LOST_TIMEOUT`.",
    "pas": [
     "Scénario rouge d'abord : `TestG4_TunnelReconnectsAfterCut` dans `test/divergence`. `Partition(true)` d'un `SimWorker` en tunnel ferme sa session et refuse les reconnexions ; `Partition(false)` 3 secondes plus tard les autorise. La sandbox reste `running` (même logique que A6), le worker revient, et le test imprime `G4: coupure_ms=… reconnexion_apres_ms=… sandbox_running=oui|non`.",
-    "Worker : si `FIRE2_ORCHESTRATOR_TUNNEL` est posé, pas de `net.Listen`, et `ORCHESTRATOR_GRPC_ADDR` n'est pas lu. Le certificat, la clé et la CA se lisent dans `FIRE2_IDENTITY_DIR` ; `WORKER_ID` doit égaler le CN du certificat, sinon la tâche 16.10 refuse tout en `PermissionDenied`. `WORKER_TOKEN` reste obligatoire (tâche 3.6).",
+    "Worker : si `FIRE2_ORCHESTRATOR_TUNNEL` est posé, pas de `net.Listen`, et `ORCHESTRATOR_GRPC_ADDR` n'est pas lu. Le certificat, la clé et la CA se lisent dans `FIRE2_IDENTITY_DIR` ; `WORKER_ID` doit égaler le CN du certificat, sinon la tâche 16.10 refuse tout en `PermissionDenied`. `WORKER_TOKEN` reste obligatoire (tâche 3.8).",
     "`ServeGRPC` (`worker/grpc_client.go:204`) prend aujourd'hui une adresse et fait `net.Listen` lui-même, puis lit le port lié (`SetListenPort`, avec un cast vers `*net.TCPAddr` qui échouerait sur une session). Fais-lui prendre un `net.Listener`, sans `SetListenPort` en mode tunnel : une boucle de connexion avec attente croissante (1 s doublée jusqu'à 30 s) ouvre `yamux.Client` et sert dedans, sans port. Le heartbeat ne porte ni adresse ni port.",
     "`NewEventClient` (`event_grpc.go:343`) reçoit une variante dont le dialer ouvre un flux dans la session courante : heartbeats et événements remontent par la même connexion. Une session perdue fait redialer à la prochaine tentative, sans attendre un délai de gRPC.",
-    "Vérifie dans `cmd/worker/main.go` que `Recover` passe toujours avant la première connexion : la reconnexion ne doit pas annoncer zéro VM."
+    "Vérifie dans `cmd/worker/main.go` que `Recover` passe toujours avant la première connexion : la reconnexion ne doit pas annoncer zéro VM.",
+    "Apprends à `fire2 worker join` (tâche 16.15) le mode tunnel : avec une URL en `https://`, il appelle `pki.Enroll` (tâche 16.8) au lieu de l'échange en clair, écrit `FIRE2_ORCHESTRATOR_TUNNEL=<tunnel_addr rendu>` et `FIRE2_IDENTITY_DIR` dans `worker.env`, et laisse `ORCHESTRATOR_GRPC_ADDR` de côté. Si tu n'as pas fait 16.15, retiens seulement ces trois lignes : `join` les écrira plus tard."
    ],
    "ou": [
     {
@@ -1060,10 +1085,11 @@
    "deps": [
     "16.11"
    ],
+   "option": true,
    "notions": [
     "mtls"
    ],
-   "but": "Le worker renouvelle son certificat à mi-vie sur la connexion déjà authentifiée, sans nouveau jeton, et recharge ses fichiers sans couper le tunnel.",
+   "but": "Le worker renouvelle son certificat à mi-vie sur la connexion déjà authentifiée, sans nouveau jeton, et recharge ses fichiers sans couper le tunnel (utile si tu utilises des certificats : sans renouvellement, tous les workers enrôlés le même jour sont coupés ensemble).",
    "pourquoi": "Un certificat de 30 jours sans renouvellement coupe tous les workers enrôlés le même jour, et le seul remède serait un nouveau jeton par machine.",
    "pas": [
     "Tests rouges. `TestRenew_AtHalfLife` (`internal/packages/pki`) : `ShouldRenew(cert, now)` est faux avant la moitié de la vie du certificat et vrai après. `TestG5_WorkerRenewsItsCertificate` (divergence, certificats de test à vie courte) : le worker simulé en tunnel reçoit un certificat de numéro de série différent et la sandbox reste servie ; le test imprime `G5: serie_change=oui|non tunnel_ouvert=oui|non`.",
@@ -1130,17 +1156,18 @@
    "deps": [
     "16.11"
    ],
+   "option": true,
    "notions": [
     "revocation",
     "mtls"
    ],
-   "but": "Une révocation coupe le tunnel du worker dans la minute et refuse son prochain heartbeat pour de bon, sur le tunnel comme sur le listener gRPC normal.",
+   "but": "Une révocation coupe le tunnel du worker dans la minute et refuse son prochain heartbeat pour de bon, sur le tunnel comme sur le listener gRPC normal (utile quand une machine disparaît ou est volée).",
    "pourquoi": "Sans révocation, une machine volée garde l'accès. Et un rejet à la poignée de main TLS arrive côté worker comme `Unavailable`, que `refusedForGood` ne classe pas pour de bon : le worker reboucle au lieu de s'arrêter. Le jeton durable de la tâche 16.6 est dérivé d'une graine (tâche 3.5) : il ne se révoque pas seul, il faut que l'intercepteur consulte la table d'identité.",
    "pas": [
-    "Tests rouges. `TestRevoke_UnknownWorkerIs404` (`orchestrator`, tag `integration`). `TestG6_RevokedWorkerIsDisconnectedAndRefused` (divergence) : après révocation, la session se ferme, le heartbeat suivant donne `PermissionDenied`, et le même `worker_id` qui se présente avec son jeton durable sur le listener gRPC normal est refusé aussi.",
-    "`POST /api/workers/{id}/revoke` : pose `revoked_at` sur la ligne `worker_identity` (une liste d'autorisation, pas de CRL à cette échelle), ferme la session du registre, 204, idempotent, 404 pour un nom sans identité. Après révocation, le même nom peut s'enrôler de nouveau avec un nouveau jeton.",
+    "Tests rouges. `TestRevoke_UnknownWorkerIs404` (`orchestrator`, tag `integration`). `TestG6_RevokedWorkerIsDisconnectedAndRefused` (divergence), qui journalise `G6: tunnel_coupe_en_ms=<ms> heartbeat=<code gRPC> jeton_durable=<code gRPC>` (les codes tels que `status.Code(err).String()` les rend) : après révocation, la session se ferme, le heartbeat suivant donne `PermissionDenied`, et le même `worker_id` qui se présente avec son jeton durable sur le listener gRPC normal est refusé aussi.",
+    "`POST /api/workers/{id}/revoke` : pose `revoked_at` sur la ligne `worker_identity` (une liste d'autorisation, sans liste de certificats révoqués, ou CRL, à cette échelle), ferme la session du registre, 204, idempotent, 404 pour un nom sans identité. Après révocation, le même nom peut s'enrôler de nouveau avec un nouveau jeton.",
     "À la connexion et à chaque heartbeat, compare le numéro de série du certificat à `cert_serial` et à `revoked_at`, et ferme la session d'un certificat expiré : une connexion ouverte pendant des semaines survit sinon à son certificat, puisque la vérification n'a lieu qu'à la poignée de main.",
-    "Les intercepteurs de la tâche 3.5 refusent aussi un `worker_id` révoqué, quel que soit le chemin : donne à `OrchestratorServerOptions` une fonction `isRevoked(workerID) bool` lue dans `worker_identity`.",
+    "Les intercepteurs de la tâche 3.6 refusent aussi un `worker_id` révoqué, quel que soit le chemin : donne à `OrchestratorServerOptions` une fonction `isRevoked(workerID) bool` lue dans `worker_identity`.",
     "Accepte la poignée de main d'un certificat révoqué mais valide, et refuse à l'application avec `PermissionDenied` : le worker applique alors le mécanisme existant (attente croissante, sortie 78 après 10 minutes, `RestartPreventExitStatus=78`) et reste arrêté. Un refus au niveau TLS ne lui donnerait pas ce code. Écris dans `docs/ARCHITECTURE.md` la limite : un worker sans ligne `worker_identity` (Tailscale, jeton de l'étape 3) ne se révoque qu'en changeant la graine."
    ],
    "ou": [
@@ -1208,28 +1235,90 @@
   },
   {
    "id": "16.14",
-   "titre": "Rejoindre en une commande, vider, retirer",
-   "minutes": 90,
+   "titre": "Placer une sandbox sur le worker nommé",
+   "minutes": 75,
    "piece": "x.vm",
    "deps": [
-    "16.3",
-    "16.5",
-    "16.12",
-    "16.13"
+    "16.4"
+   ],
+   "notions": [],
+   "but": "`POST /api/sandboxes` accepte un champ `worker` : la sandbox est placée sur cette machine, sans repli ailleurs ; un nom inconnu rend 404, un worker `inactive` rend 409 (utile pour tester sur la machine qu'on vient d'ajouter).",
+   "pourquoi": "Le placement est tiré au hasard (`ChooseLeastUsedWorker`, `scheduler.go:49`) : rien ne garantit qu'une sandbox de test tombe sur la machine qu'on vient d'ajouter, donc qu'un test réussi prouve quelque chose sur elle.",
+   "pas": [
+    "Écris d'abord `TestCreateSandbox_WorkerField` dans `internal/app/app_integration_test.go` (tag `integration`, avec les assistants du fichier) : deux workers actifs, `w1` moins chargé ; une création avec `\"worker\":\"w2\"` finit sur `w2` ; un nom inconnu rend 404 ; un worker `inactive` rend 409 ; sans le champ, rien ne change. Le test est rouge.",
+    "Ajoute `Worker string` (`json:\"worker\"`) à `createSandboxRequest` (`http.go:62`) et rends 404 ou 409 dans `createSandbox` (`http.go:101`) d'après la liste des workers déjà lue. Le job River ne lit que la ligne de la base : migration `NNN_sandbox_requested_worker.sql` (colonne `requested_worker TEXT NULL`, sans clé étrangère), écrite par l'`INSERT` (`repository_postgres.go:81`). Dans `stepAssign` (`create_sandbox_worker.go:191`), quand elle est posée, ne garde que ce candidat avant `ChooseLeastUsedWorker` ; s'il est plein, la sandbox échoue sans réessai, comme pour `ErrClusterFull`. Pas de repli sur une autre machine : le champ demande une machine, pas une préférence."
+   ],
+   "ou": [
+    {
+     "nom": "internal/packages/orchestrator/http.go:62-70",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L62-L70",
+     "note": "`createSandboxRequest` : où le champ `worker` s'ajoute"
+    },
+    {
+     "nom": "internal/packages/orchestrator/create_sandbox_worker.go:191-231",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/create_sandbox_worker.go#L191-L231",
+     "note": "`stepAssign` : où le worker est choisi, et ce qui arrive quand il est plein"
+    }
+   ],
+   "question": {
+    "q": "Pourquoi le champ `worker` n'a-t-il pas de repli sur une autre machine quand elle est pleine ?",
+    "points": [
+     "un champ qui dit « cette machine » et retombe ailleurs ferait croire à un test réussi sur la mauvaise machine : un refus net vaut mieux",
+     "le choix est écrit dans la base, parce que le job River ne lit que la ligne de la sandbox et doit le retrouver après un redémarrage"
+    ]
+   },
+   "indices": [
+    "Où regarder : `http.go:62` pour la requête de création et `create_sandbox_worker.go:191` pour l'endroit où le worker est choisi.",
+    "Question : où faut-il enregistrer le choix du worker pour que le job River, qui ne lit que la ligne de la base, le retrouve après un redémarrage ?",
+    "Notion : un refus net est une information ; un repli silencieux la cache."
+   ],
+   "apres": "Une création avec `worker` finit sur cette machine ou échoue nettement, et sans le champ le placement ne change pas.",
+   "preuve": {
+    "avant": "Docker doit tourner : le test porte le tag `integration`. L'orchestrateur d'essai a au moins un worker `active`.",
+    "commandes": "echo \"== test\"\ngo test -tags integration -count=1 -v -run '^TestCreateSandbox_WorkerField$' ./internal/app/ 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== sur le worker de l'orchestrateur d'essai\"\nW=$(f2 api GET /api/workers | sed '/^http=/d' | jq -r '(if type==\"array\" then . else .workers end)[] | select(.status==\"active\") | .id' | head -n1)\nID=$(f2 new \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":600,\\\"worker\\\":\\\"$W\\\"}\")\nSUR=$(f2 api GET /api/sandboxes/$ID | sed '/^http=/d' | jq -r .worker_id)\nr=non; [ -n \"$W\" ] && [ \"$SUR\" = \"$W\" ] && r=oui\ninconnu=$(f2 api POST /api/sandboxes '{\"runtime\":\"node\",\"ttl\":600,\"worker\":\"inconnu-sans-machine\"}' | sed -n 's/^http=//p')\necho \"worker_vise=$r inconnu_http=$inconnu\"\nf2 clean >/dev/null",
+    "attendu": "Le test passe, la sandbox créée avec `worker` est sur ce worker, et un nom inconnu rend 404.",
+    "controles": [
+     {
+      "libelle": "le champ `worker` passe son test",
+      "motif": "^--- PASS: TestCreateSandbox_WorkerField",
+      "aide": "Le test est rouge, n'existe pas, ou `-run` ne le trouve pas."
+     },
+     {
+      "libelle": "la sandbox demandée par son nom est sur ce worker, un nom inconnu rend 404",
+      "motif": "^worker_vise=oui inconnu_http=404$",
+      "aide": "La sandbox est tombée ailleurs, ou un nom inconnu n'est pas refusé en 404."
+     },
+     {
+      "libelle": "aucun échec",
+      "absent": "^(--- FAIL|FAIL)",
+      "aide": "Un test est rouge."
+     }
+    ]
+   },
+   "exemple_sortie": "== test\n--- PASS: TestCreateSandbox_WorkerField (2.14s)\nok  \tgithub/nallanos/fire2/internal/app\t2.60s\n== sur le worker de l'orchestrateur d'essai\nworker_vise=oui inconnu_http=404",
+   "exemple_rate": "== test\n--- FAIL: TestCreateSandbox_WorkerField (0.03s)\nFAIL\n== sur le worker de l'orchestrateur d'essai\nworker_vise=non inconnu_http=201"
+  },
+  {
+   "id": "16.15",
+   "titre": "Rejoindre en une commande, viser la machine",
+   "minutes": 105,
+   "piece": "x.vm",
+   "deps": [
+    "16.4",
+    "16.6",
+    "16.14"
    ],
    "notions": [
-    "nat",
-    "tunnel",
-    "vidange"
+    "jeton",
+    "nat"
    ],
-   "but": "`fire2 worker join <url> <jeton>` enrôle la machine, écrit son identité et sa configuration, et démarre le worker ; la machine apparaît en mode tunnel sans port ouvert, héberge une sandbox, puis se vide et se retire sans résidu.",
-   "pourquoi": "Chaque pièce marche seule, mais tant que `join` ne les enchaîne pas, une machine neuve demande une dizaine de gestes à la main (certificat, `worker.env`, service), et on ne sait pas si elle rejoint sans port ouvert ni Tailscale.",
+   "but": "`fire2 worker join <url> <jeton>` échange le jeton à usage unique contre l'identité du worker, écrit sa configuration et démarre le service ; la machine apparaît `active`, et une sandbox créée avec le champ `worker` (tâche 16.14) y tourne et répond.",
+   "pourquoi": "Chaque pièce marche seule, mais une machine neuve demande une dizaine de gestes à la main (`worker.env`, jeton, adresse de l'orchestrateur, service). La réponse de l'enrôlement contient aussi le jeton durable du worker, qu'un `http://` sur un réseau public laisse lire.",
    "pas": [
-    "Dans `cmd/fire2`, ajoute `fire2 worker join <url-de-l-enrôlement> <jeton> [--name <nom>]` : lance les contrôles de `fire2 doctor` (étape 7) et s'arrête sur la première ligne `FIX:` ; appelle `pki.Enroll` (tâche 16.8, l'URL est en `https://`) ; écrit clé, certificat et CA en 0600 sous `/etc/fire2/identity` ; écrit dans `worker.env` `WORKER_ID=<nom>`, `WORKER_TOKEN=<worker_token rendu>` et `FIRE2_ORCHESTRATOR_TUNNEL=<tunnel_addr rendu>`, et laisse `ORCHESTRATOR_GRPC_ADDR` de côté (le worker en tunnel ne le lit pas) ; active et démarre `fire2-worker`. La commande suppose les binaires et le service posés par `fire2 install` (étape 11).",
-    "La commande est idempotente : relancée avec un nouveau jeton sur une machine déjà enrôlée, elle remplace l'identité sans toucher aux sandboxes (le service redémarre, les VM survivent).",
-    "Écris `docs/ajouter-un-worker.md` : les trois commandes de l'opérateur (jeton, `join`, `drain --wait`) et les deux ports que la machine doit pouvoir joindre en sortie (`FIRE2_ENROLL_ADDR` et `FIRE2_TUNNEL_ADDR`).",
-    "Prépare la machine d'essai : `FIRE2_HOTE` désigne celle qui rejoint, derrière ta box, avec Tailscale arrêté si tu peux (`tailscale down`). `FIRE2_ENROLL_HOST` doit être joignable depuis elle, donc pas `localhost` si elle est distante. La preuve vérifie qu'aucun port TCP n'écoute côté worker ; elle ne vérifie pas ta box.",
-    "L'inventaire `avant` se prend une fois la machine jointe, pour que ce que le worker crée à son démarrage ne compte pas comme résidu. Lance la démonstration. Elle vide les autres workers de l'orchestrateur d'essai pour que la sandbox tombe sur la nouvelle machine, puis annule leur vidange."
+    "Écris d'abord `TestCheckEnrollURL` dans `cmd/fire2/worker_join_test.go` (`cmd/fire2` vient de l'étape 7). Refusés : `http://203.0.113.7:8081`, `http://192.168.1.5:8081`, `http://100.128.0.1:8081`, `http://example.com`. Acceptés : `http://127.0.0.1:8081`, `http://[::1]:8081`, `http://100.64.0.1:8081`, `http://100.127.255.254:8081`, `https://example.com`. Un `http://` n'est accepté que pour une adresse IP littérale de la boucle locale ou de 100.64.0.0/10 (`netip.ParseAddr`, `Prefix.Contains`) : un nom d'hôte ne se juge pas sans le résoudre. Le refus imprime une ligne `FIX:`.",
+    "La réponse de `POST /api/workers/enroll` (tâche 16.6) gagne `orchestrator_grpc_addr` : `<hôte>:<port>` tiré de `OrchestratorGRPCBindHost` et `OrchestratorGRPCPort` (`config.go`). Si l'hôte est vide, le champ reste absent et `join` s'arrête en demandant `--grpc`. Ajoute-le à la vérification de `TestEnroll_TokenIsSingleUse`.",
+    "Dans `cmd/fire2`, ajoute `fire2 worker join <url> <jeton> [--name <nom>] [--grpc <hôte:port>] [--address <ip>]`. Dans cet ordre : contrôle l'URL avant tout accès au réseau ou au disque ; lance les contrôles de `fire2 doctor` et s'arrête à la première ligne `FIX:` ; appelle `POST /api/workers/enroll` ; remplace dans `/opt/fire2/worker.env` les lignes `WORKER_ID`, `WORKER_TOKEN`, `ORCHESTRATOR_GRPC_ADDR` et `WORKER_PORT=7002` sans en doubler une, plus `WORKER_ADVERTISED_HOST` si `--address` est donné (sans lui, le worker prend l'IP Tailscale, `cmd/worker/main.go:56-66`) ; redémarre `fire2-worker`, posé par `fire2 install` (étape 11). Relancée avec un autre jeton, elle remplace les mêmes lignes et les VM survivent au redémarrage du service. Non vérifié ici : `fire2 doctor` et `fire2 install` n'existent pas au commit lu.",
+    "Complète `docs/ajouter-un-worker.md` (créé à la tâche 16.6) : les trois gestes de l'opérateur (jeton, `join`, création avec `\"worker\"`), les ports à joindre (l'API pour `join`, `7001` de l'orchestrateur et `7002` de la machine pour gRPC), la limite (gRPC reste sans TLS : réseau privé seulement, d'où le refus du `http://` public) et, en une phrase, que retirer une machine veut dire arrêter son service ; la vidange et le retrait propres sont les tâches en option 16.2 et 16.3, le tunnel et les certificats les tâches 16.7 à 16.13. Lance ensuite la démonstration : l'inventaire `avant` se prend une fois la machine jointe, pour que ce que le worker crée à son démarrage ne compte pas comme résidu."
    ],
    "ou": [
     {
@@ -1243,55 +1332,54 @@
      "note": "une seconde adresse en dur"
     },
     {
-     "nom": "cmd/worker/main.go:34-44",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/worker/main.go#L34-L44",
-     "note": "`ORCHESTRATOR_GRPC_ADDR` et `WORKER_ID` (hostname par défaut) : ce que `join` doit fixer"
+     "nom": "cmd/worker/main.go:34-66",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/worker/main.go#L34-L66",
+     "note": "`ORCHESTRATOR_GRPC_ADDR`, `WORKER_ID` et l'adresse annoncée (IP Tailscale par défaut) : ce que `join` fixe"
     },
     {
      "nom": "ansible/roles/fire2_worker/templates/fire2-worker.service.j2:17-34",
      "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/templates/fire2-worker.service.j2#L17-L34",
-     "note": "l'unité systemd que `join` active : redémarrage, code 78, `KillMode`"
+     "note": "l'unité systemd que `join` redémarre : redémarrage, code 78, `KillMode`"
     }
    ],
-   "demo": "Une machine sans port entrant ouvert rejoint l'orchestrateur avec une commande, apparaît en mode tunnel, héberge une sandbox qui répond, puis se vide et se retire sans laisser un processus, un volume ou un netns.",
+   "demo": "Une machine de ton réseau privé rejoint l'orchestrateur avec une seule commande et un jeton à usage unique, apparaît `active`, refuse qu'on rejoue le même jeton, héberge la sandbox créée avec son nom dans `worker` (tâche 16.14), et ne laisse aucun résidu une fois la sandbox supprimée.",
    "question": {
-    "q": "Pourquoi la démonstration vide les autres workers au lieu de créer des sandboxes jusqu'à en voir une tomber sur la nouvelle machine, et que prouve « zéro écoute TCP » sur un worker en mode tunnel ?",
+    "q": "Pourquoi `join` refuse-t-il une URL en `http://` hors boucle locale et hors 100.64.0.0/10, alors que le jeton à usage unique ne sert qu'une fois ?",
     "points": [
-     "le scheduler répartit selon la charge : sans vidange, rien ne garantit que la sandbox tombe sur la machine testée",
-     "la vidange sert ici de commande de test, la même que celle de l'opérateur : la preuve emploie ce qu'elle prouve",
-     "aucun port à l'écoute veut dire que l'orchestrateur ne peut joindre le worker que par la connexion que celui-ci a ouverte"
+     "la réponse de l'échange contient le jeton durable du worker, qui ne s'use pas : qui lit l'échange en clair le garde, même si le jeton à usage unique est déjà consommé",
+     "dans le tailnet le trafic est déjà chiffré par WireGuard, et sur la boucle locale il ne quitte pas la machine ; un nom d'hôte ne se juge pas sans le résoudre"
     ]
    },
    "indices": [
-    "Où regarder : `cmd/fire2` (étape 7) pour le squelette des sous-commandes, `cmd/worker/main.go` pour les variables que `join` écrit.",
-    "Notion : un NAT laisse sortir les connexions et refuse celles qui arrivent ; c'est pourquoi le sens de la connexion compte plus que l'adresse.",
-    "Question : dans quel ordre l'opérateur doit-il arrêter le service et retirer la ligne, et que ferait un `DELETE` lancé trop tôt ?"
+    "Où regarder : `cmd/fire2` (étape 7) pour le squelette des sous-commandes, `cmd/worker/main.go:34-66` pour les variables que `join` écrit.",
+    "Notion : un jeton à usage unique protège l'échange, pas la réponse ; ce qui revient dans la réponse est lui aussi un secret.",
+    "Question : que se passe-t-il si `join` échoue après avoir consommé le jeton, et dans quel ordre faut-il faire les gestes pour que l'échec se relance ?"
    ],
-   "apres": "Une machine derrière un NAT rejoint, sert une sandbox, se vide et se retire avec trois commandes, sans perte ni résidu.",
+   "apres": "Une machine de ton réseau privé rejoint avec une commande, apparaît active, et reçoit la sandbox qu'on lui adresse par son nom.",
    "preuve": {
-    "avant": "Les tâches 16.1 à 16.13 sont en place sur ton orchestrateur d'essai (`FIRE2_TUNNEL_ADDR` et `FIRE2_ENROLL_ADDR` posés). FIRE2_HOTE est la machine qui rejoint, avec `fire2` et le service `fire2-worker` installés par l'étape 11 mais encore non enrôlés ; FIRE2_ENROLL_HOST (`hôte:port`) est joignable depuis elle.",
-    "commandes": "go build -o /tmp/fire2-q16 ./cmd/fire2 && echo \"build=ok\"\nfire2() { FIRE2_API_URL=http://$API_HOST FIRE2_TOKEN=${FIRE2_TOKEN:-$(cat .sandbox/token-local)} /tmp/fire2-q16 \"$@\"; }\nlister() { f2 api GET /api/workers | sed '/^http=/d' | jq -r '(if type==\"array\" then . else .workers end)[]'; }\nAUTRES=$(lister | jq -r 'select(.status==\"active\") | .id')\nN=nat-$RANDOM\nT=$(f2 api POST /api/workers/tokens \"{\\\"name\\\":\\\"$N\\\",\\\"ttl\\\":600}\" | sed '/^http=/d' | jq -r .token)\njoindre() {\n  f2h \"fire2 worker join https://$FIRE2_ENROLL_HOST $T --name $N\" >/dev/null\n  for i in $(seq 40); do lister | jq -e --arg n \"$N\" 'select(.id==$n and .status==\"active\")' >/dev/null && break; sleep 2; done\n}\necho \"== une commande pour rejoindre\"\nf2 ms joindre\nlister | jq -r --arg n \"$N\" 'select(.id==$n) | \"worker_etat=\\(.status) connexion=\\(.connect)\"'\necho \"ecoutes_tcp_worker=$(f2h \"ss -H -ltn -p | grep -c '\\\"worker\\\"'\")\"\necho \"tailscale_actif=$(f2h 'tailscale status >/dev/null 2>&1 && echo oui || echo non')\"\nf2 inv avant\necho \"== une sandbox sur cette machine\"\nfor w in $AUTRES; do fire2 worker drain \"$w\" >/dev/null; done\nID=$(f2 new)\nSUR=$(f2 api GET /api/sandboxes/$ID | sed '/^http=/d' | jq -r .worker_id)\nREP=$(f2 run $ID 'echo reponse-nat')\nr=non; [ \"$SUR\" = \"$N\" ] && case \"$REP\" in *reponse-nat*exit=0*) r=oui;; esac\necho \"sandbox_repond_sur_la_nouvelle_machine=$r\"\necho \"== vidange puis retrait\"\nfire2 worker drain \"$N\" --wait --timeout 5s >/dev/null; v=$?\nf2 rm $ID >/dev/null\nfire2 worker drain \"$N\" --wait --timeout 90s >/dev/null; e=$?\nf2h 'systemctl stop fire2-worker'\nfor i in $(seq 30); do [ \"$(lister | jq -r --arg n \"$N\" 'select(.id==$n) | .status')\" = inactive ] && break; sleep 2; done\nh=$(f2 api DELETE /api/workers/$N | sed -n 's/^http=//p')\nprintf 'vidange_retrait=pendant_vie_%s_apres_%s_retrait_%s\\n' \"$v\" \"$e\" \"$h\"\nfor w in $AUTRES; do fire2 worker drain \"$w\" --cancel >/dev/null; done\nf2 clean >/dev/null\necho \"== inventaire\"\nf2 inv apres",
-    "attendu": "La machine est `active` en connexion `tunnel`, aucun port TCP n'écoute côté worker, la sandbox répond, la vidange attend tant que la sandbox vit (code 1) puis réussit (code 0), le retrait rend 204 et l'hôte ne garde aucun résidu.",
+    "avant": "Les tâches 16.4, 16.6 et 16.14 sont déployées sur ton orchestrateur d'essai. `FIRE2_HOTE` est une machine où `fire2 install` (étape 11) a posé le service `fire2-worker` et qui n'a encore aucune ligne dans `GET /api/workers`. Prends une seconde machine KVM : `join` réécrit `WORKER_ID`, `WORKER_TOKEN` et `ORCHESTRATOR_GRPC_ADDR` dans `/opt/fire2/worker.env` et redémarre le service, donc ton worker d'essai de l'étape 1 deviendrait `join-NNNN` et son ancien id passerait `inactive`. Si tu n'as qu'une machine, note avant le contenu de son `worker.env` et remets-le après la démo, puis redémarre `fire2-worker` : l'ancien nom ne se réenrôle pas (la tâche 16.6 refuse un jeton pour un nom déjà inscrit). Exporte `FIRE2_API_VU_DU_WORKER` (`hôte:port` de l'API tel que la machine du worker le voit ; `localhost:8081` ne marche pas depuis une autre machine ; `f2.sh` ne le connaît pas). Pose `ORCHESTRATOR_GRPC_BIND_HOST` sur l'orchestrateur d'essai, à son adresse tailnet : sans elle, l'enrôlement ne rend pas `orchestrator_grpc_addr` et `join` s'arrête en demandant `--grpc`. Si l'adresse de l'API n'est ni la boucle locale ni une IP de ton tailnet, le `http://` est refusé : c'est le but. Le binaire pour la machine du worker est compilé pour Linux x86_64 : change `GOARCH` si elle est d'une autre architecture.",
+    "commandes": "go build -o /tmp/fire2-q16-src ./cmd/fire2 && GOOS=linux GOARCH=amd64 go build -o /tmp/fire2-q16-linux ./cmd/fire2 && echo \"build=ok\"\necho \"== l'adresse en clair hors réseau privé est refusée\"\nout=$(/tmp/fire2-q16-src worker join http://203.0.113.7:8081 jeton-bidon --name essai 2>&1); code=$?\necho \"$out\" | head -n 2\necho \"refus_http_public=$([ $code -ne 0 ] && grep -q 'https' <<<\"$out\" && echo oui || echo non)\"\necho \"== tests\"\ngo test -count=1 -v -run '^TestCheckEnrollURL$' ./cmd/fire2 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== une commande pour rejoindre\"\nf2h 'cat > /tmp/fire2-q16 && chmod +x /tmp/fire2-q16' < /tmp/fire2-q16-linux\nN=join-$RANDOM\nlister() { f2 api GET /api/workers | sed '/^http=/d' | jq -r '(if type==\"array\" then . else .workers end)[]'; }\netat() { lister | jq -r --arg n \"$N\" 'select(.id==$n) | .status'; }\nT=$(f2 api POST /api/workers/tokens \"{\\\"name\\\":\\\"$N\\\",\\\"ttl\\\":600}\" | sed '/^http=/d' | jq -r .token)\njoindre() {\n  f2h \"/tmp/fire2-q16 worker join http://$FIRE2_API_VU_DU_WORKER $T --name $N\" >/dev/null\n  for i in $(seq 40); do [ \"$(etat)\" = active ] && break; sleep 2; done\n}\nf2 ms joindre\ne1=$(etat)\nf2h \"/tmp/fire2-q16 worker join http://$FIRE2_API_VU_DU_WORKER $T --name $N\" >/dev/null 2>&1; r=$?\ne2=$(etat)\necho \"worker_etat=$e1 second_join=$([ $r -ne 0 ] && echo refuse || echo accepte) worker_etat_apres=$e2\"\necho \"== une sandbox sur cette machine\"\nf2 inv avant\nID=$(f2 new \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":600,\\\"worker\\\":\\\"$N\\\"}\")\nSUR=$(f2 api GET /api/sandboxes/$ID | sed '/^http=/d' | jq -r .worker_id)\nREP=$(f2 run $ID 'echo reponse-join')\nr=non; [ \"$SUR\" = \"$N\" ] && case \"$REP\" in *reponse-join*exit=0*) r=oui;; esac\ninconnu=$(f2 api POST /api/sandboxes '{\"runtime\":\"node\",\"ttl\":600,\"worker\":\"inconnu-sans-machine\"}' | sed -n 's/^http=//p')\necho \"worker_vise=$r inconnu_http=$inconnu\"\nf2 clean >/dev/null\necho \"== inventaire\"\nfor _ in $(seq 30); do [ \"$(f2h 'pgrep -c -x firecracker')\" = 0 ] && break; sleep 1; done\nsleep 10\nf2 inv apres",
+    "attendu": "Le `http://` public est refusé, le test d'URL passe, la machine devient `active` en une commande, le même jeton rejoué est refusé sans la toucher, la sandbox créée avec `worker` tourne sur elle et répond, un nom inconnu rend 404, et l'hôte ne garde aucun résidu une fois le nettoyage fini.",
     "controles": [
      {
-      "libelle": "la machine est active en mode tunnel",
-      "motif": "^worker_etat=active connexion=tunnel$",
-      "aide": "La machine n'est pas `active` ou le transport n'est pas `tunnel` : regarde `journalctl -u fire2-worker` et `FIRE2_TUNNEL_ADDR`."
+      "libelle": "un `http://` hors boucle locale et hors tailnet est refusé avant tout accès",
+      "motif": "^refus_http_public=oui$",
+      "aide": "`join` a accepté l'adresse ou n'a pas nommé `https` : le contrôle de l'URL doit passer avant le réseau et le disque."
      },
      {
-      "libelle": "aucun port TCP n'écoute côté worker",
-      "motif": "^ecoutes_tcp_worker=0$",
-      "aide": "Le worker écoute encore sur un port : le mode tunnel ne remplace pas le `net.Listen`."
+      "libelle": "le contrôle de l'URL passe son test",
+      "aide": "Le test est rouge, n'existe pas, ou `-run` ne le trouve pas.",
+      "motif": "^--- PASS: TestCheckEnrollURL"
      },
      {
-      "libelle": "la sandbox tourne sur la nouvelle machine et répond",
-      "motif": "^sandbox_repond_sur_la_nouvelle_machine=oui$",
-      "aide": "La sandbox est tombée sur un autre worker, ou son `exec` a échoué."
+      "libelle": "la machine est active, et le même jeton rejoué est refusé sans la toucher",
+      "motif": "^worker_etat=active second_join=refuse worker_etat_apres=active$",
+      "aide": "La machine n'est pas `active` après `join`, le jeton a servi deux fois, ou le second échec a arrêté le service : regarde `journalctl -u fire2-worker` et la consommation du jeton (tâche 16.6)."
      },
      {
-      "libelle": "la vidange attend, puis le retrait réussit",
-      "motif": "^vidange_retrait=pendant_vie_1_apres_0_retrait_204$",
-      "aide": "Lis les trois nombres : code d'attente avec une sandbox vivante (1), après suppression (0), puis réponse du `DELETE` (204)."
+      "libelle": "la sandbox demandée par son nom tourne sur cette machine, un nom inconnu rend 404",
+      "motif": "^worker_vise=oui inconnu_http=404$",
+      "aide": "La sandbox est tombée sur un autre worker, son `exec` a échoué, ou un nom inconnu n'est pas refusé en 404."
      },
      {
       "libelle": "rien ne reste sur la machine",
@@ -1306,8 +1394,8 @@
      "motif": "^ms=(\\d+)$"
     }
    },
-   "exemple_sortie": "build=ok\n== une commande pour rejoindre\nms=41230\nworker_etat=active connexion=tunnel\necoutes_tcp_worker=0\ntailscale_actif=non\navant vm=0\navant shim=0\navant volumes=0\navant netns=1\navant cartes=0\navant cgroups=0\n== une sandbox sur cette machine\nsandbox_repond_sur_la_nouvelle_machine=oui\n== vidange puis retrait\nvidange_retrait=pendant_vie_1_apres_0_retrait_204\n== inventaire\napres vm=0\napres shim=0\napres volumes=0\napres netns=1\napres cartes=0\napres cgroups=0\nresidu=0",
-   "exemple_rate": "build=ok\n== une commande pour rejoindre\nms=120004\nworker_etat=active connexion=direct\necoutes_tcp_worker=1\ntailscale_actif=oui\navant vm=0\navant shim=0\n== une sandbox sur cette machine\nsandbox_repond_sur_la_nouvelle_machine=non\n== vidange puis retrait\nvidange_retrait=pendant_vie_0_apres_0_retrait_409\n== inventaire\napres vm=1\npas rentré: vm +1\nresidu=1"
+   "exemple_sortie": "build=ok\n== l'adresse en clair hors réseau privé est refusée\nfire2 worker join: refused http://203.0.113.7:8081, the answer holds the durable token of the worker\nFIX: use https://, or an address of the tailnet (100.64.0.0/10), or loopback\nrefus_http_public=oui\n== tests\n--- PASS: TestCheckEnrollURL (0.00s)\nok  \tgithub/nallanos/fire2/cmd/fire2\t0.012s\n== une commande pour rejoindre\nms=38120\nworker_etat=active second_join=refuse worker_etat_apres=active\n== une sandbox sur cette machine\navant vm=0\navant shim=0\navant volumes=0\navant netns=1\navant cartes=0\navant cgroups=0\nworker_vise=oui inconnu_http=404\n== inventaire\napres vm=0\napres shim=0\napres volumes=0\napres netns=1\napres cartes=0\napres cgroups=0\nresidu=0",
+   "exemple_rate": "build=ok\n== l'adresse en clair hors réseau privé est refusée\nfire2 worker join: enrolling at http://203.0.113.7:8081\nrefus_http_public=non\n== tests\n--- FAIL: TestCheckEnrollURL (0.00s)\nFAIL\n== une commande pour rejoindre\nms=80004\nworker_etat= second_join=accepte worker_etat_apres=\n== une sandbox sur cette machine\navant vm=0\navant shim=0\navant volumes=0\navant netns=1\navant cartes=0\navant cgroups=0\nworker_vise=non inconnu_http=201\n== inventaire\napres vm=1\npas rentré: vm +1\nresidu=1"
   }
  ],
  "notions": {
@@ -1344,14 +1432,21 @@
    "titre": "Révocation",
    "texte": "Retirer à une identité son droit d'accès avant l'expiration de son certificat. Ici, une liste d'autorisation côté orchestrateur : le numéro de série du certificat est comparé à chaque connexion et à chaque heartbeat."
   },
-  "semver": {
-   "titre": "Version sémantique",
-   "texte": "Une version écrite majeur.mineur.correctif, comparée nombre par nombre : 0.10.0 est plus récente que 0.9.0, ce qu'une comparaison de texte ne donne pas.",
-   "lien": "https://semver.org/lang/fr/"
-  },
   "jeton": {
    "titre": "Jeton à usage unique",
    "texte": "Un secret aléatoire qui ne sert qu'une fois, pour une durée courte, et se stocke haché. Il échange la preuve que l'opérateur l'a voulu contre une identité durable pour la machine."
+  },
+  "protocole": {
+   "titre": "Numéro de protocole",
+   "texte": "Un entier que chaque binaire annonce et que l'orchestrateur compare à un minimum : on le monte quand un échange entre l'API et le worker change de façon qu'un vieux binaire ne comprend plus. Plus simple qu'une version `majeur.mineur.correctif` : un seul nombre, pas de règle de comparaison."
+  },
+  "csr": {
+   "titre": "Demande de certificat (CSR)",
+   "texte": "Le worker fabrique sa propre clé et envoie à la CA seulement la partie publique, avec le nom qu'il réclame. La CA signe ce qu'elle décide, pas ce que la demande réclame."
+  },
+  "fencing": {
+   "titre": "Jeton de fencing",
+   "texte": "Un numéro qui augmente à chaque inscription d'un worker. L'orchestrateur refuse les appels qui portent un numéro plus ancien, donc ceux d'un ancien processus du même nom."
   }
  }
 }

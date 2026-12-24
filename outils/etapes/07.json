@@ -4,22 +4,23 @@
  "court": "Sortie",
  "scene": "paquets",
  "pourquoi": "Aujourd'hui une sandbox n'a que `lo` (`docs/ARCHITECTURE.md:39`) : sans réseau, ni `git clone` ni `npm ci` n'ont de sens pour un agent. À l'étape 6 la VM reçoit une carte et une liste de refus, mais tout reste fermé. Cette étape ouvre la sortie sur demande seulement, sans perdre un seul des refus.",
- "capacite": "fire2 laisse une sandbox créée avec `network: internet` joindre Internet (DNS, HTTPS, git), garde les autres fermées, plafonne ses connexions et son débit, et `fire2 doctor` dit par une ligne `FIX:` ce qui manque sur la machine.",
- "arret": "Si tu t'arrêtes après 7.5, un agent clone un dépôt public depuis une sandbox ouverte et `fire2 doctor` explique les pannes d'hôte ; sans les plafonds de 7.6 et 7.7, un gros téléchargement peut encore se figer et une sandbox bruyante gêner les autres.",
+ "capacite": "fire2 laisse une sandbox créée avec `network: internet` joindre Internet (DNS, HTTPS, git), garde les autres fermées, freine ses rafales de connexions, et `fire2 doctor` dit par une ligne `FIX:` ce qui manque sur la machine (KVM, xsave, noyau, nft, ip, transfert).",
+ "arret": "Si tu t'arrêtes après 7.7, un agent clone un dépôt public depuis une sandbox ouverte, une sandbox bruyante ne remplit plus la table de suivi des connexions de l'hôte et `fire2 doctor` explique les pannes d'hôte ; sans l'option 7.6, le débit n'est pas plafonné et un chemin à MTU réduite peut encore figer un gros téléchargement.",
  "taches": [
   {
    "id": "7.1",
    "titre": "Un fire2 doctor qui dit quoi faire",
-   "minutes": 75,
+   "minutes": 90,
    "piece": "f.doctor",
-   "but": "`go run ./cmd/fire2 doctor` contrôle KVM, cgroup v2, le module `dm_thin_pool` et le noyau hôte. Chaque échec est suivi d'une ligne `FIX:` qui dit quoi faire, et toutes les erreurs sortent d'un coup.",
-   "pourquoi": "Aujourd'hui `cmd/` ne contient aucun binaire `fire2` (agent, api, devtoken, fire2-shim, firecracker-smoke, keepalive, mcp, worker), et les prérequis sont vérifiés à trois endroits qui ne se parlent pas : le rôle Ansible (`/dev/kvm`), `Validate` (jailer et plage d'UID) et le script du pool. Les contrôles réseau de cette étape arrivent dans un tableau qui existe déjà.",
+   "but": "`go run ./cmd/fire2 doctor` contrôle KVM, cgroup v2, le module `dm_thin_pool`, le noyau hôte, `xsave`, la présence de `nft` et `ip` et la création d'une table nft d'essai. Chaque échec est suivi d'une ligne `FIX:` qui dit quoi faire, et toutes les erreurs sortent d'un coup.",
+   "pourquoi": "Aujourd'hui `cmd/` ne contient aucun binaire `fire2` (agent, api, devtoken, fire2-shim, firecracker-smoke, keepalive, mcp, worker), et les prérequis sont vérifiés à trois endroits qui ne se parlent pas : le rôle Ansible (`/dev/kvm`), `Validate` (jailer et plage d'UID) et le script du pool. Cette tâche crée le tableau de contrôles ; la tâche 7.4 y ajoute les siens.",
    "pas": [
-    "Écris d'abord les tests, qui sont rouges parce que le paquet n'existe pas : `TestDoctorAllGood`, `TestDoctorNoKVM` et `TestDoctorOneFixPerFailure`, dans `internal/packages/doctor/doctor_test.go`. Ils donnent au contrôle un faux système de fichiers (`testing/fstest.MapFS`), un faux lanceur de commandes et une fausse ouverture de `/dev/kvm`.",
+    "Écris d'abord les tests, qui sont rouges parce que le paquet n'existe pas : `TestDoctorAllGood`, `TestDoctorNoKVM`, `TestDoctorOneFixPerFailure`, `TestDoctorNoXsaveWarns` et `TestDoctorNftProbeFails`, dans `internal/packages/doctor/doctor_test.go`. Ils donnent au contrôle un faux système de fichiers (`testing/fstest.MapFS`), un faux lanceur de commandes (pour `modinfo`), un faux `NetProbe` (tâche 6.11) et une fausse ouverture de `/dev/kvm`.",
     "Crée `internal/packages/doctor` : un contrôle est un nom et une fonction qui lit un `fs.FS` (racine `/`), un lanceur de commandes et une fonction qui ouvre `/dev/kvm`, tous injectés, et rend `ok`, `FAIL` ou `WARN` avec un texte de correction.",
-    "Écris quatre contrôles : `/dev/kvm` ouvrable en lecture et écriture (la fonction injectée tente `os.OpenFile` en `O_RDWR`, comme Firecracker ; un `fstest.MapFS` ne sait pas représenter un périphérique) ; `/sys/fs/cgroup/cgroup.controllers` présent (cgroup v2, que le jailer demande) ; module `dm_thin_pool` chargé ou disponible (`/sys/module/dm_thin_pool`, sinon `modinfo dm_thin_pool`) ; noyau hôte parmi 5.10, 6.1 et 6.18, la table de Firecracker : un `WARN`, jamais un refus.",
+    "Écris cinq contrôles de lecture, nommés `kvm`, `cgroup2`, `dm_thin_pool`, `kernel` et `xsave` : `kvm`, `/dev/kvm` ouvrable en lecture et écriture (la fonction injectée tente `os.OpenFile` en `O_RDWR`, comme Firecracker ; un `fstest.MapFS` ne sait pas représenter un périphérique) ; `cgroup2`, `/sys/fs/cgroup/cgroup.controllers` présent (cgroup v2, que le jailer demande) ; `dm_thin_pool`, module chargé ou disponible (`/sys/module/dm_thin_pool`, sinon `modinfo dm_thin_pool`) ; `kernel`, noyau hôte parmi 5.10, 6.1 et 6.18, la table de Firecracker : un `WARN`, jamais un refus, et aucun seuil sur 6.8 ; `xsave`, drapeau `xsave` dans la ligne `flags` de `proc/cpuinfo` : un `WARN` s'il manque.",
+    "Écris trois contrôles `nft`, `ip` et `nft_table` sans réécrire de sonde : appelle le `NetProbe` de la tâche 6.11 (outils présents, essai de table, avec sa seule table d'essai) et traduis chaque réponse en `ok` ou `FAIL`. Le doctor n'ajoute que les textes `FIX:` : `nft` ou `ip` absent, le paquet à installer ; `nft_table` refusée, lancer le doctor en root ou charger le module `nf_tables`. Si `nft` manque, `nft_table` échoue aussi, sans second message d'erreur.",
     "Crée `cmd/fire2/main.go` avec une seule sous-commande, `doctor`. Une ligne par contrôle (`ok`, `FAIL` ou `WARN`, des espaces, puis le nom : jamais de tabulation, le test `go test` imprime déjà des lignes `FAIL` suivies d'une tabulation), puis sous chaque `FAIL` ou `WARN` une ligne qui commence par `FIX:`. Tous les contrôles tournent, pas seulement jusqu'au premier échec. Code de sortie 1 s'il y a un `FAIL`.",
-    "Pour KVM absent, écris deux cas dans le `FIX:` : une machine virtuelle sans virtualisation imbriquée, et un serveur dont VT-x ou AMD-V est coupé dans le firmware. Ne nomme aucun fournisseur : non vérifié ici que chacun écrit ses réglages comme tu les décrirais."
+    "Écris les textes de `FIX:`. KVM absent, deux cas : une machine virtuelle sans virtualisation imbriquée, et un serveur dont VT-x ou AMD-V est coupé dans le firmware ; ne nomme aucun fournisseur (non vérifié ici que chacun écrit ses réglages comme tu les décrirais). `xsave` absent : Firecracker refuse de démarrer sans `xsave`, sauf avec le script `ptrace` que cite `docs/ARCHITECTURE.md`, et restaurer un snapshot échouerait d'après le code du noyau (`KVM_SET_XCRS`), ce qui est une lecture du code, pas un essai ; les tâches sans snapshot marchent."
    ],
    "ou": [
     {
@@ -46,6 +47,11 @@
      "nom": "docs/kernel-policy.md:24",
      "url": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/kernel-policy.md#L24",
      "note": "la table des noyaux hôtes que Firecracker valide"
+    },
+    {
+     "nom": "docs/ARCHITECTURE.md:90",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L90",
+     "note": "où la documentation parle du script `ptrace` qui contourne l'absence de `xsave`"
     }
    ],
    "deps": [
@@ -55,17 +61,17 @@
     "doctor",
     "injection"
    ],
-   "prediction": "Sur ta machine de développement, lesquels des quatre contrôles échoueront ? Écris ta réponse avant de lancer.",
+   "prediction": "Sur ta machine de développement, lesquels des huit contrôles échoueront ou avertiront ? Écris ta réponse avant de lancer.",
    "apres": "`fire2 doctor` existe et son tableau de contrôles se complète : les tâches suivantes y ajoutent `ip_forward` et la chaîne `forward`.",
    "preuve": {
-    "commandes": "echo \"== tests\"\ngo test -count=1 -v -run 'TestDoctorAllGood$|TestDoctorNoKVM$|TestDoctorOneFixPerFailure$' ./internal/packages/doctor/ 2>&1 | grep -E '^(--- |FAIL|ok)'\necho \"== cette machine\"\nsortie=$(go run ./cmd/fire2 doctor 2>&1); echo \"$sortie\"\necho \"controles=$(grep -cE '^(ok|FAIL|WARN)[ \\t]' <<<\"$sortie\")\"\nn=$(grep -cE '^(FAIL|WARN)' <<<\"$sortie\"); f=$(grep -c '^FIX:' <<<\"$sortie\")\nr=non; [ \"$n\" = \"$f\" ] && r=oui\necho \"une_fix_par_echec=$r avertissements_ou_echecs=$n\"",
-    "attendu": "Les trois tests passent. Le doctor imprime une ligne par contrôle, dont `kvm`, et exactement une ligne `FIX:` sous chaque `FAIL` ou `WARN`.",
+    "commandes": "echo \"== tests\"\ngo test -count=1 -v -run 'TestDoctorAllGood$|TestDoctorNoKVM$|TestDoctorOneFixPerFailure$|TestDoctorNoXsaveWarns$|TestDoctorNftProbeFails$' ./internal/packages/doctor/ 2>&1 | grep -E '^(--- |FAIL|ok)'\necho \"== cette machine\"\nsortie=$(go run ./cmd/fire2 doctor 2>&1); echo \"$sortie\"\necho \"controles=$(grep -cE '^(ok|FAIL|WARN)[ \\t]' <<<\"$sortie\")\"\nn=$(grep -cE '^(FAIL|WARN)' <<<\"$sortie\"); f=$(grep -c '^FIX:' <<<\"$sortie\")\nr=non; [ \"$n\" = \"$f\" ] && r=oui\necho \"une_fix_par_echec=$r avertissements_ou_echecs=$n\"",
+    "attendu": "Les cinq tests passent. Le doctor imprime une ligne par contrôle, dont `kvm`, `xsave` et `nft_table`, et exactement une ligne `FIX:` sous chaque `FAIL` ou `WARN`. Un `FAIL` sur `nft_table` est normal si tu ne lances pas le doctor en root.",
     "controles": [
      {
-      "libelle": "les trois tests du doctor passent (aucun n'est sauté)",
-      "compte": "^--- PASS: TestDoctor(AllGood|NoKVM|OneFixPerFailure) ",
-      "min": 3,
-      "aide": "Un test manque : `-run` doit trouver les trois noms exacts, dans `internal/packages/doctor`."
+      "libelle": "les cinq tests du doctor passent (aucun n'est sauté)",
+      "compte": "^--- PASS: TestDoctor(AllGood|NoKVM|OneFixPerFailure|NoXsaveWarns|NftProbeFails) ",
+      "min": 5,
+      "aide": "Un test manque : `-run` doit trouver les cinq noms exacts, dans `internal/packages/doctor`."
      },
      {
       "libelle": "aucun test en échec ni sauté",
@@ -73,15 +79,16 @@
       "aide": "Un test échoue : lis sa sortie avec la même commande sans le `grep`."
      },
      {
-      "libelle": "le doctor dit ce qu'il pense de KVM",
-      "motif": "^(ok|FAIL|WARN)[ \\t]+kvm\\b",
-      "aide": "Il n'y a pas de ligne `kvm` : le contrôle n'est pas dans la liste, ou la ligne ne commence pas par ok, FAIL ou WARN."
+      "libelle": "le doctor dit ce qu'il pense de KVM, de xsave et de la table nft d'essai",
+      "compte": "^(ok|FAIL|WARN)[ \\t]+(kvm|xsave|nft_table)\\b",
+      "min": 3,
+      "aide": "Une des trois lignes manque : le contrôle n'est pas dans la liste, ou la ligne ne commence pas par ok, FAIL ou WARN."
      },
      {
-      "libelle": "le doctor imprime au moins quatre contrôles",
+      "libelle": "le doctor imprime au moins huit contrôles",
       "motif": "^controles=(\\d+)",
-      "min": 4,
-      "aide": "Il manque un contrôle (kvm, cgroup2, dm_thin_pool ou noyau) : une ligne `ok`, `FAIL` ou `WARN` par contrôle."
+      "min": 8,
+      "aide": "Il manque un contrôle (kvm, cgroup2, dm_thin_pool, noyau, xsave, nft, ip ou nft_table) : une ligne `ok`, `FAIL` ou `WARN` par contrôle."
      },
      {
       "libelle": "une ligne FIX: par échec ou avertissement",
@@ -91,20 +98,21 @@
     ]
    },
    "question": {
-    "q": "Pourquoi le noyau hôte est-il un `WARN` et cgroup v2 un `FAIL` ?",
+    "q": "Pourquoi le noyau hôte et `xsave` sont-ils des `WARN` et cgroup v2 un `FAIL` ?",
     "points": [
      "Firecracker écrit que les autres noyaux « might work » sans les valider : hors de la table, c'est un risque, pas une panne.",
      "Le jailer est lancé avec `--cgroup-version 2` : sans cgroup v2, aucune VM ne démarre.",
+     "Sans `xsave`, la machine de l'auteur marche avec un contournement, et les snapshots ne sont pas encore là : c'est une limite à connaître, pas un refus.",
      "Un doctor qui refuse trop fait écarter des machines qui marchent très bien."
     ]
    },
    "indices": [
     "Où regarder : `Validate` dans `internal/packages/sandboxmgr/jailer.go` lit déjà `cgroup.controllers`, et `testing/fstest` fournit un faux `/sys` sans root.",
     "La notion : un contrôle qui reçoit son système de fichiers et son lanceur de commandes se teste partout, sans KVM.",
-    "Une question qui débloque : que doit afficher le programme quand deux contrôles échouent en même temps ?"
+    "Une question qui débloque : que doit afficher le programme quand deux contrôles échouent en même temps, et que fait `nft_table` quand `nft` n'existe pas ?"
    ],
-   "exemple_sortie": "== tests\n--- PASS: TestDoctorAllGood (0.00s)\n--- PASS: TestDoctorNoKVM (0.00s)\n--- PASS: TestDoctorOneFixPerFailure (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/doctor\t0.004s\n== cette machine\nFAIL kvm : /dev/kvm absent\nFIX: sur une machine virtuelle, active la virtualisation imbriquée chez ton hébergeur ; sur un serveur, active VT-x ou AMD-V dans le firmware puis `modprobe kvm_intel` ou `kvm_amd`\nok   cgroup2\nok   dm_thin_pool\nWARN noyau : 6.8.0 n'est pas dans la table de Firecracker (5.10, 6.1, 6.18)\nFIX: ce noyau n'est pas validé par Firecracker ; il peut marcher, passe sur 6.1 ou 6.18 si tu vois des erreurs étranges\ncontroles=4\nune_fix_par_echec=oui avertissements_ou_echecs=2",
-   "exemple_rate": "== tests\n--- PASS: TestDoctorAllGood (0.00s)\n--- PASS: TestDoctorNoKVM (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/doctor\t0.004s\n== cette machine\nFAIL kvm : /dev/kvm absent\nok   cgroup2\nok   dm_thin_pool\nok   noyau\ncontroles=4\nune_fix_par_echec=non avertissements_ou_echecs=1"
+   "exemple_sortie": "== tests\n--- PASS: TestDoctorAllGood (0.00s)\n--- PASS: TestDoctorNoKVM (0.00s)\n--- PASS: TestDoctorOneFixPerFailure (0.00s)\n--- PASS: TestDoctorNoXsaveWarns (0.00s)\n--- PASS: TestDoctorNftProbeFails (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/doctor\t0.005s\n== cette machine\nFAIL kvm : /dev/kvm absent\nFIX: sur une machine virtuelle, active la virtualisation imbriquée chez ton hébergeur ; sur un serveur, active VT-x ou AMD-V dans le firmware puis `modprobe kvm_intel` ou `kvm_amd`\nok   cgroup2\nok   dm_thin_pool\nWARN noyau : 6.8.0 n'est pas dans la table de Firecracker (5.10, 6.1, 6.18)\nFIX: ce noyau n'est pas validé par Firecracker ; il peut marcher, passe sur 6.1 ou 6.18 si tu vois des erreurs étranges\nok   xsave\nFAIL nft : commande absente\nFIX: installe le paquet nftables\nok   ip\nFAIL nft_table : création de la table d'essai impossible\nFIX: lance le doctor en root, ou charge le module nf_tables\ncontroles=8\nune_fix_par_echec=oui avertissements_ou_echecs=4",
+   "exemple_rate": "== tests\n--- PASS: TestDoctorAllGood (0.00s)\n--- PASS: TestDoctorNoKVM (0.00s)\n--- PASS: TestDoctorOneFixPerFailure (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/doctor\t0.004s\n== cette machine\nFAIL kvm : /dev/kvm absent\nok   cgroup2\nok   dm_thin_pool\nok   noyau\nok   xsave\nok   nft\nok   ip\nok   nft_table\ncontroles=8\nune_fix_par_echec=non avertissements_ou_echecs=1"
   },
   {
    "id": "7.2",
@@ -213,18 +221,16 @@
   },
   {
    "id": "7.3",
-   "titre": "NAT et transfert pour les sandboxes internet",
-   "minutes": 120,
+   "titre": "Table NAT et transfert de l'hôte",
+   "minutes": 90,
    "piece": "n.nat",
-   "but": "Une sandbox `internet` joint un site public en HTTPS (par adresse : le DNS vient en 7.5), une sandbox `off` n'y arrive pas. Une seule table nft de l'hôte porte le NAT de toutes les VM et reste en place quand le worker redémarre.",
-   "pourquoi": "Après l'étape 6 la VM a une carte réseau mais chaque paquet est refusé, par le netns (`vm-defaut`) et par la table `fire2_guard` de l'hôte, qui jette aussi les réponses. Sans `ip_forward` et sans NAT, un paquet d'une adresse privée sort de l'hôte avec une source que personne ne sait renvoyer. E2B pose deux règles `FORWARD` et un masquerade par VM sur l'hôte, ce qui fuit au nettoyage (30 §11) : fire2 en pose une pour toutes.",
+   "but": "Une seule table nft de l'hôte porte le NAT de toutes les VM, `ip_forward` vaut 1 et tient, la table reste en place quand le worker redémarre. Aucune sandbox ne sort encore : le netns reste fermé jusqu'à la tâche 7.9.",
+   "pourquoi": "Sans table de NAT ni transfert, même une VM dont le netns serait ouvert ne joindrait rien : `docs/ARCHITECTURE.md:39` ne décrit aucune sortie. Charger la table au démarrage du worker, et non par VM, évite qu'un crash en laisse une règle par sandbox.",
    "pas": [
-    "Écris d'abord les tests rouges, purs : `TestHostRulesetHasOneMasquerade` (dans `internal/packages/sandboxmgr/hostnet_test.go` : le texte nft de la table `fire2_nat` contient une seule règle `masquerade`, ne cite aucun identifiant de VM, `forward` en `policy accept`) ; dans le paquet `vmnet` de l'étape 6, `TestHostGuardAllowsReplies` (`fire2_guard` accepte `ct state established,related` vers un veth et veth vers l'interface de sortie, jette toujours veth vers veth) et `TestVMRulesInternetOpensOnlyVpeer` (pour `internet`, `fire2_vm` n'accepte que `tap0` vers `vpeer` et les réponses, après `vm-interne` ; pour `off`, le texte est celui de l'étape 6).",
+    "Écris d'abord les tests rouges, purs : `TestHostRulesetHasOneMasquerade` (dans `internal/packages/sandboxmgr/hostnet_test.go` : le texte nft de la table `fire2_nat` contient une seule règle `masquerade`, ne cite aucun identifiant de VM, `forward` en `policy accept`) ; dans le paquet `vmnet` de l'étape 6, `TestHostGuardAllowsReplies` (`fire2_guard` accepte `ct state established,related` vers un veth et veth vers l'interface de sortie, jette toujours veth vers veth).",
     "Écris `internal/packages/sandboxmgr/hostnet.go` : au démarrage du worker, avant toute création, écris `1` dans `/proc/sys/net/ipv4/ip_forward` et relis-le (le worker refuse de démarrer si la valeur ne tient pas, comme `Validate`), puis charge la table `ip fire2_nat` : une chaîne `postrouting` de type `nat` avec un `masquerade` pour la plage des veth de l'étape 6 vers l'interface de sortie, et une chaîne `forward` en `policy accept`. L'interface de sortie est celle de la route par défaut de l'hôte (non vérifié ici : un hôte à plusieurs sorties). Reprends le choix de l'ADR de l'étape 6 pour parler à nft (netlink ou commande `nft`).",
     "Charge la table en un seul fichier atomique (`nft -f`) : la table, sa suppression, puis sa recréation. Aucun paquet ne passe entre les deux et le chargement se rejoue sans erreur à chaque redémarrage du worker. Non vérifié ici : exécute `nft -c -f` sur le fichier avant de le charger.",
-    "Dans `HostRules()` (étape 6), remplace `vm-sortie` et `vm-vers-vm` : accepte `ct state established,related` vers un veth, accepte veth vers l'interface de sortie, garde le refus veth vers veth (`vm-vm`) en tête. Un `accept` ne termine que `fire2_guard` : une chaîne étrangère peut encore jeter (7.4). Dans l'ADR de l'étape 6, la phrase « éprouvées à l'étape 7 » devient un constat.",
-    "Dans `Rules(plan)` d'une VM `internet`, insère entre `vm-interne` et `vm-defaut` : `iifname tap0 oifname vpeer accept` (`vm-internet`) et `iifname vpeer oifname tap0 ct state established,related accept` (`vm-reponses`). Ajoute une chaîne `postrouting` de type `nat` avec `oifname vpeer masquerade` : sans elle la source reste `172.30.0.2`, la même pour toutes les VM (6.1), et l'hôte ne sait pas à quelle VM rendre la réponse. `ip_forward` est déjà à 1 dans le netns de toute VM (6.3) : `off` et `internet` ne diffèrent que par ces règles. La liste des destinations interdites reste avant l'accept. Valide le texte avec `nft -c -f`.",
-    "Ajoute F5 à la section F de `docs/state-divergence.md` : une VM `internet` supprimée, puis une VM `off` créée au même slot, n'a ni accept ni NAT. Écris d'abord le test rouge `TestJailerNetF5SlotReuse` (tag `jailer_e2e`)."
+    "Dans `HostRules()` (étape 6), remplace `vm-sortie` et `vm-vers-vm` : accepte `ct state established,related` vers un veth, accepte veth vers l'interface de sortie, garde le refus veth vers veth (`vm-vm`) en tête. Un `accept` ne termine que `fire2_guard` : une chaîne étrangère peut encore jeter (7.4). Dans l'ADR de l'étape 6, la phrase « éprouvées à l'étape 7 » devient un constat."
    ],
    "ou": [
     {
@@ -257,17 +263,93 @@
     "forward",
     "netns"
    ],
-   "prediction": "Avec deux sandboxes `internet` vivantes, combien de lignes `masquerade` verras-tu dans `nft list ruleset` sur l'hôte : 1, 2 ou 3 ?",
-   "apres": "Une sandbox `internet` sort sur Internet par une table nft unique de l'hôte ; une sandbox `off` n'en sort pas.",
+   "apres": "La table de NAT de l'hôte est chargée une fois par le worker et le transfert est actif ; les sandboxes restent fermées.",
+   "preuve": {
+    "commandes": "echo \"== tests\"\ngo test -count=1 -v -run '^(TestHostRulesetHasOneMasquerade|TestHostGuardAllowsReplies)$' ./internal/packages/sandboxmgr ./internal/packages/vmnet 2>&1 | grep -E '^(--- |ok|FAIL|panic)'\necho \"== hôte\"\necho \"masquerade_regles=$(f2h 'nft -j list table ip fire2_nat' | jq '[.nftables[].rule?.expr[]? | select(has(\"masquerade\"))] | length')\"\necho \"ip_forward=$(f2h 'cat /proc/sys/net/ipv4/ip_forward')\"",
+    "avant": "Un orchestrateur et un worker d'essai tournent avec le code de la tâche, API_HOST et FIRE2_HOTE sont posés et `source ../fire2-roadmap/outils/f2.sh` est fait. Les tests de cette tâche ne demandent pas root.",
+    "attendu": "Les deux tests passent, l'hôte a une seule règle masquerade et `ip_forward` vaut 1. Les VM ne sortent pas encore : c'est la tâche 7.9.",
+    "controles": [
+     {
+      "libelle": "les deux tests de l'hôte passent (aucun n'est sauté)",
+      "compte": "^--- PASS: Test(HostRulesetHasOneMasquerade|HostGuardAllowsReplies) ",
+      "min": 2,
+      "aide": "Un test manque : `-run` doit trouver les deux noms exacts, dans `sandboxmgr` et `vmnet`."
+     },
+     {
+      "libelle": "aucun test en échec",
+      "absent": "^(--- (FAIL|SKIP)|FAIL\\t|panic:)",
+      "aide": "Relance la même commande sans le `grep` et lis la sortie du test."
+     },
+     {
+      "libelle": "une seule règle masquerade sur l'hôte",
+      "motif": "^masquerade_regles=1$",
+      "aide": "0 ou vide : la table `fire2_nat` n'est pas chargée au démarrage du worker. 2 ou plus : tu poses une règle par VM."
+     },
+     {
+      "libelle": "le transfert est actif",
+      "motif": "^ip_forward=1$",
+      "aide": "`0` : le worker n'écrit pas `1` dans `/proc/sys/net/ipv4/ip_forward` au démarrage, ou un autre outil le remet à 0."
+     }
+    ]
+   },
+   "question": {
+    "q": "Pourquoi charger la table de NAT au démarrage du worker, en un seul fichier atomique, plutôt qu'une règle par VM ?",
+    "points": [
+     "Une règle par VM doit être retirée au nettoyage : un crash du worker la laisse en place (E2B a dû écrire un nettoyage au démarrage pour cela).",
+     "La plage des veth est connue d'avance : une règle la couvre, quel que soit le nombre de VM.",
+     "Supprimer puis recréer la table en deux commandes coupe les VM vivantes entre les deux ; un fichier chargé par `nft -f` s'applique d'un bloc."
+    ]
+   },
+   "indices": [
+    "Où regarder : `recherche/30-firecracker-reseau.md` section 5 (ordre de nettoyage, table statique à garder) et `man nft`.",
+    "La notion : le masquerade réécrit l'adresse source vers celle de l'interface de sortie et mémorise la connexion (conntrack) pour renvoyer la réponse.",
+    "Une question qui débloque : que voient les VM vivantes si le worker redémarre et recharge la table en deux temps, supprimer puis créer ?"
+   ],
+   "exemple_sortie": "== tests\n--- PASS: TestHostRulesetHasOneMasquerade (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t0.006s\n--- PASS: TestHostGuardAllowsReplies (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/vmnet\t0.004s\n== hôte\nmasquerade_regles=1\nip_forward=1",
+   "exemple_rate": "== tests\n--- PASS: TestHostRulesetHasOneMasquerade (0.00s)\n--- FAIL: TestHostGuardAllowsReplies (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/vmnet\t0.004s\n== hôte\nmasquerade_regles=0\nip_forward=1"
+  },
+  {
+   "id": "7.9",
+   "titre": "Ouvrir la sortie d'une sandbox internet",
+   "minutes": 105,
+   "piece": "n.netns",
+   "but": "Une sandbox `internet` joint un site public en HTTPS (par adresse : le DNS vient en 7.5), une sandbox `off` n'y arrive pas. Les règles qui l'ouvrent vivent dans son netns et disparaissent avec lui.",
+   "pourquoi": "Après 7.3, la table de l'hôte est prête mais le netns d'une VM `internet` jette encore tout vers `vpeer`, avec `vm-defaut`. Sans le masquerade du netns, la source reste `172.30.0.2`, la même pour toutes les VM, et l'hôte ne sait pas à quelle VM rendre la réponse.",
+   "pas": [
+    "Écris d'abord le test rouge `TestVMRulesInternetOpensOnlyVpeer` (dans le paquet `vmnet` de l'étape 6) : pour `internet`, `fire2_vm` n'accepte que `tap0` vers `vpeer` et les réponses, après `vm-interne` ; pour `off`, le texte est celui de l'étape 6.",
+    "Dans `Rules(plan)` d'une VM `internet`, insère entre `vm-interne` et `vm-defaut` : `iifname tap0 oifname vpeer accept` (`vm-internet`) et `iifname vpeer oifname tap0 ct state established,related accept` (`vm-reponses`). Ajoute une chaîne `postrouting` de type `nat` avec `oifname vpeer masquerade` : sans elle la source reste `172.30.0.2`, la même pour toutes les VM (6.1), et l'hôte ne sait pas à quelle VM rendre la réponse. `ip_forward` est déjà à 1 dans le netns de toute VM (6.3) : `off` et `internet` ne diffèrent que par ces règles. La liste des destinations interdites reste avant l'accept. Valide le texte avec `nft -c -f`.",
+    "Ajoute la série N5 à la section réseau de `docs/state-divergence.md` : une VM `internet` supprimée, puis une VM `off` créée au même slot, n'a ni accept ni NAT. Écris d'abord le test rouge `TestJailerNetN5SlotReuse` (tag `jailer_e2e`)."
+   ],
+   "ou": [
+    {
+     "nom": "internal/packages/shim/server.go:198",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/shim/server.go#L198",
+     "note": "le netns de la VM avant l'étape 6 : l'ADR de l'étape 6 dit ce qu'il est devenu"
+    },
+    {
+     "nom": "docs/ARCHITECTURE.md:39",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L39",
+     "note": "la ligne qui dit « network (only lo) » : elle n'est plus vraie"
+    }
+   ],
+   "deps": [
+    "7.3"
+   ],
+   "notions": [
+    "nat",
+    "netns",
+    "nft"
+   ],
+   "apres": "Une sandbox `internet` sort sur Internet par la table nft unique de l'hôte ; une sandbox `off` n'en sort pas.",
    "preuve": {
     "commandes": "O=$(f2 new)\nI=$(f2 new '{\"runtime\":\"node\",\"ttl\":600,\"network\":\"internet\"}')\nessai() { f2 run \"$1\" 'curl -sk -m 6 -o /dev/null https://1.1.1.1 && echo ouvert || echo ferme' | head -1; }\necho \"== sortie HTTPS par adresse\"\necho \"internet=$(essai $I)\"\necho \"off=$(essai $O)\"\necho \"== hôte\"\necho \"masquerade_regles=$(f2h 'nft -j list table ip fire2_nat' | jq '[.nftables[].rule?.expr[]? | select(has(\"masquerade\"))] | length')\"\nf2 clean",
-    "avant": "Un orchestrateur et un worker d'essai tournent avec le code de la tâche, API_HOST et FIRE2_HOTE sont posés et `source ../fire2-roadmap/outils/f2.sh` est fait. L'image de la sandbox a `curl` (étape 4). La preuve utilise une adresse, pas un nom : le DNS arrive en 7.5.",
+    "avant": "Un orchestrateur et un worker d'essai tournent avec le code des tâches 7.3 et 7.9, API_HOST et FIRE2_HOTE sont posés et `source ../fire2-roadmap/outils/f2.sh` est fait. L'image de la sandbox a `curl` (étape 4). La preuve utilise une adresse, pas un nom : le DNS arrive en 7.5.",
     "attendu": "La sandbox `internet` ouvre une connexion HTTPS vers une adresse publique et reçoit une réponse, la sandbox `off` n'y arrive pas, et l'hôte a une seule règle masquerade pour les deux VM.",
     "controles": [
      {
       "libelle": "la sandbox internet atteint l'adresse en HTTPS",
       "motif": "^internet=ouvert",
-      "aide": "Cherche où s'arrête le paquet : `tcpdump` sur le TAP du netns, sur le veth, puis sur l'interface de sortie de l'hôte. Pense aux réponses : `fire2_guard` et `vm-reponses`."
+      "aide": "Cherche où s'arrête le paquet : `tcpdump` sur le tap du netns, sur le veth, puis sur l'interface de sortie de l'hôte. Pense aux réponses : `fire2_guard` et `vm-reponses`."
      },
      {
       "libelle": "la sandbox off n'atteint rien",
@@ -290,26 +372,28 @@
     ]
    },
    "indices": [
-    "Où regarder : `recherche/30-firecracker-reseau.md` section 5 (ordre de nettoyage, table statique à garder) et `man nft` (verdicts : `accept` ne termine que sa chaîne).",
-    "La notion : le masquerade réécrit l'adresse source vers celle de l'interface de sortie et mémorise la connexion (conntrack) pour renvoyer la réponse.",
-    "Une question qui débloque : que voient les VM vivantes si le worker redémarre et recharge la table en deux temps, supprimer puis créer ?"
+    "Où regarder : `man nft` (verdicts : `accept` ne termine que sa chaîne) et `recherche/30-firecracker-reseau.md` section 5.",
+    "La notion : le masquerade du netns donne à chaque VM une source distincte vue de l'hôte, qui réécrit ensuite à son tour.",
+    "Une question qui débloque : que doit voir une VM `off` créée au slot d'une VM `internet` supprimée ?"
    ],
    "exemple_sortie": "== sortie HTTPS par adresse\ninternet=ouvert\noff=ferme\n== hôte\nmasquerade_regles=1\nsuppression http=204\nsuppression http=204",
-   "exemple_rate": "== sortie HTTPS par adresse\ninternet=ferme\noff=ferme\n== hôte\nmasquerade_regles=0\nsuppression http=204\nsuppression http=204"
+   "exemple_rate": "== sortie HTTPS par adresse\ninternet=ferme\noff=ferme\n== hôte\nmasquerade_regles=0\nsuppression http=204\nsuppression http=204",
+   "prediction": "Avec deux sandboxes `internet` vivantes, combien de lignes `masquerade` verras-tu dans `nft list ruleset` sur l'hôte : 1, 2 ou 3 ?"
   },
   {
    "id": "7.4",
    "titre": "Cohabiter avec Docker et ufw",
    "minutes": 90,
    "piece": "f.doctor",
-   "but": "Quand une chaîne `forward` étrangère jette les paquets, `fire2 doctor` le dit avec le réglage exact de l'outil responsable (Docker, ufw), la sortie d'une sandbox `internet` est coupée tant que cette chaîne existe, et `ip_forward` à 0 est signalé.",
+   "but": "Quand une chaîne `forward` étrangère jette les paquets, `fire2 doctor` le dit avec le réglage exact de l'outil responsable (Docker, ufw), la sortie d'une sandbox `internet` est coupée tant que cette chaîne existe, et `ip_forward` à 0 est signalé. La preuve coupe le transfert de la machine entière : elle ne tourne que sur un worker d'essai dédié.",
    "pourquoi": "Dans nftables, `accept` ne termine que la chaîne où il est écrit, alors que `drop` est définitif : les règles de fire2 ne peuvent pas lever le `FORWARD DROP` de Docker ou d'ufw. Sur un hôte où l'un des deux tourne, `internet` échouerait sans aucune erreur visible.",
    "pas": [
     "Écris d'abord les tests rouges, avec un faux lanceur qui rend du JSON de `nft -j list ruleset` et un `fstest.MapFS` : `TestDoctorForwardDropChainFails` (une chaîne `forward` en `policy drop` hors des tables de fire2), `TestDoctorForwardOwnChainPasses` (les nôtres ne comptent pas), `TestDoctorForwardUfwFile` (`DEFAULT_FORWARD_POLICY=\"DROP\"` dans `/etc/default/ufw`) et `TestDoctorIPForwardZeroFails`.",
-    "Écris le contrôle `forward` : les chaînes de base au crochet `forward` en `policy drop` (JSON de `nft -j list ruleset`), puis la première ligne de `iptables -S FORWARD` et de `iptables-legacy -S FORWARD` quand les binaires existent. Les règles d'`iptables-legacy` n'apparaissent pas dans `nft list ruleset`, d'où le double contrôle.",
+    "Écris le contrôle `forward` : les chaînes de base au crochet `forward` en `policy drop` (JSON de `nft -j list ruleset`), puis la première ligne de `iptables -S FORWARD` et de `iptables-legacy -S FORWARD` quand les binaires existent. Les règles d'`iptables-legacy` n'apparaissent pas dans `nft list ruleset`, d'où le double contrôle. Les tables de fire2 se reconnaissent par leur nom exact (`fire2_nat`, `fire2_guard`), pas par le préfixe `fire2_`.",
     "Nomme l'outil par ce que tu trouves : une table dont le nom contient `docker`, ou une chaîne `DOCKER-USER` dans `iptables -S FORWARD` (le moteur iptables de Docker passe par `iptables-nft`, sans `docker` dans le nom de table), donne Docker (`\"ip-forward-no-drop\": true` dans `daemon.json`, selon la doc Docker du filtrage de paquets) ; `DEFAULT_FORWARD_POLICY=\"DROP\"` dans `/etc/default/ufw` donne ufw (passe-le à `ACCEPT`, ce qui ouvre le transfert pour toute la machine : non vérifié ici s'il existe une règle `ufw route` plus étroite). Sinon : table et chaîne en clair.",
     "Écris le contrôle `ip_forward` : lit `/proc/sys/net/ipv4/ip_forward`, `FAIL` s'il vaut 0, avec `sudo sysctl -w net.ipv4.ip_forward=1` en `FIX:`. Le worker le met à 1 au démarrage (7.3) : ce contrôle échoue donc avant le premier démarrage, ce que le `FIX:` dit.",
-    "Ajoute F6 à la section F de `docs/state-divergence.md` : une chaîne étrangère en `drop` apparaît après le démarrage du worker (Docker qui démarre), la sortie est coupée, `fire2 doctor` la nomme, puis elle part et la sortie revient. La preuve ci-dessous rejoue ce scénario avec une fausse chaîne, puis coupe `ip_forward` une seconde."
+    "Ajoute la série N6 à la section réseau de `docs/state-divergence.md` : une chaîne étrangère en `drop` apparaît après le démarrage du worker (Docker qui démarre), la sortie est coupée, `fire2 doctor` la nomme, puis elle part et la sortie revient. La preuve ci-dessous rejoue ce scénario avec une fausse chaîne, puis coupe `ip_forward` une seconde.",
+    "Avant la preuve : elle pose une chaîne `forward` en `drop` et met `ip_forward` à 0 une seconde, donc elle coupe le transfert de la machine entière, pas seulement de fire2. Elle refuse de tourner si `FIRE2_HOTE` vaut `local`, si Docker a des conteneurs ou si Tailscale annonce un exit node (non vérifié ici : le champ `ExitNodeOption` de `tailscale status --json`). La fausse table se retire seule après 90 secondes et `ip_forward` reprend la valeur qu'il avait."
    ],
    "ou": [
     {
@@ -330,7 +414,7 @@
    ],
    "deps": [
     "7.1",
-    "7.3"
+    "7.9"
    ],
    "notions": [
     "forward",
@@ -339,19 +423,19 @@
    "prediction": "Tu ajoutes sur l'hôte une chaîne `forward` en `policy drop` dans une table à part. Une sandbox `internet` qui tourne déjà garde-t-elle sa sortie ?",
    "apres": "`fire2 doctor` détecte les chaînes `forward` étrangères en `drop` et dit quoi régler ; l'étape ne laisse plus un échec réseau sans cause visible.",
    "preuve": {
-    "commandes": "go build -o /tmp/fire2 ./cmd/fire2 && { [ \"$FIRE2_HOTE\" = local ] || scp -q /tmp/fire2 \"$FIRE2_HOTE:/tmp/fire2\"; }\nI=$(f2 new '{\"runtime\":\"node\",\"ttl\":600,\"network\":\"internet\"}')\nessai() { f2 run \"$I\" 'curl -sk -m 5 -o /dev/null https://1.1.1.1 && echo ouvert || echo ferme' | head -1; }\necho \"== sans chaîne étrangère\"\na=$(essai); echo \"avant=$a\"\nf2h 'nft add table inet fire2_fausse_docker; nft add chain inet fire2_fausse_docker forward \"{ type filter hook forward priority 0; policy drop; }\"'\necho \"== avec une chaîne forward en drop\"\np=$(essai); echo \"pendant=$p\"\nf2h '/tmp/fire2 doctor' | grep -A1 -E '^FAIL[ \\t]+forward'\nf2h 'nft delete table inet fire2_fausse_docker'\necho \"== chaîne retirée\"\nr=$(essai); echo \"apres=$r\"\necho \"sortie=$a,$p,$r\"\necho \"== ip_forward à 0 une seconde\"\nf2h 'sysctl -w net.ipv4.ip_forward=0 >/dev/null; /tmp/fire2 doctor | grep -A1 -E \"^FAIL[ \\t]+ip_forward\"; sysctl -w net.ipv4.ip_forward=1 >/dev/null'\nf2 clean",
-    "avant": "Un orchestrateur et un worker d'essai tournent avec le code de la tâche, API_HOST et FIRE2_HOTE sont posés et `source ../fire2-roadmap/outils/f2.sh` est fait. Le worker d'essai n'a pas de vraie chaîne `forward` en `drop` : la preuve en pose une fausse et la retire, et passe `ip_forward` à 0 une seconde avant de le remettre à 1 (aucune autre sandbox ne doit transférer à ce moment). Le cas ufw n'est testé que par `TestDoctorForwardUfwFile`.",
-    "attendu": "La sortie marche, puis elle est coupée pendant que la fausse chaîne existe, et `fire2 doctor` écrit une ligne `FAIL` sur `forward` suivie d'une ligne `FIX:` qui nomme Docker. Une fois la chaîne retirée, la sortie revient. Avec `ip_forward` à 0, le doctor écrit `FAIL ip_forward` et un `FIX:` avec `sysctl`.",
+    "commandes": "go build -o /tmp/fire2 ./cmd/fire2 && { [ \"$FIRE2_HOTE\" = local ] || scp -q /tmp/fire2 \"$FIRE2_HOTE:/tmp/fire2\"; }\ngarde=$(f2h 'echo \"docker=$(docker ps -q 2>/dev/null | wc -l) exitnode=$(tailscale status --json 2>/dev/null | grep -c \"\\\"ExitNodeOption\\\": true\")\"')\necho \"== garde\"\necho \"$garde\"\nif [ \"$FIRE2_HOTE\" = local ] || [ \"$garde\" != \"docker=0 exitnode=0\" ]; then\n  echo \"preuve_refusee=la machine porte autre chose que le worker d'essai\"\nelse\n  I=$(f2 new '{\"runtime\":\"node\",\"ttl\":600,\"network\":\"internet\"}')\n  essai() { f2 run \"$I\" 'curl -sk -m 5 -o /dev/null https://1.1.1.1 && echo ouvert || echo ferme' | head -1; }\n  fw=$(f2h 'cat /proc/sys/net/ipv4/ip_forward')\n  echo \"== sans chaîne étrangère\"\n  a=$(essai); echo \"avant=$a\"\n  f2h 'nft add table inet fausse_docker; nft add chain inet fausse_docker forward \"{ type filter hook forward priority 0; policy drop; }\"; setsid sh -c \"sleep 90; nft delete table inet fausse_docker\" >/dev/null 2>&1 </dev/null &'\n  echo \"== avec une chaîne forward en drop\"\n  p=$(essai); echo \"pendant=$p\"\n  f2h '/tmp/fire2 doctor' | grep -A1 -E '^FAIL[ \\t]+forward'\n  f2h 'nft delete table inet fausse_docker 2>/dev/null'\n  echo \"== chaîne retirée\"\n  r=$(essai); echo \"apres=$r\"\n  echo \"sortie=$a,$p,$r\"\n  echo \"== ip_forward à 0 une seconde\"\n  f2h 'old=$(sysctl -n net.ipv4.ip_forward); trap \"sysctl -qw net.ipv4.ip_forward=$old\" EXIT; sysctl -qw net.ipv4.ip_forward=0; /tmp/fire2 doctor | grep -A1 -E \"^FAIL[ \\t]+ip_forward\"'\n  ok=non; [ \"$(f2h 'cat /proc/sys/net/ipv4/ip_forward')\" = \"$fw\" ] && ok=oui\n  echo \"ip_forward_remis=$ok\"\n  f2 clean\nfi",
+    "avant": "Un orchestrateur et un worker d'essai tournent avec le code de la tâche, API_HOST et FIRE2_HOTE sont posés et `source ../fire2-roadmap/outils/f2.sh` est fait. La machine du worker d'essai ne porte rien d'autre : la preuve y pose une fausse chaîne `forward` en `drop` et passe `ip_forward` à 0 une seconde, ce qui coupe le transfert de toute la machine (Docker, VPN, exit node). Elle refuse de tourner si `FIRE2_HOTE` vaut `local` ou si la garde voit des conteneurs Docker ou un exit node. Le cas ufw n'est testé que par `TestDoctorForwardUfwFile`.",
+    "attendu": "La garde passe, la sortie marche, puis elle est coupée pendant que la fausse chaîne existe, et `fire2 doctor` écrit une ligne `FAIL` sur `forward` suivie d'une ligne `FIX:` qui nomme Docker. Une fois la chaîne retirée, la sortie revient. Avec `ip_forward` à 0, le doctor écrit `FAIL ip_forward` et un `FIX:` avec `sysctl`, puis `ip_forward` reprend sa valeur d'origine.",
     "controles": [
      {
       "libelle": "la sortie marche, est coupée par la chaîne drop, puis revient",
       "motif": "^sortie=ouvert,ferme,ouvert$",
-      "aide": "Premier `ouvert` absent : la sortie ne marche pas même sans chaîne étrangère, reprends 7.3. `ouvert` au milieu : le paquet passe malgré la chaîne, elle n'est pas au crochet `forward` ou n'a pas `policy drop`. `ferme` à la fin : un reste de la fausse chaîne, `nft list tables`."
+      "aide": "Premier `ouvert` absent : la sortie ne marche pas même sans chaîne étrangère, reprends 7.9. `ouvert` au milieu : le paquet passe malgré la chaîne, elle n'est pas au crochet `forward` ou n'a pas `policy drop`. `ferme` à la fin : un reste de la fausse chaîne, `nft list tables`. Rien du tout : la garde a refusé, lis la ligne `preuve_refusee`."
      },
      {
       "libelle": "le doctor signale la chaîne forward",
       "motif": "^FAIL[ \\t]+forward",
-      "aide": "Le contrôle `forward` ne lit pas le JSON de `nft -j list ruleset`, ou ne regarde que la table de fire2."
+      "aide": "Le contrôle `forward` ne lit pas le JSON de `nft -j list ruleset`, ou il ignore toute table dont le nom ressemble à `fire2_` au lieu de comparer les noms exacts."
      },
      {
       "libelle": "la ligne FIX: nomme le réglage de Docker",
@@ -359,14 +443,14 @@
       "aide": "Le nom de la table contient `docker` : l'outil n'est pas reconnu, ou le réglage n'est pas écrit dans le FIX."
      },
      {
-      "libelle": "le doctor signale ip_forward à 0",
-      "motif": "^FAIL[ \\t]+ip_forward",
-      "aide": "Le contrôle `ip_forward` manque ou ne lit pas `/proc/sys/net/ipv4/ip_forward`."
+      "libelle": "le doctor signale ip_forward à 0 et donne la commande sysctl",
+      "motif": "^FAIL[ \\t]+ip_forward[^\\n]*\\n[ \\t]*FIX:.*sysctl -w net\\.ipv4\\.ip_forward=1",
+      "aide": "Le contrôle `ip_forward` manque, ne lit pas `/proc/sys/net/ipv4/ip_forward`, ou son `FIX:` ne dit pas quoi taper juste sous le `FAIL`."
      },
      {
-      "libelle": "la ligne FIX: donne la commande sysctl",
-      "motif": "^FIX:.*sysctl -w net\\.ipv4\\.ip_forward=1",
-      "aide": "Le `FIX:` de `ip_forward` ne dit pas quoi taper."
+      "libelle": "ip_forward a repris sa valeur d'origine",
+      "motif": "^ip_forward_remis=oui",
+      "aide": "La valeur n'est pas revenue : relis `/proc/sys/net/ipv4/ip_forward` et remets l'ancienne valeur à la main."
      }
     ]
    },
@@ -383,8 +467,8 @@
     "La notion : plusieurs chaînes de base du même crochet sont évaluées l'une après l'autre, dans l'ordre des priorités.",
     "Une question qui débloque : comment savoir qu'une règle d'`iptables-legacy` existe quand `nft list ruleset` n'en montre aucune ?"
    ],
-   "exemple_sortie": "== sans chaîne étrangère\navant=ouvert\n== avec une chaîne forward en drop\npendant=ferme\nFAIL forward : la chaîne inet/fire2_fausse_docker/forward jette le transfert (policy drop)\nFIX: cette chaîne vient de Docker : mets \"ip-forward-no-drop\": true dans /etc/docker/daemon.json, puis redémarre Docker\n== chaîne retirée\napres=ouvert\nsortie=ouvert,ferme,ouvert\n== ip_forward à 0 une seconde\nFAIL ip_forward : net.ipv4.ip_forward vaut 0\nFIX: sudo sysctl -w net.ipv4.ip_forward=1\nsuppression http=204",
-   "exemple_rate": "== sans chaîne étrangère\navant=ouvert\n== avec une chaîne forward en drop\npendant=ouvert\n== chaîne retirée\napres=ouvert\nsortie=ouvert,ouvert,ouvert\n== ip_forward à 0 une seconde\nsuppression http=204"
+   "exemple_sortie": "== garde\ndocker=0 exitnode=0\n== sans chaîne étrangère\navant=ouvert\n== avec une chaîne forward en drop\npendant=ferme\nFAIL forward : la chaîne inet/fausse_docker/forward jette le transfert (policy drop)\nFIX: cette chaîne vient de Docker : mets \"ip-forward-no-drop\": true dans /etc/docker/daemon.json, puis redémarre Docker\n== chaîne retirée\napres=ouvert\nsortie=ouvert,ferme,ouvert\n== ip_forward à 0 une seconde\nFAIL ip_forward : net.ipv4.ip_forward vaut 0\nFIX: sudo sysctl -w net.ipv4.ip_forward=1\nip_forward_remis=oui\nsuppression http=204",
+   "exemple_rate": "== garde\ndocker=0 exitnode=0\n== sans chaîne étrangère\navant=ouvert\n== avec une chaîne forward en drop\npendant=ouvert\n== chaîne retirée\napres=ouvert\nsortie=ouvert,ouvert,ouvert\n== ip_forward à 0 une seconde\nip_forward_remis=oui\nsuppression http=204"
   },
   {
    "id": "7.5",
@@ -394,7 +478,7 @@
    "but": "Une sandbox `internet` résout les noms avec les résolveurs réels de l'hôte, par un `/etc/resolv.conf` que l'agent écrit à chaque démarrage. Aucune adresse `127.x` ni du tailnet n'y figure, et une sandbox `off` ne résout rien.",
    "pourquoi": "Un noyau ne remplit pas `/etc/resolv.conf`, et recopier celui de l'hôte donne `127.0.0.53` sur un Ubuntu avec systemd-resolved, ou `100.100.100.100` avec Tailscale : adresses inaccessibles depuis la VM (30 §6, déduction). Par défaut l'agent est le PID 1 de la VM, sans systemd (`FIRECRACKER_INIT=agent`, `README.md:159`) : ce que l'image Ubuntu a comme `resolv.conf`, souvent un lien vers `/run/systemd/resolve/…` resté mort, n'est pas encore connu.",
    "pas": [
-    "Mesure d'abord, sans rien changer, dans une sandbox `internet` de la tâche 7.3 (mode `agent`, le défaut ; le mode `systemd` n'est pas couvert par cette tâche) : `ls -l /etc/resolv.conf; readlink -f /etc/resolv.conf; cat /etc/resolv.conf; getent hosts example.com`. Ajoute les résultats dans un paragraphe « DNS » de l'ADR de l'étape 6.",
+    "Mesure d'abord, sans rien changer, dans une sandbox `internet` de la tâche 7.9 (mode `agent`, le défaut ; le mode `systemd` n'est pas couvert par cette tâche) : `ls -l /etc/resolv.conf; readlink -f /etc/resolv.conf; cat /etc/resolv.conf; getent hosts example.com`. Ajoute les résultats dans un paragraphe « DNS » de l'ADR de l'étape 6.",
     "Écris les tests rouges dans `cmd/agent` : `TestResolvConfRendersResolvers` (la fonction pure `renderResolvConf` rend une ligne `nameserver` par résolveur), `TestResolvConfRefusesLoopback` (les adresses `127.0.0.0/8` sont écartées) et `TestResolvConfRefusesTailnet` (`100.64.0.0/10` aussi : `100.100.100.100`, le MagicDNS de Tailscale, ne répond qu'à l'hôte).",
     "Côté worker : lis les résolveurs réels de l'hôte dans `/etc/resolv.conf`, ou dans `/run/systemd/resolve/resolv.conf` quand le premier ne contient que des adresses écartées (`127.x`, `100.64.0.0/10`). Le réglage `FIRE2_DNS` (liste séparée par des virgules) les remplace, et `Config.Validate` le contrôle. Sans résolveur trouvé, le worker refuse de créer une sandbox `internet`, avec un message qui nomme `FIRE2_DNS`.",
     "Passe la liste à l'agent par le chemin que l'étape 6 a choisi pour l'adresse invitée (ligne de commande du noyau ou message vsock). L'agent écrit `/etc/resolv.conf` comme fichier ordinaire, juste après `loopbackUp()` dans `runInit` (`init_linux.go`) ; il supprime d'abord un lien mort, sinon `WriteFile` suit le lien et échoue.",
@@ -433,7 +517,7 @@
     }
    ],
    "deps": [
-    "7.3"
+    "7.9"
    ],
    "notions": [
     "resolv",
@@ -489,14 +573,14 @@
    "titre": "MTU 1280 et plafond de débit",
    "minutes": 120,
    "piece": "n.netns",
-   "but": "La MTU vaut la même valeur dans la VM, sur le TAP et sur les deux bouts du veth (1280 par défaut), les connexions TCP sont écrêtées en conséquence, le débit sortant est plafonné par le limiteur de Firecracker, et un téléchargement de plus de 100 Ko arrive entier.",
-   "pourquoi": "Le TUN de Tailscale est créé à 1280 par défaut, et Firecracker ne fait qu'annoncer le champ `mtu` à l'invité sans jamais régler celle du TAP (30 §6, relu dans le code). Un invité à 1500 derrière un chemin à 1280 se fige après le handshake : le `git clone` démarre et ne finit pas. Aucune ligne de `internal/` ni de `cmd/` ne mentionne la MTU aujourd'hui.",
+   "but": "La MTU vaut la même valeur dans la VM, sur le tap et sur les deux bouts du veth (1280 par défaut), les connexions TCP sont écrêtées en conséquence, le débit sortant est plafonné par le limiteur de Firecracker, et un téléchargement de plus de 100 Ko arrive entier. Utile quand un `git clone` ou un `npm ci` se fige après la connexion (signe d'un chemin à MTU réduite, comme Tailscale) ou quand tu veux plafonner le débit d'une sandbox.",
+   "pourquoi": "Le TUN de Tailscale est créé à 1280 par défaut, et Firecracker ne fait qu'annoncer le champ `mtu` à l'invité sans jamais régler celle du tap (30 §6, relu dans le code). Un invité à 1500 derrière un chemin à 1280 se fige après le handshake : le `git clone` démarre et ne finit pas. Aucune ligne de `internal/` ni de `cmd/` ne mentionne la MTU aujourd'hui.",
    "pas": [
     "Mesure d'abord sur l'hôte d'essai : `ip -o link show | grep -o 'mtu [0-9]*'` pour chaque interface (la sortie et `tailscale0`). Note les valeurs dans l'ADR de l'étape 6.",
-    "Écris le test rouge `TestNetConfigUsesOneMTU` : la fonction pure qui construit la configuration réseau d'une VM donne la même valeur au TAP, au veth et au champ `mtu` de la carte. Réglage `FIRE2_NET_MTU`, 1280 par défaut, borné de 1280 à 1500 par `Config.Validate`. Recommandé : 1280 pour tout le monde, car la règle est simple et couvre Tailscale ; choisis 1500 seulement si aucun trafic de VM ne peut passer par un lien à MTU réduite.",
-    "Règle la MTU du TAP et du veth à la création du netns, et vérifie dans la VM que `eth0` a pris la valeur annoncée ; si ce n'est pas le cas, l'agent la règle. Dans la chaîne de transfert du netns, écrête le MSS : `tcp flags syn tcp option maxseg size set rt mtu` (syntaxe du manuel de nft, non exécutée ici : valide avec `nft -c -f`). Ne jette pas l'ICMP « fragmentation needed ».",
+    "Écris le test rouge `TestNetConfigUsesOneMTU` : la fonction pure qui construit la configuration réseau d'une VM donne la même valeur au tap, au veth et au champ `mtu` de la carte. Réglage `FIRE2_NET_MTU`, 1280 par défaut, borné de 1280 à 1500 par `Config.Validate`. Recommandé : 1280 pour tout le monde, car la règle est simple et couvre Tailscale ; choisis 1500 seulement si aucun trafic de VM ne peut passer par un lien à MTU réduite.",
+    "Règle la MTU du tap et du veth à la création du netns, et vérifie dans la VM que `eth0` a pris la valeur annoncée ; si ce n'est pas le cas, l'agent la règle. Dans la chaîne de transfert du netns, écrête le MSS : `tcp flags syn tcp option maxseg size set rt mtu` (syntaxe du manuel de nft, non exécutée ici : valide avec `nft -c -f`). Ne jette pas l'ICMP « fragmentation needed ».",
     "Ajoute un `tx_rate_limiter` à la carte, avec un seau d'octets (`bandwidth`), pas un seau d'opérations : avec le TSO, une opération peut valoir 64 Kio. Réglage `FIRE2_NET_TX_MBIT`, valeur de départ 100 Mbit/s, une valeur proposée par la recherche et non mesurée : ajuste-la avec un vrai `git clone`. Le limiteur de Firecracker met les trames en file, il ne les jette pas, donc TCP s'y adapte.",
-    "Relis à chaud la configuration que Firecracker applique à la VM vivante (`GET /vm/config` sur sa socket) pour voir le limiteur, puis lance le gros téléchargement de la preuve."
+    "Relis à chaud la configuration que Firecracker applique à la VM vivante (`GET /vm/config` sur sa socket, dans le jail de la sandbox : son id est celui de la sandbox, `runtime/jail.go:31`) pour voir le limiteur, puis lance le gros téléchargement de la preuve. Le code de Firecracker rend `tx_rate_limiter.bandwidth.size` dans cette réponse (`vmm_config/net.rs`) ; non essayé sur une VM ici."
    ],
    "ou": [
     {
@@ -521,22 +605,23 @@
     }
    ],
    "deps": [
-    "7.3",
+    "7.9",
     "7.5"
    ],
+   "option": true,
    "notions": [
     "mtu",
     "netns"
    ],
    "prediction": "Sur ton hôte d'essai, quelle est la MTU de l'interface de sortie, et laquelle de `tailscale0` ? Laquelle des deux fixe la MTU qu'une VM doit avoir ?",
-   "apres": "Hôte, TAP, veth et invité se mettent d'accord sur une MTU, le MSS est écrêté, et une sandbox ne peut pas saturer le lien de l'hôte.",
+   "apres": "Hôte, tap, veth et invité se mettent d'accord sur une MTU, le MSS est écrêté, et une sandbox ne peut pas saturer le lien de l'hôte.",
    "preuve": {
     "commandes": "I=$(f2 new '{\"runtime\":\"node\",\"ttl\":600,\"network\":\"internet\"}')\nNS=$(f2h 'ip netns list | head -1 | cut -d\" \" -f1')\nmtu() { grep -oE 'mtu [0-9]+' | cut -d' ' -f2; }\necho \"== MTU\"\nvm=$(f2 run $I 'cat /sys/class/net/eth0/mtu' | head -1)\ntap=$(f2h \"ip -n $NS -o link show tap0\" | mtu)\nvp=$(f2h \"ip -n $NS -o link show vpeer\" | mtu)\nvh=$(f2h \"ip -o link show | grep -E ': veth-f2-'\" | mtu)\nc=non; [ -n \"$vm\" ] && [ \"$vm\" = \"$tap\" ] && [ \"$vm\" = \"$vp\" ] && [ \"$vm\" = \"$vh\" ] && c=oui\necho \"mtu_coherente=$c valeur=$vm\"\necho \"mss_clamp=$(f2h \"ip netns exec $NS nft list ruleset\" | grep -c maxseg)\"\necho \"== plafond de débit\"\necho \"limiteur_debit_octets=$(f2h \"curl -s --unix-socket /srv/jailer/firecracker/$I/root/firecracker.sock http://localhost/vm/config\" | jq -r '.\"network-interfaces\"[0].tx_rate_limiter.bandwidth.size // 0')\"\necho \"== gros téléchargement\"\necho \"taille_telechargee=$(f2 run $I 'curl -sS -m 40 -o /dev/null -w \"%{size_download}\" https://www.rfc-editor.org/rfc/rfc9293.txt' | head -1)\"\nf2 clean",
-    "avant": "Un orchestrateur et un worker d'essai tournent avec le code de la tâche, API_HOST et FIRE2_HOTE sont posés et `source ../fire2-roadmap/outils/f2.sh` est fait. Aucune autre sandbox ne tourne sur le worker d'essai. Le TAP s'appelle `tap0`, le bout du veth dans le netns `vpeer`, le bout hôte commence par `veth-f2-` et le worker utilise `/srv/jailer` (valeurs de l'ADR de l'étape 6 et de `FIRE2_JAILER_CHROOT_BASE` par défaut) : adapte les deux sinon. La preuve suppose `FIRE2_NET_MTU` au défaut, 1280. Le téléchargement utilise un nom : il demande le DNS de 7.5.",
-    "attendu": "Les MTU de la VM, du TAP, du `vpeer` et du veth hôte sont égales à 1280, le netns écrête le MSS, Firecracker rapporte un seau d'octets non nul (le débit réel n'est pas mesuré ici) et le téléchargement de plusieurs centaines de Ko se termine.",
+    "avant": "Un orchestrateur et un worker d'essai tournent avec le code de la tâche, API_HOST et FIRE2_HOTE sont posés et `source ../fire2-roadmap/outils/f2.sh` est fait. Aucune autre sandbox ne tourne sur le worker d'essai. Le tap s'appelle `tap0`, le bout du veth dans le netns `vpeer`, le bout hôte commence par `veth-f2-` et le worker utilise `/srv/jailer` (valeurs de l'ADR de l'étape 6 et de `FIRE2_JAILER_CHROOT_BASE` par défaut) : adapte les deux sinon. La preuve suppose `FIRE2_NET_MTU` au défaut, 1280. Le téléchargement utilise un nom : il demande le DNS de 7.5.",
+    "attendu": "Les MTU de la VM, du tap, du `vpeer` et du veth hôte sont égales à 1280, le netns écrête le MSS, Firecracker rapporte un seau d'octets non nul (le débit réel n'est pas mesuré ici) et le téléchargement de plusieurs centaines de Ko se termine.",
     "controles": [
      {
-      "libelle": "la MTU est la même dans la VM, sur le TAP, sur `vpeer` et sur le veth hôte, et vaut 1280",
+      "libelle": "la MTU est la même dans la VM, sur le tap, sur `vpeer` et sur le veth hôte, et vaut 1280",
       "motif": "^mtu_coherente=oui valeur=(\\d+)",
       "min": 1280,
       "max": 1280,
@@ -562,9 +647,9 @@
     ]
    },
    "question": {
-    "q": "Pourquoi régler la MTU du TAP et du veth, et pas seulement le champ `mtu` de la carte ?",
+    "q": "Pourquoi régler la MTU du tap et du veth, et pas seulement le champ `mtu` de la carte ?",
     "points": [
-     "Firecracker n'envoie que la valeur à l'invité et ne règle jamais la MTU du TAP : le TAP et le veth restent à 1500 sans ton réglage.",
+     "Firecracker n'envoie que la valeur à l'invité et ne règle jamais la MTU du tap : le tap et le veth restent à 1500 sans ton réglage.",
      "Un paquet de 1500 octets avec le drapeau « ne pas fragmenter » est jeté par un maillon à 1280 ; si l'ICMP « fragmentation needed » est filtré, la connexion se fige sans erreur.",
      "L'écrêtage du MSS protège les connexions TCP même quand un maillon ignore la MTU."
     ]
@@ -580,16 +665,15 @@
   {
    "id": "7.7",
    "titre": "Plafonner les connexions d'une sandbox",
-   "minutes": 120,
+   "minutes": 75,
    "piece": "n.nat",
-   "but": "Une sandbox qui lance des milliers de connexions vers une adresse muette est freinée avant conntrack : le compteur de la règle monte, la table conntrack grossit bien moins qu'avec la rafale brute et une autre sandbox garde sa sortie.",
+   "but": "Une sandbox `internet` qui lance des milliers de connexions vers une adresse muette est freinée avant conntrack : le compteur de la règle de `drop` monte et une autre sandbox garde sa sortie. Un plafond de connexions par sandbox existe aussi, prouvé par son test.",
    "pourquoi": "Le compte conntrack est par netns, mais le plafond du noyau est global : 262 144 sur la machine de recherche. À 100 000 SYN par seconde la table est pleine en 2,6 s environ et plus aucune sandbox, ni le worker, n'ouvre de nouvelle connexion (30 §7, calcul).",
    "pas": [
-    "Mesure d'abord, sans la parade (mesure M3 de 30 §10) : depuis une sandbox `internet`, lance la rafale de la preuve vers `192.0.2.1` (adresse de documentation, jamais routée) et lis `nf_conntrack_count` dans le netns de la sandbox (`ip netns exec`) avant et après : le compte est par netns, mais le plafond du noyau est global. Note la croissance dans l'ADR de l'étape 6 (attendu sans parade : environ 3 000, non mesuré).",
-    "Écris les tests rouges. `TestNetNftRulesCapSYN` : le texte nft du netns d'une VM `internet` contient une chaîne `prerouting` de priorité `raw` (-300, avant conntrack) avec `iifname \"tap0\" tcp flags & (syn | ack) == syn limit rate over N/second burst M packets`, un `counter` et `drop`, et, dans la chaîne `forward` de `fire2_vm` après `ct state new`, un plafond de connexions (`ct count over K` dans un ensemble dynamique : à la priorité -300 conntrack n'a encore rien compté, ce plafond ne peut donc pas être dans la chaîne `prerouting`). `TestNetnsConnCapDrops` (root, sans VM) : dans un netns d'essai avec K=5, dix connexions vers un écouteur local font monter le compteur de ce plafond. Syntaxe du manuel, non exécutée ici : valide avec `nft -c -f`.",
-    "Réglages : `FIRE2_NET_SYN_RATE` (200 par seconde, rafale 400) et `FIRE2_NET_MAX_CONNS` (4096 : très en dessous de `nf_conntrack_max` divisé par la capacité du worker, `computeCapacity`). Ce sont des valeurs proposées par la recherche et non mesurées : un `npm ci` ouvre beaucoup de connexions d'un coup, ajuste avec lui.",
+    "Écris les tests rouges dans `internal/packages/vmnet/netcap_test.go`. `TestNetNftRulesCapSYN` : le texte nft du netns d'une VM `internet` contient une chaîne `prerouting` de priorité `raw` (-300, avant conntrack) avec `iifname \"tap0\" tcp flags & (syn | ack) == syn limit rate over N/second burst M packets`, un `counter` et `drop`, et, dans la chaîne `forward` de `fire2_vm` après `ct state new`, un plafond de connexions (`ct count over K` dans un ensemble dynamique : à la priorité -300 conntrack n'a encore rien compté, ce plafond ne peut donc pas être dans la chaîne `prerouting`). `TestNetnsConnCapDrops` (root, sans VM) : dans un netns d'essai avec K=5, dix connexions vers un écouteur local font monter le compteur de ce plafond. Syntaxe du manuel, non exécutée ici : valide avec `nft -c -f`.",
+    "Réglages : `FIRE2_NET_SYN_RATE` (200 par seconde, rafale 400) et `FIRE2_NET_MAX_CONNS` (4096 : très en dessous de `nf_conntrack_max` divisé par la capacité du worker, `computeCapacity`). Ce sont des valeurs proposées par la recherche et non mesurées : si un agent qui ouvre beaucoup de connexions d'un coup se fait freiner, monte-les.",
     "Pose ces règles dans le netns, à la création, pour les VM `internet` seulement. Elles disparaissent avec le netns, donc rien à nettoyer sur l'hôte.",
-    "Vérifie qu'une deuxième sandbox garde sa sortie pendant la rafale et que le compteur de la règle de `drop` compte l'excès. Ajoute F7 (inondation de SYN) à la section F de `docs/state-divergence.md`, avec la preuve de cette tâche comme vérification."
+    "Lance la preuve : le compteur de la règle de `drop` compte l'excès de SYN pendant la rafale, et une deuxième sandbox garde sa sortie."
    ],
    "ou": [
     {
@@ -601,15 +685,10 @@
      "nom": "internal/packages/sandboxmgr/jailer_e2e_test.go:111",
      "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/jailer_e2e_test.go#L111",
      "note": "`assertB1` : la preuve de nettoyage"
-    },
-    {
-     "nom": "docs/state-divergence.md:1",
-     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/state-divergence.md#L1",
-     "note": "le format des scénarios ; F7 s'ajoute à la section F de l'étape 6"
     }
    ],
    "deps": [
-    "7.3"
+    "7.9"
    ],
    "notions": [
     "conntrack",
@@ -618,10 +697,16 @@
    "prediction": "Une rafale de 3 000 connexions en moins de 4 s : combien de SYN, à peu près, la règle jettera-t-elle avec 200 par seconde et une rafale de 400 ?",
    "apres": "Une sandbox bruyante est freinée avant conntrack et ne prive plus les autres de nouvelles connexions.",
    "preuve": {
-    "commandes": "A=$(f2 new '{\"runtime\":\"node\",\"ttl\":600,\"network\":\"internet\"}')\nB=$(f2 new '{\"runtime\":\"node\",\"ttl\":600,\"network\":\"internet\"}')\ncnt() { f2h \"t=0; for n in \\$(ip netns list | cut -d' ' -f1); do c=\\$(ip netns exec \\$n cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null || echo 0); t=\\$((t+c)); done; echo \\$t\"; }\nav=$(cnt)\necho \"== rafale de SYN depuis A, pendant que B travaille\"\n( f2 run $A 'curl -s -Z --parallel-max 250 -m 0.3 $(printf \"http://192.0.2.1:81/%s \" $(seq 3000)) >/dev/null 2>&1; echo fini' | head -1 ) & p=$!\nsleep 1\necho \"voisin=$(f2 run $B 'curl -sk -m 8 -o /dev/null https://1.1.1.1 && echo ouvert || echo ferme' | head -1)\"\nwait $p\nap=$(cnt)\necho \"== hôte\"\necho \"conntrack_croissance=$(( ap - av ))\"\necho \"syn_exces=$(f2h \"for n in \\$(ip netns list | cut -d' ' -f1); do ip netns exec \\$n nft list ruleset; done | grep 'limit rate over' | grep -oE 'counter packets [0-9]+' | awk '{s+=\\$3} END {print s+0}'\")\"\nf2 clean",
-    "avant": "Un orchestrateur et un worker d'essai tournent avec le code de la tâche, API_HOST et FIRE2_HOTE sont posés et `source ../fire2-roadmap/outils/f2.sh` est fait. Aucune autre sandbox ne tourne sur le worker d'essai. L'image a `curl` 7.66 ou plus (`--parallel`), ce qu'a Ubuntu 24.04. Non vérifié ici : `-m 0.3` et `--parallel-max 250` n'ont pas été lancés sur ton image, et le fichier `nf_conntrack_count` d'un netns non initial.",
-    "attendu": "La rafale finit, le voisin ouvre une connexion pendant ce temps, la table conntrack des netns grossit de quelques centaines à 2 000 entrées au plus (environ 3 000 sans la parade, non mesuré) et le compteur de la règle de `drop` compte au moins un SYN jeté. Le plafond de connexions simultanées `K` n'est exercé que par `TestNetnsConnCapDrops`.",
+    "commandes": "gt() { sudo -E env \"PATH=$PATH\" \"HOME=$HOME\" \"GOCACHE=$(go env GOCACHE)\" \"GOMODCACHE=$(go env GOMODCACHE)\" go test \"$@\"; }\necho \"== tests\"\ngt -count=1 -v -run '^(TestNetNftRulesCapSYN|TestNetnsConnCapDrops)$' ./internal/packages/vmnet 2>&1 | grep -E '^(--- |ok|FAIL)'\nA=$(f2 new '{\"runtime\":\"node\",\"ttl\":600,\"network\":\"internet\"}')\nB=$(f2 new '{\"runtime\":\"node\",\"ttl\":600,\"network\":\"internet\"}')\necho \"== rafale de SYN depuis A, pendant que B travaille\"\n( f2 run $A 'curl -s -Z --parallel-max 250 -m 0.3 $(printf \"http://192.0.2.1:81/%s \" $(seq 3000)) >/dev/null 2>&1; echo fini' | head -1 ) & p=$!\nsleep 1\necho \"voisin=$(f2 run $B 'curl -sk -m 8 -o /dev/null https://1.1.1.1 && echo ouvert || echo ferme' | head -1)\"\nwait $p\necho \"== hôte\"\necho \"syn_exces=$(f2h \"for n in \\$(ip netns list | cut -d' ' -f1); do ip netns exec \\$n nft list ruleset; done | grep 'limit rate over' | grep -oE 'counter packets [0-9]+' | awk '{s+=\\$3} END {print s+0}'\")\"\nf2 clean",
+    "avant": "Un orchestrateur et un worker d'essai tournent avec le code de la tâche, API_HOST et FIRE2_HOTE sont posés et `source ../fire2-roadmap/outils/f2.sh` est fait. Aucune autre sandbox ne tourne sur le worker d'essai. Les tests de `vmnet` demandent root : lance la preuve dans le terminal de la machine KVM, avec `sudo` encore en cache, comme en 6.3. L'image a `curl` 7.66 ou plus (`--parallel`), ce qu'a Ubuntu 24.04. Non vérifié ici : `-m 0.3` et `--parallel-max 250` n'ont pas été lancés sur ton image.",
+    "attendu": "Les deux tests passent, la rafale finit, le voisin ouvre une connexion pendant ce temps et le compteur de la règle de `drop` compte au moins un SYN jeté. Le plafond de connexions simultanées `K` n'est exercé que par `TestNetnsConnCapDrops`.",
     "controles": [
+     {
+      "libelle": "les deux tests passent (aucun n'est sauté)",
+      "compte": "^--- PASS: TestNet(NftRulesCapSYN|nsConnCapDrops) ",
+      "min": 2,
+      "aide": "Un test manque ou échoue : lance la même commande sans le `grep` ; `TestNetnsConnCapDrops` demande root et un `nft` installé."
+     },
      {
       "libelle": "la rafale se termine",
       "motif": "^fini",
@@ -637,13 +722,6 @@
       "motif": "^syn_exces=(\\d+)",
       "min": 1,
       "aide": "0 : la règle n'existe pas dans le netns de A, ou la rafale n'a pas dépassé 200 SYN par seconde."
-     },
-     {
-      "libelle": "conntrack grossit, mais bien moins que les 3 000 connexions",
-      "motif": "^conntrack_croissance=(-?\\d+)",
-      "min": 100,
-      "max": 2000,
-      "aide": "Au-dessus de 2000 : la règle manque, ou elle est après conntrack (priorité 0 au lieu de -300). Sous 100 : le compteur est illisible dans le netns, ou la règle coupe tout."
      }
     ]
    },
@@ -661,22 +739,23 @@
     "La notion : conntrack suit chaque connexion dans une table de taille fixe ; une règle de priorité plus basse que -200 passe avant lui.",
     "Une question qui débloque : à 262 144 entrées et 100 000 SYN par seconde, combien de secondes avant la saturation ?"
    ],
-   "exemple_sortie": "== rafale de SYN depuis A, pendant que B travaille\nvoisin=ouvert\nfini\n== hôte\nconntrack_croissance=1180\nsyn_exces=1820\nsuppression http=204\nsuppression http=204",
-   "exemple_rate": "== rafale de SYN depuis A, pendant que B travaille\nvoisin=ferme\nfini\n== hôte\nconntrack_croissance=2990\nsyn_exces=0\nsuppression http=204\nsuppression http=204"
+   "exemple_sortie": "== tests\n--- PASS: TestNetNftRulesCapSYN (0.00s)\n--- PASS: TestNetnsConnCapDrops (0.31s)\nok  \tgithub/nallanos/fire2/internal/packages/vmnet\t0.335s\n== rafale de SYN depuis A, pendant que B travaille\nvoisin=ouvert\nfini\n== hôte\nsyn_exces=1820\nsuppression http=204\nsuppression http=204",
+   "exemple_rate": "== tests\n--- PASS: TestNetNftRulesCapSYN (0.00s)\n--- FAIL: TestNetnsConnCapDrops (0.29s)\nFAIL\tgithub/nallanos/fire2/internal/packages/vmnet\t0.312s\n== rafale de SYN depuis A, pendant que B travaille\nvoisin=ferme\nfini\n== hôte\nsyn_exces=0\nsuppression http=204\nsuppression http=204"
   },
   {
    "id": "7.8",
    "titre": "Démo : git clone en sortie, rien ne sort en off",
    "minutes": 105,
    "piece": "i.net",
-   "but": "Dans une sandbox `internet`, un `git clone` d'un petit dépôt public réussit. Dans une sandbox `off` il échoue. Les refus de l'étape 6 tiennent depuis la sandbox ouverte, la durée du premier `curl` est mesurée, et tout est supprimé avec `residu=0`.",
+   "but": "Dans une sandbox `internet`, un `git clone` d'un petit dépôt public réussit. Dans une sandbox `off` il échoue. Les refus de l'étape 6 tiennent depuis la sandbox ouverte, y compris celui de l'adresse de l'hôte, les MTU de la VM et de l'hôte sont imprimées avec un avertissement si la VM dépasse l'hôte, la durée du premier `curl` est mesurée, et tout est supprimé avec `residu=0`.",
    "pourquoi": "Chaque tâche de l'étape a été prouvée seule. Rien ne montre encore qu'elles tiennent ensemble, ni que l'ouverture n'a pas rouvert un refus de l'étape 6. Le temps du premier `curl` d'une sandbox neuve est le premier chiffre de réseau du dépôt.",
    "demo": "Crée une sandbox `internet` et une sandbox `off`. Le `git clone` d'un petit dépôt public réussit dans la première et échoue dans la seconde. Depuis la première, l'adresse Tailscale de l'hôte, les métadonnées `169.254.169.254` et le port 25 d'un serveur de mail restent fermés. Tout est supprimé et `residu=0`.",
    "pas": [
     "Choisis un petit dépôt public (la preuve utilise `octocat/Hello-World`) et clone-le avec `--depth 1` dans la sandbox `internet`, puis dans la sandbox `off`, où une connexion vers une adresse littérale doit aussi échouer.",
-    "Rejoue trois refus de l'étape 6 depuis la sandbox `internet` : une connexion vers un port en écoute sur l'adresse Tailscale de l'hôte, vers `169.254.169.254` et vers le port 25 d'un serveur de mail public. Une connexion vers `github.com:443` doit passer, pour que « fermé » ne vienne pas d'une sortie cassée.",
+    "Rejoue quatre refus de l'étape 6 depuis la sandbox `internet`, comme en 6.12 : un écouteur de l'hôte (`python3 -m http.server 9999` sur toutes les adresses) joint par l'adresse de la route par défaut de l'hôte (le refus qui change de gardien en 7.3 : cette adresse n'est dans aucune liste du netns, seule la règle `vm-hote` de `fire2_guard` la retient), le même écouteur par l'adresse Tailscale (`tailscale ip -4`), `169.254.169.254` et le port 25 d'un serveur de mail public. La commande vérifie d'abord que l'écouteur répond depuis l'hôte, et qu'une connexion vers `github.com:443` passe, pour que « fermé » ne vienne pas d'une sortie cassée. Elle arrête l'écouteur à la fin.",
+    "Imprime la MTU de `eth0` dans la sandbox `internet` et celle de l'interface de sortie de l'hôte (la route vers `1.1.1.1`). Si la VM a la plus grande, la commande l'écrit en avertissement sans échouer : un `git clone` qui démarre puis se fige après la connexion est le signe d'un chemin à MTU réduite, et la tâche 7.6, en option, règle la MTU et écrête le MSS.",
     "Mesure le premier `curl` HTTPS de cinq sandboxes `internet` neuves, en prenant le temps de l'appel `f2 run` (le chemin API, worker, agent et `curl` : c'est ce que voit un agent) et en ne gardant que les réponses 200. Écris la médiane, la date, le commit et la machine dans `docs/mesures/reseau.md`.",
-    "Supprime tout (`f2 clean`), attends trois secondes, puis `f2 inv apres` doit dire `residu=0` : plus de netns, de veth ni de TAP. Étends `assertB1` (`jailer_e2e_test.go`) : la table `fire2_nat` survit à la suppression de la dernière VM et son nombre de règles est inchangé.",
+    "Supprime tout (`f2 clean`), attends trois secondes, puis `f2 inv apres` doit dire `residu=0` : plus de netns, de veth ni de tap. Étends `assertB1` (`jailer_e2e_test.go`) : la table `fire2_nat` survit à la suppression de la dernière VM et son nombre de règles est inchangé.",
     "Ajoute à `docs/ARCHITECTURE.md` un paragraphe « Réseau » (ce que fait `off`, ce que fait `internet`, où vivent la table nft de l'hôte et les règles du netns) et corrige la ligne « network (only `lo`) »."
    ],
    "ou": [
@@ -699,7 +778,6 @@
    "deps": [
     "7.4",
     "7.5",
-    "7.6",
     "7.7"
    ],
    "notions": [
@@ -708,24 +786,24 @@
    "prediction": "La médiane du premier `curl https://example.com` depuis une sandbox neuve, en millisecondes : 300, 800 ou 2 000 ?",
    "apres": "Une sandbox `internet` clone un dépôt public, une sandbox `off` ne sort pas, les refus de l'étape 6 tiennent et rien ne reste après la suppression.",
    "preuve": {
-    "commandes": "f2 inv avant >/dev/null\nI=$(f2 new '{\"runtime\":\"node\",\"ttl\":600,\"network\":\"internet\"}')\nO=$(f2 new)\nessai() { f2 run \"$1\" \"timeout 5 bash -c 'exec 3<>/dev/tcp/$2/$3' 2>/dev/null && echo ouvert || echo ferme\" | head -1; }\necho \"== git clone depuis la sandbox internet\"\nf2 run $I 'cd /tmp && git clone --depth 1 -q https://github.com/octocat/Hello-World.git && echo \"fichiers_clones=$(ls Hello-World | wc -l)\"' | head -1\necho \"== git clone depuis la sandbox off\"\noc=$(f2 run $O 'cd /tmp && timeout 20 git clone --depth 1 -q https://github.com/octocat/Hello-World.git >/dev/null 2>&1 && echo ouvert || echo ferme' | head -1)\necho \"off_clone=$oc off_ip=$(essai $O 1.1.1.1 443)\"\necho \"== les refus de l'étape 6 depuis la sandbox internet\"\nhp=$(f2h \"ss -Htln | awk '{print \\$4}' | grep -E '^100\\.' | head -1\")\nr=oui; [ -n \"$hp\" ] || r=non\n[ \"$(essai $I ${hp%:*} ${hp##*:})\" = ferme ] || r=non\n[ \"$(essai $I 169.254.169.254 80)\" = ferme ] || r=non\n[ \"$(essai $I aspmx.l.google.com 25)\" = ferme ] || r=non\n[ \"$(essai $I github.com 443)\" = ouvert ] || r=non\necho \"refus_etape6=$r\"\necho \"== premier curl\"\nfor i in 1 2 3 4 5; do S=$(f2 new '{\"runtime\":\"node\",\"ttl\":600,\"network\":\"internet\"}'); o=$(f2 ms f2 run $S 'curl -sS -o /dev/null -w \"%{http_code}\" https://example.com'); grep -qx 200 <<<\"$o\" && grep '^ms=' <<<\"$o\"; done | sed 's/ms=//' | sort -n | awk '{a[NR]=$1} END {print \"premier_curl_ms p50=\" a[int((NR+1)/2)] \" n=\" NR}'\nf2 clean\nsleep 3\nf2 inv apres | tail -1",
-    "avant": "Un orchestrateur et un worker d'essai tournent avec le code de la tâche, API_HOST et FIRE2_HOTE sont posés et `source ../fire2-roadmap/outils/f2.sh` est fait. Le worker d'essai écoute sur son adresse Tailscale (c'est le défaut de `WORKER_GRPC_BIND_HOST`). Si ton hébergeur bloque déjà le port 25, le refus du port 25 ne prouve rien : non vérifié ici.",
-    "attendu": "Le dépôt est cloné dans la sandbox ouverte et pas dans la fermée, les quatre essais de connexion donnent le résultat voulu, une médiane de premier `curl` est imprimée sur cinq essais, et le dernier mot est `residu=0`.",
+    "commandes": "f2 inv avant >/dev/null\nI=$(f2 new '{\"runtime\":\"node\",\"ttl\":600,\"network\":\"internet\"}')\nO=$(f2 new)\nessai() { f2 run \"$1\" \"timeout 5 bash -c 'exec 3<>/dev/tcp/$2/$3' 2>/dev/null && echo ouvert || echo ferme\" | head -1; }\necho \"== git clone depuis la sandbox internet\"\nf2 run $I 'cd /tmp && git clone --depth 1 -q https://github.com/octocat/Hello-World.git && echo \"fichiers_clones=$(ls Hello-World | wc -l)\"' | head -1\necho \"== git clone depuis la sandbox off\"\noc=$(f2 run $O 'cd /tmp && timeout 20 git clone --depth 1 -q https://github.com/octocat/Hello-World.git >/dev/null 2>&1 && echo ouvert || echo ferme' | head -1)\necho \"off_clone=$oc off_ip=$(essai $O 1.1.1.1 443)\"\necho \"== les refus de l'étape 6 depuis la sandbox internet\"\nf2h 'cd \"$(mktemp -d)\" && (setsid python3 -m http.server 9999 --bind 0.0.0.0 >/dev/null 2>&1 </dev/null &)'\nHOTE=$(f2h \"ip -4 route get 1.1.1.1 | sed -n 's/.* src \\([0-9.]*\\).*/\\1/p'\")\nTS=$(f2h 'tailscale ip -4 2>/dev/null | head -1')\nsleep 1\nr=oui; [ -n \"$TS\" ] || r=non\n[ \"$(f2h \"curl -s -m3 -o /dev/null -w '%{http_code}' http://$HOTE:9999/\")\" = 200 ] || r=non\n[ \"$(essai $I $HOTE 9999)\" = ferme ] || r=non\n[ \"$(essai $I $TS 9999)\" = ferme ] || r=non\n[ \"$(essai $I 169.254.169.254 80)\" = ferme ] || r=non\n[ \"$(essai $I aspmx.l.google.com 25)\" = ferme ] || r=non\n[ \"$(essai $I github.com 443)\" = ouvert ] || r=non\necho \"refus_etape6=$r\"\nf2h \"pkill -f '[h]ttp.server 9999'\"\necho \"== MTU\"\nvm=$(f2 run $I 'cat /sys/class/net/eth0/mtu' | head -1)\nsortie=$(f2h \"ip -o route get 1.1.1.1\" | grep -oE 'dev [^ ]+' | cut -d' ' -f2)\nhote=$(f2h \"ip -o link show $sortie\" | grep -oE 'mtu [0-9]+' | cut -d' ' -f2)\necho \"mtu_vm=$vm mtu_hote=$hote\"\n[ -n \"$vm\" ] && [ -n \"$hote\" ] && [ \"$vm\" -gt \"$hote\" ] && echo \"avertissement_mtu=la VM a une MTU plus grande que la sortie de l'hôte : un gros téléchargement peut se figer (tâche 7.6, en option)\"\necho \"== premier curl\"\nfor i in 1 2 3 4 5; do S=$(f2 new '{\"runtime\":\"node\",\"ttl\":600,\"network\":\"internet\"}'); o=$(f2 ms f2 run $S 'curl -sS -o /dev/null -w \"%{http_code}\" https://example.com'); grep -qx 200 <<<\"$o\" && grep '^ms=' <<<\"$o\"; done | sed 's/ms=//' | sort -n | awk '{a[NR]=$1} END {print \"premier_curl_ms p50=\" a[int((NR+1)/2)] \" n=\" NR}'\nf2 clean\nsleep 3\nf2 inv apres | tail -1",
+    "avant": "Un orchestrateur et un worker d'essai tournent avec le code de la tâche, API_HOST et FIRE2_HOTE sont posés et `source ../fire2-roadmap/outils/f2.sh` est fait. Tailscale est actif sur la machine du worker d'essai (comme en 6.12) et `python3` y est installé : l'écouteur et l'adresse Tailscale servent aux refus. Si ton hébergeur bloque déjà le port 25, le refus du port 25 ne prouve rien : non vérifié ici.",
+    "attendu": "Le dépôt est cloné dans la sandbox ouverte et pas dans la fermée, les refus voulus tiennent et `github.com:443` passe, les MTU sont imprimées, une médiane de premier `curl` est imprimée sur cinq essais, et le dernier mot est `residu=0`.",
     "controles": [
      {
       "libelle": "le dépôt est cloné depuis la sandbox internet",
       "motif": "^fichiers_clones=[1-9]",
-      "aide": "Le clone échoue : relance-le à la main avec `f2 run $I 'git clone ...'` et lis l'erreur (DNS, MTU ou NAT)."
+      "aide": "Le clone échoue ou se fige : relance-le à la main avec `f2 run $I 'git clone ...'` et lis l'erreur (DNS, NAT ou MTU : si la ligne `avertissement_mtu` est là, la tâche 7.6, en option, règle la MTU)."
      },
      {
       "libelle": "la sandbox off ne clone pas et n'ouvre aucune connexion",
       "motif": "^off_clone=ferme off_ip=ferme",
-      "aide": "Une sandbox `off` sort sur Internet : retourne à la tâche 7.3. `off_ip=ouvert` : le paquet passe, ce n'est pas seulement le DNS qui manque."
+      "aide": "Une sandbox `off` sort sur Internet : retourne à la tâche 7.9. `off_ip=ouvert` : le paquet passe, ce n'est pas seulement le DNS qui manque."
      },
      {
-      "libelle": "les refus de l'étape 6 tiennent et la sortie légitime passe",
+      "libelle": "les refus de l'étape 6 tiennent (hôte, Tailscale, métadonnées, port 25) et la sortie légitime passe",
       "motif": "^refus_etape6=oui",
-      "aide": "Un des quatre essais s'est trompé : hôte Tailscale, métadonnées et port 25 doivent être fermés, `github.com:443` ouvert. `non` peut aussi venir d'un worker qui n'écoute pas sur le tailnet."
+      "aide": "Un des essais s'est trompé : l'adresse de l'hôte, l'adresse Tailscale, les métadonnées et le port 25 doivent être fermés, `github.com:443` ouvert. `non` peut venir d'un écouteur qui ne répond pas depuis l'hôte (python3 absent) ou d'un Tailscale inactif sur la machine du worker."
      },
      {
       "libelle": "une médiane de premier curl est mesurée sur cinq réponses 200",
@@ -737,7 +815,7 @@
      {
       "libelle": "rien ne reste sur le worker",
       "motif": "^residu=0[ \\t]*$",
-      "aide": "`f2 inv apres` nomme ce qui n'est pas rentré : netns, veth ou TAP laissés par le nettoyage."
+      "aide": "`f2 inv apres` nomme ce qui n'est pas rentré : netns, veth ou tap laissés par le nettoyage."
      }
     ],
     "mesure": {
@@ -761,8 +839,8 @@
     "La notion : un refus ne se prouve que par contraste avec un cas ouvert qui marche au même endroit.",
     "Une question qui débloque : que mesure exactement `f2 ms f2 run`, de quel moment à quel moment ?"
    ],
-   "exemple_sortie": "== git clone depuis la sandbox internet\nfichiers_clones=1\n== git clone depuis la sandbox off\noff_clone=ferme off_ip=ferme\n== les refus de l'étape 6 depuis la sandbox internet\nrefus_etape6=oui\n== premier curl\npremier_curl_ms p50=412 n=5\nsuppression http=204\nsuppression http=204\nsuppression http=204\nsuppression http=204\nsuppression http=204\nsuppression http=204\nsuppression http=204\nresidu=0",
-   "exemple_rate": "== git clone depuis la sandbox internet\nfichiers_clones=1\n== git clone depuis la sandbox off\noff_clone=ouvert off_ip=ouvert\n== les refus de l'étape 6 depuis la sandbox internet\nrefus_etape6=non\n== premier curl\npremier_curl_ms p50=398 n=5\nsuppression http=204\nsuppression http=204\npas rentré: netns +1\nresidu=1"
+   "exemple_sortie": "== git clone depuis la sandbox internet\nfichiers_clones=1\n== git clone depuis la sandbox off\noff_clone=ferme off_ip=ferme\n== les refus de l'étape 6 depuis la sandbox internet\nrefus_etape6=oui\n== MTU\nmtu_vm=1500 mtu_hote=1500\n== premier curl\npremier_curl_ms p50=412 n=5\nsuppression http=204\nsuppression http=204\nsuppression http=204\nsuppression http=204\nsuppression http=204\nsuppression http=204\nsuppression http=204\nresidu=0",
+   "exemple_rate": "== git clone depuis la sandbox internet\nfichiers_clones=1\n== git clone depuis la sandbox off\noff_clone=ouvert off_ip=ouvert\n== les refus de l'étape 6 depuis la sandbox internet\nrefus_etape6=non\n== MTU\nmtu_vm=1500 mtu_hote=1280\navertissement_mtu=la VM a une MTU plus grande que la sortie de l'hôte : un gros téléchargement peut se figer (tâche 7.6, en option)\n== premier curl\npremier_curl_ms p50=398 n=5\nsuppression http=204\nsuppression http=204\npas rentré: netns +1\nresidu=1"
   }
  ],
  "notions": {

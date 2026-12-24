@@ -3,9 +3,9 @@
  "titre": "Un snapshot à la main",
  "court": "Essai",
  "scene": "gel",
- "pourquoi": "fire2 lance chaque VM dans un netns qui ne contient que `lo`, avec `--config-file`, sous un uid sans capacité (`shim/server.go:198`, `shim/jail.go:72`, `docs/ARCHITECTURE.md:33`). La recherche lit dans Firecracker que le tap est rouvert par son nom à la restauration, qu'un état ne se charge pas sur une VM démarrée par fichier de configuration et que le jailer rejoint un netns par `--netns`, mais rien de cela n'a tourné : la machine de recherche n'a pas `/dev/kvm`. Quelques heures de shell sur ta machine KVM, avant d'écrire du Go à l'étape 6, te disent si le schéma réseau tient.",
- "capacite": "Observer sur une vraie VM qu'un état figé repart avec son compteur et son réseau, que le jailer rejoint un netns nommé avec un tap d'un uid sans droits, et écrire les invariants réseau que l'étape 6 doit tenir.",
- "arret": "Un dossier de notes, un script de démo et une page d'invariants : aucun code de fire2 n'a changé, et le schéma de l'étape 6 repose sur des essais (netns nommé, tap, jailer avec `--netns`), sauf `un netns par VM`, que seuls les clones de l'étape 14 testent.",
+ "pourquoi": "fire2 lance chaque VM dans un netns qui ne contient que `lo`, avec `--config-file`, sous un uid sans capacité (`shim/server.go:198`, `shim/jail.go:72`, `docs/ARCHITECTURE.md:33`). La recherche lit dans Firecracker que le tap est rouvert par son nom à la restauration, qu'un état ne se charge pas sur une VM démarrée par fichier de configuration et que le jailer rejoint un netns par `--netns`, mais rien de cela n'a tourné : la machine de recherche n'a pas `/dev/kvm`. Quelques heures de shell sur ta machine KVM, avant d'écrire du Go à l'étape 6, te disent si le schéma réseau tient. Prérequis : une machine dont `grep -c -w xsave /proc/cpuinfo` rend au moins 1 ; sans `xsave`, d'après le code du noyau et de Firecracker (lu, non essayé), un snapshot se prend mais ne se restaure pas, et 5.4, 5.6 et 5.7 ne peuvent pas passer.",
+ "capacite": "fire2 ne change pas, mais tu as vu sur une vraie VM qu'un état figé repart avec son compteur et son réseau, que le jailer rejoint un netns nommé avec un tap de l'uid de la VM sans rien laisser derrière lui, et qu'une VM atteint l'hôte par toutes ses adresses tant qu'aucune règle ne le jette ; tu as écrit les invariants réseau que l'étape 6 doit tenir.",
+ "arret": "Si tu t'arrêtes après 5.7, tu as un dossier de notes, un script de démo, une page d'invariants et une sonde de l'hôte : aucun code de fire2 n'a changé, et le schéma de l'étape 6 repose sur des essais (netns nommé, tap, jailer avec `--netns`, accès à l'hôte), sauf `un netns par VM`, que seuls les clones de l'étape 14 testent. Sans `xsave`, fais 5.1 à 5.3, 5.5, 5.8 et 5.9, écris « snapshots reportés » dans `/var/tmp/f2-essai/notes.md`, et refais 5.4, 5.6 et 5.7 sur une machine qui en a : la page de 5.6 sert à l'étape 6.",
  "taches": [
   {
    "id": "5.1",
@@ -15,11 +15,12 @@
    "but": "Sur la machine KVM de ton worker d'essai, une VM Firecracker lancée à la main tourne dans un netns nommé `f2essai-a`, avec un tap que seul ce netns voit, et l'hôte la joint par ping depuis ce netns.",
    "pourquoi": "Le netns de fire2 n'a pas de nom et ne contient que `lo` (`server.go:198`), et d'après la recherche Firecracker ouvre le tap dès qu'il lit sa configuration (non essayé). Sans l'avoir monté une fois à la main, l'étape 6 construit son schéma sur des hypothèses.",
    "pas": [
+    "Sur la machine KVM, lance `grep -c -w xsave /proc/cpuinfo` (`docs/mesures/hote.md` de l'étape 1 donne déjà la réponse). Si le résultat est 0, 5.1 à 5.3, 5.5, 5.8 et 5.9 restent faisables, mais pas 5.4, 5.6 ni 5.7 : refais-les sur une machine qui a `xsave`, ou reporte-les.",
     "Sur la machine KVM, crée `/var/tmp/f2-essai` et écris-y `prediction-reseau.md` avant tout lancement : où doit exister le tap quand Firecracker lit sa configuration, qui doit le posséder s'il ne tourne pas sous root, et ce que `ip link` montrera côté hôte après sa création.",
     "Copie `vmlinux` et `rootfs.ext4` du dossier `FIRECRACKER_IMAGE_DIR` de ton worker d'essai (relis l'environnement de son unité systemd) dans `/var/tmp/f2-essai` et ne touche jamais aux originaux : de vraies sandboxes les utilisent.",
     "Crée le netns nommé `f2essai-a`, un tap persistant dedans avec une adresse /30 côté hôte, puis relis `ip -n f2essai-a link` et `ip link` pour constater que le tap n'est que dans le netns.",
-    "Écris le fichier de configuration d'une VM de 1 vCPU et 256 Mio avec une carte réseau sur ce tap, d'après `vmConfigJSON` et la page réseau de Firecracker ; ajoute l'argument `ip=` du noyau et ne mets pas `quiet`, pour que la console garde la ligne `IP-Config`.",
-    "Lance dans le netns le binaire `FIRECRACKER_BIN` du worker (`/usr/local/bin/firecracker` par défaut, ou l'enveloppe XSAVE de l'étape 4 si ton CPU en a besoin) et note `firecracker --version` dans `version.txt`. Donne-lui ce fichier et une socket d'API sous `/var/tmp/f2-essai`, sa sortie dans `console-avant.log`, laisse la VM tourner et lance la preuve."
+    "Écris le fichier de configuration d'une VM de 1 vCPU et 256 Mio avec une carte réseau sur ce tap, d'après `vmConfigJSON` et la page réseau de Firecracker, en fixant `guest_mac` (la page en donne un exemple) pour que la MAC de l'invité ne change pas d'un démarrage à l'autre ; ajoute l'argument `ip=` du noyau et ne mets pas `quiet`, pour que la console garde la ligne `IP-Config` (de la forme `device=eth0, hwaddr=…, ipaddr=…, mask=…, gw=…` dans les noyaux 5.10, 6.1 et 6.18, lu dans leurs sources).",
+    "Lance dans le netns le binaire `FIRECRACKER_BIN` du worker (`/usr/local/bin/firecracker` par défaut, ou ton propre script d'enveloppe XSAVE si ton CPU en a besoin (le dépôt n'en contient pas, `docs/ARCHITECTURE.md:90`)) et note `firecracker --version` dans `version.txt`. Donne-lui ce fichier et une socket d'API sous `/var/tmp/f2-essai`, sa sortie dans `console-avant.log`, laisse la VM tourner et lance la preuve."
    ],
    "ou": [
     {
@@ -70,9 +71,9 @@
    "seul": true,
    "apres": "Une VM Firecracker lancée à la main a une carte réseau dans un netns nommé et répond au ping de l'hôte, sans que le netns de l'hôte voie son tap.",
    "preuve": {
-    "commandes": "f2h \"$(cat <<'EOF'\nD=/var/tmp/f2-essai\necho \"== prediction\"\nv=non\n[ -s \"$D/prediction-reseau.md\" ] && [ -s \"$D/console-avant.log\" ] && [ \"$(stat -c %W \"$D/prediction-reseau.md\")\" -lt \"$(stat -c %W \"$D/console-avant.log\")\" ] && v=oui\necho \"prediction_avant_console=$v\"\necho \"== netns et tap\"\nns=$(ip netns list | awk '{print $1}' | grep '^f2essai' | head -n 1)\necho \"vm_dans_netns=$([ -n \"$ns\" ] && ip netns pids \"$ns\" | xargs -r ps -o comm= -p | grep -c firecracker)\"\necho \"tap_dans_netns=$([ -n \"$ns\" ] && ip -n \"$ns\" -d -o link show | grep -c 'tun type tap')\"\necho \"tap_dans_hote=$(ip -d -o link show | grep -c 'tun type tap')\"\necho \"== ping depuis le netns vers l'invite\"\ngi=$(grep -o 'ipaddr=[0-9.]*' \"$D/console-avant.log\" | tail -n 1 | cut -d= -f2)\necho \"invite=${gi:-inconnue}\"\nr=$(ip netns exec \"$ns\" ping -c 3 -W 2 \"$gi\" 2>/dev/null | sed -n 's/.* \\([0-9]*\\) received.*/\\1/p')\necho \"ping_recus=${r:-0}\"\nEOF\n)\"",
+    "commandes": "f2h \"$(cat <<'EOF'\nD=/var/tmp/f2-essai\necho \"== hote\"\necho \"xsave=$([ \"$(grep -c -w xsave /proc/cpuinfo)\" -gt 0 ] && echo oui || echo non)\"\necho \"== prediction\"\nv=non\n[ -s \"$D/prediction-reseau.md\" ] && [ -s \"$D/console-avant.log\" ] && [ \"$(stat -c %W \"$D/prediction-reseau.md\")\" -lt \"$(stat -c %W \"$D/console-avant.log\")\" ] && v=oui\necho \"prediction_avant_console=$v\"\necho \"== netns et tap\"\nns=$(ip netns list | awk '{print $1}' | grep '^f2essai' | head -n 1)\necho \"vm_dans_netns=$([ -n \"$ns\" ] && ip netns pids \"$ns\" | xargs -r ps -o comm= -p | grep -c firecracker)\"\necho \"tap_dans_netns=$([ -n \"$ns\" ] && ip -n \"$ns\" -d -o link show | grep -c 'tun type tap')\"\necho \"tap_dans_hote=$(ip -d -o link show | grep -c 'tun type tap')\"\necho \"== ping depuis le netns vers l'invite\"\ngi=$(grep -o 'ipaddr=[0-9.]*' \"$D/console-avant.log\" | tail -n 1 | cut -d= -f2)\necho \"invite=${gi:-inconnue}\"\nr=$(ip netns exec \"$ns\" ping -c 3 -W 2 \"$gi\" 2>/dev/null | sed -n 's/.* \\([0-9]*\\) received.*/\\1/p')\necho \"ping_recus=${r:-0}\"\nEOF\n)\"",
     "avant": "La VM de la tâche tourne encore. Lance la preuve depuis ton clone de fire2, après `source ../fire2-roadmap/outils/f2.sh` avec `FIRE2_HOTE` réglé sur ta machine KVM.",
-    "attendu": "Le fichier de prédiction est plus ancien que la console, un Firecracker tourne dans un netns `f2essai*` qui contient un tap, l'hôte n'en voit aucun, et trois pings sur trois reçoivent une réponse.",
+    "attendu": "Le fichier de prédiction est plus ancien que la console, un Firecracker tourne dans un netns `f2essai*` qui contient un tap, l'hôte n'en voit aucun, et trois pings sur trois reçoivent une réponse ; la ligne `xsave=` dit seulement si 5.4, 5.6 et 5.7 pourront passer ici.",
     "controles": [
      {
       "libelle": "La prédiction est écrite avant le lancement de la VM",
@@ -98,7 +99,7 @@
       "libelle": "Trois pings sur trois reçoivent une réponse",
       "motif": "^ping_recus=(\\d+)$",
       "min": 3,
-      "aide": "L'invité ne répond pas : relis la console (`ipaddr=`), l'adresse du tap côté hôte, et que l'argument `ip=` est bien dans la ligne de commande du noyau."
+      "aide": "L'invité ne répond pas : relis la console (`ipaddr=`, que le noyau écrit sur une ligne `device=…, hwaddr=…, ipaddr=…`), l'adresse du tap côté hôte, et que l'argument `ip=` est bien dans la ligne de commande du noyau."
      }
     ]
    },
@@ -115,8 +116,8 @@
     "Un tap est une carte réseau dont l'autre bout est un fichier ; Firecracker l'ouvre par son nom, dans le netns du processus qui l'ouvre.",
     "Si Firecracker démarre avant que le tap existe, que se passe-t-il, et dans quel ordre dois-tu créer le netns, le tap et le processus ?"
    ],
-   "exemple_sortie": "== prediction\nprediction_avant_console=oui\n== netns et tap\nvm_dans_netns=1\ntap_dans_netns=1\ntap_dans_hote=0\n== ping depuis le netns vers l'invite\ninvite=172.16.0.2\nping_recus=3",
-   "exemple_rate": "== prediction\nprediction_avant_console=oui\n== netns et tap\nvm_dans_netns=1\ntap_dans_netns=0\ntap_dans_hote=1\n== ping depuis le netns vers l'invite\ninvite=172.16.0.2\nping_recus=0"
+   "exemple_sortie": "== hote\nxsave=oui\n== prediction\nprediction_avant_console=oui\n== netns et tap\nvm_dans_netns=1\ntap_dans_netns=1\ntap_dans_hote=0\n== ping depuis le netns vers l'invite\ninvite=172.16.0.2\nping_recus=3",
+   "exemple_rate": "== hote\nxsave=oui\n== prediction\nprediction_avant_console=oui\n== netns et tap\nvm_dans_netns=1\ntap_dans_netns=0\ntap_dans_hote=1\n== ping depuis le netns vers l'invite\ninvite=172.16.0.2\nping_recus=0"
   },
   {
    "id": "5.2",
@@ -128,7 +129,7 @@
    "pas": [
     "Arrête la VM de la tâche précédente : garde le netns, le tap et `prediction-reseau.md`, et supprime l'ancien `console-avant.log`.",
     "Écris dans `prediction-boucle.md`, avant de lancer, ce qui arrive si ton script se termine alors qu'il est PID 1.",
-    "Fais une copie `rootfs-essai.ext4` de ta copie d'image et écris dedans, sans la monter (`rootfs/install-agent.sh` montre comment avec `debugfs`), un script exécutable. Il commence par monter devtmpfs sur `/dev` (sans quoi `/dev/console` n'existe pas) et envoie sa sortie vers `/dev/console`. Puis il boucle sur une seconde : il incrémente un compteur, teste l'adresse du tap et écrit la ligne `compteur=N passerelle=ok t=SECONDES` (`ko` si le test échoue, `t` est `date +%s`).",
+    "Fais une copie `rootfs-essai.ext4` de ta copie d'image et écris dedans, sans la monter (`rootfs/install-agent.sh` montre comment avec `debugfs`), un script exécutable. Il commence par monter devtmpfs sur `/dev` (sans quoi `/dev/console` n'existe pas) et envoie sa sortie vers `/dev/console`. Puis il boucle sur une seconde : il incrémente un compteur, teste l'adresse du tap et écrit la ligne `compteur=N passerelle=ok t=SECONDES` (`ko` si le test échoue, `t` est `date +%s`). Le test appelle `ping` : la base Ubuntu de Firecracker l'installe (`iputils-ping`), mais ton image peut différer ; `debugfs -R 'stat /usr/bin/ping' rootfs-essai.ext4` le dit (non essayé ici).",
     "Relance la VM sur la copie, avec `init=` vers ton script à la place de l'agent, mêmes netns, tap et `ip=`, sortie dans un `console-avant.log` neuf, et laisse-la tourner.",
     "Pendant qu'elle tourne, mets le tap hors service depuis le netns pendant quelques secondes, puis remets-le. Lance la preuve."
    ],
@@ -152,6 +153,11 @@
      "nom": "rootfs/install-agent.sh:16",
      "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/rootfs/install-agent.sh#L16",
      "note": "modifier une copie d'image sans root avec `debugfs`"
+    },
+    {
+     "nom": "firecracker resources/rootfs/setup-ubuntu-ci.sh:12",
+     "url": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/resources/rootfs/setup-ubuntu-ci.sh#L12",
+     "note": "les paquets de la base Ubuntu de Firecracker, dont `iputils-ping`"
     }
    ],
    "deps": [
@@ -187,7 +193,7 @@
       "libelle": "Le test de passerelle réussit au moins trois fois",
       "motif": "^passerelle_ok=(\\d+)$",
       "min": 3,
-      "aide": "Le test vers le tap échoue : vérifie `ip=`, l'adresse du tap côté hôte, et que `ping` existe dans l'image (non vérifié ici)."
+      "aide": "Le test vers le tap échoue : vérifie `ip=`, l'adresse du tap côté hôte, et que `ping` existe dans l'image (`debugfs -R 'stat /usr/bin/ping'` sur ta copie ; non vérifié sur ton image)."
      },
      {
       "libelle": "Le test voit la coupure du tap",
@@ -222,10 +228,10 @@
    "pourquoi": "`jailerArgs` passe toujours `--config-file /vm.json` (`jail.go:72`), et la recherche lit dans Firecracker une contrainte sur le moment où un état peut être chargé (lu, jamais exécuté). Sans cet essai, le second mode de lancement des étapes 12 et 13 reste une hypothèse.",
    "pas": [
     "Écris `prediction-socket.md` : quel code HTTP et quel message attends-tu d'une VM déjà démarrée par fichier à qui on demande de charger un état, et pourquoi.",
-    "Relance la VM de 5.2 avec son fichier de configuration et une socket d'API sous `/var/tmp/f2-essai`, demande-lui par cette socket de charger un état (un fichier vide suffit, il n'existe pas encore de vrai état), enregistre la réponse brute dans `refus-config-file.txt`, puis arrête-la.",
+    "Relance la VM de 5.2 avec son fichier de configuration et une socket d'API sous `/var/tmp/f2-essai`, demande-lui par cette socket de charger un état (un fichier vide suffit, il n'existe pas encore de vrai état), enregistre la réponse brute, code HTTP compris (garde les en-têtes de la réponse), dans `refus-config-file.txt`, puis arrête-la.",
     "Lance Firecracker dans le même netns avec seulement `--api-sock` sous `/var/tmp/f2-essai` et sa sortie dans `console-socket.log`. La VM est alors vide.",
     "Configure-la uniquement par la socket, avec les mêmes ressources que ton fichier de configuration (noyau et arguments avec les mêmes `ip=` et `init=`, disque, taille, carte réseau sur le même tap), d'après `firecracker.yaml`, jusqu'à ce que le compteur apparaisse dans `console-socket.log`.",
-    "Vérifie que le compteur et la passerelle apparaissent dans `console-socket.log` et laisse la VM tourner : la tâche suivante la fige."
+    "Vérifie que le compteur et la passerelle apparaissent dans `console-socket.log` et laisse la VM tourner : la tâche suivante la fige. Garde dans ton dossier d'essai le script ou la liste de commandes qui a marché : `demo.sh` de 5.7 les reprend."
    ],
    "ou": [
     {
@@ -264,7 +270,7 @@
    "seul": true,
    "apres": "Une VM peut être configurée et démarrée uniquement par sa socket d'API, et une VM démarrée par fichier refuse un chargement d'état.",
    "preuve": {
-    "commandes": "f2h \"$(cat <<'EOF'\nD=/var/tmp/f2-essai\necho \"== reponse d'une VM lancee avec un fichier de configuration\"\nv=non\n[ -s \"$D/prediction-socket.md\" ] && [ -s \"$D/refus-config-file.txt\" ] && [ \"$(stat -c %W \"$D/prediction-socket.md\")\" -lt \"$(stat -c %W \"$D/refus-config-file.txt\")\" ] && v=oui\necho \"prediction_avant_refus=$v\"\nv=non\ngrep -qi 'not supported after starting' \"$D/refus-config-file.txt\" 2>/dev/null && v=oui\necho \"refus_vu=$v\"\necho \"== VM lancee sans fichier de configuration\"\npid=\nfor p in $(pgrep -x firecracker); do\n  tr '\\0' ' ' < /proc/$p/cmdline | grep -q 'f2-essai' && pid=$p\ndone\necho \"vm_pid=${pid:-aucun}\"\nv=non\nif [ -n \"$pid\" ]; then\n  c=$(tr '\\0' ' ' < /proc/$pid/cmdline)\n  echo \"$c\" | grep -q -- '--config-file' || { echo \"$c\" | grep -q -- '--api-sock' && v=oui; }\nfi\necho \"sans_fichier_de_config=$v\"\nl=\"$D/console-socket.log\"\na=$(grep -c '^compteur=' \"$l\")\nsleep 3\nb=$(grep -c '^compteur=' \"$l\")\nv=non\n[ \"${b:-0}\" -gt \"${a:-0}\" ] && grep -o '^compteur=[0-9]*' \"$l\" | cut -d= -f2 | awk 'NR>1 && $1<=p {bad=1} {p=$1} END {exit (bad || NR<3)}' && v=oui\necho \"compteur_vivant=$v\"\necho \"passerelle_ok=$(grep -c '^compteur=[0-9]* passerelle=ok' \"$l\")\"\nEOF\n)\"",
+    "commandes": "f2h \"$(cat <<'EOF'\nD=/var/tmp/f2-essai\necho \"== reponse d'une VM lancee avec un fichier de configuration\"\nv=non\n[ -s \"$D/prediction-socket.md\" ] && [ -s \"$D/refus-config-file.txt\" ] && [ \"$(stat -c %W \"$D/prediction-socket.md\")\" -lt \"$(stat -c %W \"$D/refus-config-file.txt\")\" ] && v=oui\necho \"prediction_avant_refus=$v\"\nv=non\n[ -s \"$D/refus-config-file.txt\" ] && ! grep -qE 'HTTP/[0-9.]+ 20[0-9]' \"$D/refus-config-file.txt\" && v=oui\necho \"refus_vu=$v\"\necho \"== VM lancee sans fichier de configuration\"\npid=\nfor p in $(pgrep -x firecracker); do\n  tr '\\0' ' ' < /proc/$p/cmdline | grep -q 'f2-essai' && pid=$p\ndone\necho \"vm_pid=${pid:-aucun}\"\nv=non\nif [ -n \"$pid\" ]; then\n  c=$(tr '\\0' ' ' < /proc/$pid/cmdline)\n  echo \"$c\" | grep -q -- '--config-file' || { echo \"$c\" | grep -q -- '--api-sock' && v=oui; }\nfi\necho \"sans_fichier_de_config=$v\"\nl=\"$D/console-socket.log\"\na=$(grep -c '^compteur=' \"$l\")\nsleep 3\nb=$(grep -c '^compteur=' \"$l\")\nv=non\n[ \"${b:-0}\" -gt \"${a:-0}\" ] && grep -o '^compteur=[0-9]*' \"$l\" | cut -d= -f2 | awk 'NR>1 && $1<=p {bad=1} {p=$1} END {exit (bad || NR<3)}' && v=oui\necho \"compteur_vivant=$v\"\necho \"passerelle_ok=$(grep -c '^compteur=[0-9]* passerelle=ok' \"$l\")\"\nEOF\n)\"",
     "avant": "La VM sans fichier de configuration tourne, et `refus-config-file.txt` existe.",
     "attendu": "La réponse gardée contient le refus de Firecracker, le processus en cours n'a pas `--config-file` dans sa ligne de commande, et son compteur avance en direct.",
     "controles": [
@@ -276,7 +282,7 @@
      {
       "libelle": "Une VM démarrée par fichier a refusé le chargement",
       "motif": "^refus_vu=oui$",
-      "aide": "`refus-config-file.txt` ne contient pas la phrase `not supported after starting`. Le message vient de `rpc_interface.rs` de Firecracker (`OperationNotSupportedPostBoot`) : lis ce que ta version a répondu et compare."
+      "aide": "`refus-config-file.txt` est vide, ou il contient une réponse 2xx. Une VM déjà démarrée doit refuser : relis le code HTTP et le message que ta version a répondu (en-têtes compris), et compare à ta prédiction."
      },
      {
       "libelle": "La VM en cours n'a pas de fichier de configuration",
@@ -299,7 +305,7 @@
    "question": {
     "q": "Pourquoi un chargement d'état est-il impossible sur une VM déjà démarrée, et qu'est-ce que cela change à la façon dont le shim de fire2 lance Firecracker ?",
     "points": [
-     "Le chargement n'est permis qu'avant le démarrage de la VM : il construit la VM à partir des fichiers.",
+     "Firecracker refuse la demande et son message dit à quel moment l'opération est permise : une VM déjà démarrée n'est pas dans ce cas.",
      "Avec un fichier de configuration, Firecracker construit et démarre la VM avant de lire la première requête.",
      "Le shim passe toujours ce fichier, donc les étapes 12 et 13 ont besoin d'un second mode de lancement et d'un client de l'API dans le shim."
     ]
@@ -317,11 +323,11 @@
    "titre": "Geler, tuer, restaurer et voir le compteur continuer",
    "minutes": 120,
    "piece": "f.kvm",
-   "but": "La VM de la tâche précédente est figée dans deux fichiers sous `/var/tmp/f2-essai/gel`, avec une copie de son disque de cet instant dans `/var/tmp/f2-essai/gel-disque`, son processus est tué, un processus neuf la restaure, et sa console continue le compteur et la passerelle ; tes prédictions étaient écrites avant.",
+   "but": "La VM de la tâche précédente est figée dans deux fichiers sous `/var/tmp/f2-essai/gel`, son processus est tué, un processus neuf la restaure, et sa console continue le compteur et la passerelle ; tes prédictions étaient écrites avant.",
    "pourquoi": "`state.go:54` traduit l'état `Paused` de Firecracker, mais rien dans fire2 ne le produit. Les étapes 12 à 14 reposent sur des tailles, une durée et un comportement de l'invité que la recherche n'a pas pu mesurer (pas de `/dev/kvm`).",
    "pas": [
-    "Avant toute action, écris `prediction-gel.md` : taille du fichier mémoire et du fichier d'état pour 256 Mio, durée entre la demande et les fichiers écrits, ce que montrera la console juste après la restauration, valeur de `t` de l'invité par rapport à l'heure de l'hôte 60 s plus tard.",
-    "Écris le pid de ton Firecracker dans `pid-avant`, puis obtiens de lui un état figé dans `/var/tmp/f2-essai/gel`, un dossier qui ne contient que ces deux fichiers. Garde aussi, dans `gel-disque/`, une copie du disque qui correspond à cet état (la tâche 5.6 restaure plusieurs fois). Relève `ls -l` et `du` dans `mesures.txt`.",
+    "Avant toute action, écris `prediction-gel.md` : taille du fichier mémoire et du fichier d'état pour 256 Mio, durée entre la demande et les fichiers écrits, ce que montrera la console juste après la restauration, valeur de `t` de l'invité par rapport à l'heure de l'hôte 60 s plus tard, et ce que devient le disque entre le gel et la restauration (que verra l'invité ?). Si `grep -c -w xsave /proc/cpuinfo` rend 0 sur cette machine, écris aussi ce que tu attends de la restauration : d'après le code du noyau (`kvm_vcpu_ioctl_x86_set_xcrs`) et de Firecracker (`restore_state`), le snapshot se prend mais elle échoue (lu, non essayé).",
+    "Écris le pid de ton Firecracker dans `pid-avant`, puis obtiens de lui un état figé dans `/var/tmp/f2-essai/gel`, un dossier qui ne contient que ces deux fichiers. Relève `ls -l` et `du` dans `mesures.txt`. La tâche 5.6 restaure plusieurs fois : note dans `mesures.txt` ce que tu fais du disque pour cela, et pourquoi.",
     "Tue le processus et regarde ce qui reste : processus, socket d'API, tap, netns (`ip -n f2essai-a link`).",
     "Lance un Firecracker neuf dans le même netns, sans fichier de configuration, sortie dans `console-apres.log`, écris son pid dans `pid-apres`, fais-lui restaurer l'état figé et vérifie qu'elle tourne.",
     "Note dans `mesures.txt` ce que la console montre juste après, compare à `prediction-gel.md` et écris au moins un écart ; lance la preuve avec la VM restaurée vivante."
@@ -341,6 +347,16 @@
      "nom": "firecracker docs/snapshotting/snapshot-support.md:145",
      "url": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/snapshotting/snapshot-support.md#L145",
      "note": "ce qu'un snapshot garantit et ne garantit pas"
+    },
+    {
+     "nom": "firecracker src/vmm/src/arch/x86_64/vcpu.rs:967",
+     "url": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/src/vmm/src/arch/x86_64/vcpu.rs#L967",
+     "note": "la restauration d'un vCPU rend les registres XCR sans condition"
+    },
+    {
+     "nom": "linux arch/x86/kvm/x86.c:5325 (v6.1)",
+     "url": "https://github.com/torvalds/linux/blob/v6.1/arch/x86/kvm/x86.c#L5325",
+     "note": "sans `xsave` sur le processeur de l'hôte, ce réglage des registres XCR rend `-EINVAL`"
     }
    ],
    "deps": [
@@ -350,13 +366,13 @@
     "snapshot",
     "pause"
    ],
-   "prediction": "Si tu restaures l'état 60 s après l'avoir pris, l'horloge de l'invité aura-t-elle 60 s de retard ? Et que vaudra le premier `compteur=` de la nouvelle console par rapport au dernier de l'ancienne ?",
+   "prediction": "Si tu restaures l'état 60 s après l'avoir pris, l'horloge de l'invité aura-t-elle 60 s de retard ? Et que vaudra le premier `compteur=` de la nouvelle console par rapport au dernier de l'ancienne ? Sans `xsave` dans `/proc/cpuinfo`, la question devient : le snapshot se prend-il, et que répond la restauration ?",
    "seul": true,
-   "apres": "Un état figé en deux fichiers se restaure dans un autre processus : le compteur de l'invité reprend où il était et sa passerelle répond encore.",
+   "apres": "Un état figé en deux fichiers se restaure dans un autre processus : le compteur de l'invité reprend où il était et sa passerelle répond encore. Le fichier mémoire pèse 256 Mio et celui d'état moins de 10 Mo.",
    "preuve": {
     "commandes": "f2h \"$(cat <<'EOF'\nD=/var/tmp/f2-essai\necho \"== prediction\"\nv=non\nt=$(find \"$D/gel\" -type f -exec stat -c %W {} + 2>/dev/null | sort -n | head -n 1)\n[ -s \"$D/prediction-gel.md\" ] && [ -n \"$t\" ] && [ \"$(stat -c %W \"$D/prediction-gel.md\")\" -lt \"$t\" ] && v=oui\necho \"prediction_avant_gel=$v\"\necho \"== fichiers de l'etat fige\"\necho \"gel_memoire_octets=$(find \"$D/gel\" -type f -printf '%s\\n' 2>/dev/null | sort -n | tail -n 1)\"\necho \"gel_etat_octets=$(find \"$D/gel\" -type f -printf '%s\\n' 2>/dev/null | sort -n | head -n 1)\"\necho \"== compteur de part et d'autre\"\nn1=$(grep -o '^compteur=[0-9]*' \"$D/console-socket.log\" | tail -n 1 | cut -d= -f2)\nn2=$(grep -o '^compteur=[0-9]*' \"$D/console-apres.log\" | head -n 1 | cut -d= -f2)\necho \"compteur_avant=${n1:-0}\"\necho \"compteur_apres=${n2:-0}\"\na=$(cat \"$D/pid-avant\" 2>/dev/null)\nb=$(cat \"$D/pid-apres\" 2>/dev/null)\nv=non\ncl=$(tr '\\0' ' ' < /proc/${b:-0}/cmdline 2>/dev/null)\nnsb=$(ip netns identify \"${b:-0}\" 2>/dev/null)\ng=$(find \"$D/gel\" -type f -exec stat -c %W {} + 2>/dev/null | sort -n | tail -n 1)\nw=$(stat -c %W \"$D/console-apres.log\" 2>/dev/null)\nif [ -n \"$a\" ] && [ -n \"$b\" ] && [ \"$a\" != \"$b\" ] && ! kill -0 \"$a\" 2>/dev/null && kill -0 \"$b\" 2>/dev/null \\\n   && echo \"$cl\" | grep -q -- '--api-sock' && ! echo \"$cl\" | grep -q -- '--config-file' && echo \"$nsb\" | grep -q '^f2essai' \\\n   && [ \"${w:-0}\" -ge \"${g:-1}\" ] \\\n   && [ \"${n1:-0}\" -gt 5 ] && [ \"${n2:-0}\" -ge $((${n1:-0} - 2)) ] && [ \"${n2:-0}\" -le $((${n1:-0} + 60)) ]; then v=oui; fi\necho \"reprise_sans_repartir=$v\"\necho \"passerelle_apres=$(grep -c '^compteur=[0-9]* passerelle=ok' \"$D/console-apres.log\")\"\nEOF\n)\"",
-    "avant": "La VM restaurée tourne, `prediction-gel.md` est écrite, et `pid-avant` et `pid-apres` contiennent les deux pids.",
-    "attendu": "La prédiction précède les fichiers, le fichier mémoire fait exactement 256 Mio et l'autre moins de 10 Mo, l'ancien processus est mort, le nouveau vit, et le compteur reprend près de là où l'ancien s'est arrêté.",
+    "avant": "La VM restaurée tourne, `prediction-gel.md` est écrite, et `pid-avant` et `pid-apres` contiennent les deux pids. Sans `xsave`, la restauration échoue d'après le code (non essayé) : garde le message de Firecracker, cette preuve ne passera pas sur cette machine, refais 5.4 sur une machine qui en a.",
+    "attendu": "La prédiction précède les fichiers, l'état figé tient en deux fichiers, l'ancien processus est mort, le nouveau vit, et le compteur reprend près de là où l'ancien s'est arrêté.",
     "controles": [
      {
       "libelle": "La prédiction est écrite avant l'état figé",
@@ -364,14 +380,14 @@
       "aide": "`prediction-gel.md` doit être plus ancien que les fichiers de `gel/`. Si ce n'est pas le cas, refais le gel dans un dossier neuf."
      },
      {
-      "libelle": "Le fichier mémoire fait la taille de la RAM de l'invité",
+      "libelle": "Le fichier mémoire a la taille que tu avais prédite",
       "motif": "^gel_memoire_octets=(\\d+)$",
       "min": 268435456,
       "max": 268435456,
       "aide": "256 Mio valent 268435456 octets. Si la VM a une autre taille, refais l'essai à 256 Mio ; si `gel/` contient autre chose que deux fichiers, vide-le."
      },
      {
-      "libelle": "Le fichier d'état est petit",
+      "libelle": "Le fichier d'état est le plus petit des deux",
       "motif": "^gel_etat_octets=(\\d+)$",
       "min": 1,
       "max": 9999999,
@@ -380,7 +396,7 @@
      {
       "libelle": "Un autre processus a repris le compteur sans repartir de zéro",
       "motif": "^reprise_sans_repartir=oui$",
-      "aide": "L'ancien pid doit être mort, le nouveau vivant, lancé avec `--api-sock` et sans `--config-file` dans un netns `f2essai*`, avec une console créée après le gel, et le premier compteur de `console-apres.log` dans [dernier avant - 2, dernier avant + 60]."
+      "aide": "L'ancien pid doit être mort, le nouveau vivant, lancé avec `--api-sock` et sans `--config-file` dans un netns `f2essai*`, avec une console créée après le gel, et le premier compteur de `console-apres.log` dans [dernier avant - 2, dernier avant + 60]. Sans `xsave` sur l'hôte, la restauration est censée échouer (lu dans le code, non essayé) : le message est ton constat, mais la preuve ne passe qu'avec `xsave`."
      },
      {
       "libelle": "La passerelle répond depuis l'invité restauré",
@@ -393,7 +409,7 @@
    "question": {
     "q": "Qu'est-ce qui rendrait les deux fichiers incohérents entre eux, que contiennent-ils, et que peut-il arriver au disque entre le gel et la restauration ?",
     "points": [
-     "La mémoire de l'invité et l'état de la VM doivent décrire le même instant : copiés pendant que la VM continue de tourner, ils divergent.",
+     "La mémoire de l'invité et l'état de la VM décrivent un même instant : si l'un des deux vient d'un autre instant, l'invité repart dans un état qui n'a jamais existé.",
      "Le fichier mémoire a la taille de la RAM de l'invité, le fichier d'état est petit ; le disque n'y est pas, seulement son chemin.",
      "Un disque qui change entre le gel et la restauration n'est pas détecté : l'invité garde son cache de pages, d'où la cohérence disque et mémoire de l'étape 12."
     ]
@@ -411,14 +427,14 @@
    "titre": "Lancer la VM par le jailer, dans un netns nommé",
    "minutes": 90,
    "piece": "f.kvm",
-   "but": "Une VM se lance par le jailer, sous un uid sans droits, dans un netns nommé `f2essai-j` que le jailer rejoint par `--netns`, avec un tap qui appartient à cet uid, et répond au ping ; le jailer a lui-même été lancé dans un netns neuf, comme le fait le shim.",
-   "pourquoi": "Le schéma de l'étape 6 crée le netns avant le jailer et le lui passe par `--netns`, alors que le shim garde `CLONE_NEWNET` (`server.go:198`) et que Firecracker tourne sous un uid sans capacité (`ARCHITECTURE.md:33`). Un tap créé par root et ouvert par un Firecracker root, comme en 5.1, ne dit rien de ce cas (non essayé).",
+   "but": "Une VM se lance par le jailer, sous un uid sans droits, depuis un netns neuf, dans le netns nommé `f2essai-j` que le jailer rejoint par `--netns` ; son tap appartient à cet uid, le netns de la VM est bien celui du nom, et une VM lancée sans `--netns` n'a que `lo`.",
+   "pourquoi": "Le schéma de l'étape 6 crée le netns avant le jailer et le lui passe par `--netns`, alors que le shim garde `CLONE_NEWNET` (`server.go:198`) et que Firecracker tourne sous un uid sans capacité (`ARCHITECTURE.md:33`). Le code du jailer rejoint le netns nommé avant de changer d'uid (`env.rs:665`) et le netns neuf devrait disparaître sans reste, mais rien de cela n'a tourné : si ce netns fuit, retirer `CLONE_NEWNET` devient la bonne voie. Un tap créé par root et ouvert par un Firecracker root, comme en 5.1, ne dit rien de ce cas (non essayé).",
    "pas": [
-    "Écris `prediction-jailer.md` avant tout lancement : le jailer lancé dans un netns neuf peut-il rejoindre `f2essai-j` avec `--netns`, qui doit posséder le tap, et quels fichiers l'uid de la VM doit-il pouvoir lire et écrire dans le chroot.",
-    "Crée le netns `f2essai-j` et un tap persistant dedans, avec le même nom et les mêmes adresses qu'en 5.1, qui appartient à un uid de la plage `700000000` (celle du worker) et au gid de même valeur. Relis `ip -n f2essai-j -d link`.",
+    "Écris `prediction-jailer.md` avant tout lancement : le jailer lancé dans un netns neuf peut-il rejoindre `f2essai-j` avec `--netns`, dans quel netns se trouve ensuite Firecracker, qui doit posséder le tap, et quelles interfaces voit une VM lancée sans `--netns`.",
+    "Crée le netns `f2essai-j` et un tap persistant dedans, avec le même nom et les mêmes adresses qu'en 5.1, et le propriétaire que ta prédiction a retenu (l'uid de la VM est décrit dans `docs/ARCHITECTURE.md:33`, ainsi que sa plage). Relis `ip -n f2essai-j -d link`. Si le propriétaire est faux, la VM échoue au lancement : le message de Firecracker suffit comme indice.",
     "Prépare sous `/var/tmp/f2-essai/jail` le chroot du jailer : le noyau, une copie de `rootfs-essai.ext4` de 5.2 et un fichier de configuration dont les chemins sont ceux vus depuis le chroot. Donne ce qui doit l'être à l'uid de la VM (`docs/jailer.md` dit où le jailer construit le chroot).",
-    "Lance le jailer (`FIRE2_JAILER_BIN`, `/usr/local/bin/jailer` par défaut, ou l'enveloppe de l'étape 4 si ton CPU n'a pas XSAVE) avec le binaire Firecracker de 5.1, l'uid et le gid, `--chroot-base-dir` sous `/var/tmp/f2-essai/jail` et `--netns /run/netns/f2essai-j`. Lance-le lui-même dans un netns neuf, comme le shim, sortie dans `console-jailer.log`, et laisse la VM tourner.",
-    "Lance la preuve, puis arrête la VM et supprime le netns `f2essai-j`."
+    "Lance le jailer (`FIRE2_JAILER_BIN`, `/usr/local/bin/jailer` par défaut, ou ton script d'enveloppe XSAVE si ton CPU n'en a pas (le dépôt n'en contient pas)) avec le binaire Firecracker de 5.1, l'uid et le gid, `--chroot-base-dir` sous `/var/tmp/f2-essai/jail` et `--netns /run/netns/f2essai-j`. Lance-le lui-même dans un netns neuf, comme le shim, sortie dans `console-jailer.log`, et laisse la VM tourner.",
+    "Compare le netns du processus Firecracker (`/proc/<pid>/ns/net`) à celui du fichier `/run/netns/f2essai-j`, puis liste les interfaces vues depuis le processus (`nsenter -t <pid> -n`). Relance ensuite la VM sous un autre uid, une autre base de chroot et un autre identifiant, sans `--netns` et sans carte réseau, écris son pid dans `pid-sans-netns` et laisse-la tourner. Lance la preuve."
    ],
    "ou": [
     {
@@ -440,6 +456,11 @@
      "nom": "docs/ARCHITECTURE.md:90",
      "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L90",
      "note": "l'enveloppe XSAVE d'un hôte sans XSAVE : elle doit faire `exec`"
+    },
+    {
+     "nom": "firecracker src/jailer/src/env.rs:665",
+     "url": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/src/jailer/src/env.rs#L665",
+     "note": "le jailer rejoint le netns nommé avant les limites, le cgroup et le chroot"
     }
    ],
    "deps": [
@@ -452,11 +473,11 @@
    ],
    "prediction": "Le jailer lancé dans un netns neuf rejoint-il `f2essai-j`, et le tap d'un autre uid que root s'ouvre-t-il quand Firecracker a perdu ses privilèges ? Écris ce que tu attends avant de lancer.",
    "seul": true,
-   "apres": "Le jailer rejoint un netns nommé par `--netns` depuis un netns neuf, et un Firecracker sans droits ouvre le tap de son uid : le schéma de l'étape 6 tient pour ce cas.",
+   "apres": "Le jailer rejoint un netns nommé par `--netns` depuis un netns neuf, et un Firecracker sans droits ouvre le tap de son uid : la tâche 5.9 dit si ce netns neuf fuit.",
    "preuve": {
-    "commandes": "f2h \"$(cat <<'EOF'\nD=/var/tmp/f2-essai\nns=f2essai-j\necho \"== prediction\"\nv=non\n[ -s \"$D/prediction-jailer.md\" ] && [ -s \"$D/console-jailer.log\" ] && [ \"$(stat -c %W \"$D/prediction-jailer.md\")\" -lt \"$(stat -c %W \"$D/console-jailer.log\")\" ] && v=oui\necho \"prediction_avant_jailer=$v\"\necho \"== processus de la VM\"\npid=\nfor p in $(ip netns pids \"$ns\" 2>/dev/null); do\n  [ \"$(ps -o comm= -p \"$p\")\" = firecracker ] && pid=$p\ndone\necho \"vm_pid=${pid:-aucun}\"\nuid=$(ps -o uid= -p \"${pid:-0}\" 2>/dev/null | tr -d ' ')\necho \"vm_uid=${uid:-0}\"\nracine=$(readlink \"/proc/${pid:-0}/root\" 2>/dev/null)\nv=non\ncase \"$racine\" in \"$D\"/jail/*) [ -n \"$pid\" ] && [ \"${uid:-0}\" -gt 0 ] && v=oui ;; esac\necho \"vm_jailee_sans_droits=$v\"\necho \"== tap\"\ntap=$(ip -n \"$ns\" -d -o link show 2>/dev/null | awk -F': ' '/tun type tap/ {print $2; exit}')\nown=$(ip netns exec \"$ns\" cat \"/sys/class/net/$tap/owner\" 2>/dev/null)\necho \"tap_proprietaire=${own:-aucun}\"\nv=non\n[ -n \"$tap\" ] && [ \"${uid:-0}\" -gt 0 ] && [ \"$own\" = \"$uid\" ] && v=oui\necho \"tap_a_l_uid_de_la_vm=$v\"\necho \"== ping depuis le netns\"\ngi=$(grep -o 'ipaddr=[0-9.]*' \"$D/console-jailer.log\" | tail -n 1 | cut -d= -f2)\nr=$(ip netns exec \"$ns\" ping -c 3 -W 2 \"$gi\" 2>/dev/null | sed -n 's/.* \\([0-9]*\\) received.*/\\1/p')\necho \"ping_recus=${r:-0}\"\nEOF\n)\"",
-    "avant": "La VM lancée par le jailer tourne dans `f2essai-j`, et `prediction-jailer.md` est écrite.",
-    "attendu": "La prédiction précède la console, un Firecracker tourne dans le netns `f2essai-j` avec un uid sans droits et une racine sous `/var/tmp/f2-essai/jail`, le tap appartient à cet uid, et trois pings sur trois reçoivent une réponse.",
+    "commandes": "f2h \"$(cat <<'EOF'\nD=/var/tmp/f2-essai\nns=f2essai-j\necho \"== prediction\"\nv=non\n[ -s \"$D/prediction-jailer.md\" ] && [ -s \"$D/console-jailer.log\" ] && [ \"$(stat -c %W \"$D/prediction-jailer.md\")\" -lt \"$(stat -c %W \"$D/console-jailer.log\")\" ] && v=oui\necho \"prediction_avant_jailer=$v\"\necho \"== processus de la VM\"\npid=\nfor p in $(ip netns pids \"$ns\" 2>/dev/null); do\n  [ \"$(ps -o comm= -p \"$p\")\" = firecracker ] && pid=$p\ndone\necho \"vm_pid=${pid:-aucun}\"\nuid=$(ps -o uid= -p \"${pid:-0}\" 2>/dev/null | tr -d ' ')\necho \"vm_uid=${uid:-0}\"\nracine=$(readlink \"/proc/${pid:-0}/root\" 2>/dev/null)\ntap=$(ip -n \"$ns\" -d -o link show 2>/dev/null | awk -F': ' '/tun type tap/ {print $2; exit}')\nown=$(ip netns exec \"$ns\" cat \"/sys/class/net/$tap/owner\" 2>/dev/null)\necho \"tap_proprietaire=${own:-aucun}\"\nv=non\ncase \"$racine\" in \"$D\"/jail/*) [ -n \"$pid\" ] && [ \"${uid:-0}\" -gt 0 ] && [ -n \"$tap\" ] && [ \"$own\" = \"$uid\" ] && v=oui ;; esac\necho \"vm_jailee_sans_droits=$v\"\necho \"== netns de la VM\"\na=$(stat -L -c %i \"/proc/${pid:-0}/ns/net\" 2>/dev/null)\nb=$(stat -L -c %i \"/run/netns/$ns\" 2>/dev/null)\nc=$(nsenter -t \"${pid:-0}\" -n ip -d -o link show 2>/dev/null | grep -c 'tun type tap')\nh=$(ip -d -o link show | grep -c 'tun type tap')\necho \"netns_de_la_vm=${a:-aucun}\"\necho \"netns_du_nom=${b:-aucun}\"\necho \"tap_vus_par_la_vm=${c:-0}\"\necho \"tap_dans_hote=${h:-0}\"\nv=non\n[ -n \"$a\" ] && [ \"$a\" = \"$b\" ] && [ \"${c:-0}\" -ge 1 ] && [ \"${h:-0}\" -eq 0 ] && v=oui\necho \"netns_nomme_rejoint=$v\"\necho \"== ping depuis le netns\"\ngi=$(grep -o 'ipaddr=[0-9.]*' \"$D/console-jailer.log\" | tail -n 1 | cut -d= -f2)\nr=$(ip netns exec \"$ns\" ping -c 3 -W 2 \"$gi\" 2>/dev/null | sed -n 's/.* \\([0-9]*\\) received.*/\\1/p')\necho \"ping_recus=${r:-0}\"\necho \"== sans --netns\"\np=$(cat \"$D/pid-sans-netns\" 2>/dev/null)\ni=$(nsenter -t \"${p:-0}\" -n ip -o link show 2>/dev/null | awk -F': ' '{sub(/@.*/, \"\", $2); print $2}' | paste -sd, -)\n[ -n \"$p\" ] && [ \"$(readlink \"/proc/$p/ns/net\")\" = \"$(readlink /proc/1/ns/net)\" ] && i=\"netns_de_l_hote:$i\"\necho \"sans_netns_interfaces=${i:-aucune}\"\nv=non\n[ \"$i\" = lo ] && v=oui\necho \"sans_netns_ok=$v\"\nEOF\n)\"",
+    "avant": "La VM lancée par le jailer tourne dans `f2essai-j`, celle sans `--netns` tourne avec son pid dans `pid-sans-netns`, et `prediction-jailer.md` est écrite.",
+    "attendu": "La prédiction précède la console, un Firecracker tourne dans le netns `f2essai-j` avec un uid sans droits et une racine sous `/var/tmp/f2-essai/jail`, le tap appartient à cet uid, le netns de la VM a le numéro de celui du nom, trois pings sur trois reçoivent une réponse, et la VM sans `--netns` ne voit que `lo`.",
     "controles": [
      {
       "libelle": "La prédiction est écrite avant la console du jailer",
@@ -464,20 +485,25 @@
       "aide": "`prediction-jailer.md` doit être créé avant `console-jailer.log`."
      },
      {
-      "libelle": "Firecracker tourne dans le netns nommé, par le jailer, sous un uid sans droits",
+      "libelle": "Firecracker tourne dans le netns nommé, par le jailer, sous un uid sans droits qui possède le tap",
       "motif": "^vm_jailee_sans_droits=oui$",
-      "aide": "Aucun processus `firecracker` dans `f2essai-j`, ou son uid est 0, ou sa racine n'est pas sous `/var/tmp/f2-essai/jail`. Le jailer a-t-il rejoint le netns (`--netns`, chemin `/run/netns/f2essai-j`) ?"
+      "aide": "Aucun processus `firecracker` dans `f2essai-j`, ou son uid est 0, ou sa racine n'est pas sous `/var/tmp/f2-essai/jail`, ou `tap_proprietaire` n'est pas l'uid de la VM (`/sys/class/net/<tap>/owner` vaut `-1` si le tap n'a pas de propriétaire). Le jailer a-t-il rejoint le netns (`--netns`, chemin `/run/netns/f2essai-j`) ?"
      },
      {
-      "libelle": "Le tap appartient à l'uid de la VM",
-      "motif": "^tap_a_l_uid_de_la_vm=oui$",
-      "aide": "`/sys/class/net/<tap>/owner` doit valoir l'uid du processus. Recrée le tap avec le bon propriétaire."
+      "libelle": "Le netns de la VM est celui du nom, et son tap se voit des deux côtés",
+      "motif": "^netns_nomme_rejoint=oui$",
+      "aide": "Les deux numéros de netns doivent être égaux, la VM doit voir au moins un tap par `nsenter`, et l'hôte aucun. Des numéros différents veulent dire que le jailer n'a pas rejoint le netns nommé : la conclusion de la recherche (garder `CLONE_NEWNET`) tombe, note-le."
      },
      {
       "libelle": "Trois pings sur trois reçoivent une réponse",
       "motif": "^ping_recus=(\\d+)$",
       "min": 3,
       "aide": "L'invité ne répond pas : relis `console-jailer.log` (le chemin du noyau et du disque vus depuis le chroot, un message d'erreur de Firecracker sur le tap)."
+     },
+     {
+      "libelle": "Sans `--netns` la VM n'a que `lo`",
+      "motif": "^sans_netns_ok=oui$",
+      "aide": "`sans_netns_interfaces` doit valoir `lo` : `netns_de_l_hote:` veut dire que la VM sans `--netns` a vu les interfaces de l'hôte (lance le jailer dans un netns neuf)."
      }
     ]
    },
@@ -486,30 +512,98 @@
     "points": [
      "Une fois les privilèges perdus, Firecracker n'ouvre qu'un tap dont il est le propriétaire : un tap de root lui serait refusé.",
      "Le jailer rejoint le netns avant de changer d'uid et de chroot : c'est lui, encore root, qui fait cette étape.",
-     "Le netns neuf est un garde-fou : si `--netns` manquait, la VM resterait dans un netns vide, sans voir le réseau de l'hôte."
+     "Le netns neuf est un garde-fou : sans `--netns`, la VM reste dans un netns vide, sans voir le réseau de l'hôte, et tu l'as vu avec le lancement sans `--netns` (`lo` seul)."
     ]
    },
    "indices": [
     "Lis `docs/jailer.md` (`--netns`, la place du chroot) et `docs/ARCHITECTURE.md:33` (l'uid de chaque VM).",
     "Le jailer enchaîne plusieurs opérations avant de lancer Firecracker : qui peut les faire, avec quel uid ?",
-    "Une fois l'uid changé et le chroot posé, quels fichiers et quel tap Firecracker doit-il pouvoir ouvrir, et à qui appartiennent-ils ?"
+    "Une fois l'uid changé et le chroot posé, quels fichiers et quel tap Firecracker doit-il pouvoir ouvrir, et à qui appartiennent-ils ? Et comment savoir que deux processus, ou un processus et un fichier de `/run/netns`, sont dans le même netns : que donne `stat -L -c %i` sur `/proc/<pid>/ns/net` ?"
    ],
-   "exemple_sortie": "== prediction\nprediction_avant_jailer=oui\n== processus de la VM\nvm_pid=51377\nvm_uid=700000000\nvm_jailee_sans_droits=oui\n== tap\ntap_proprietaire=700000000\ntap_a_l_uid_de_la_vm=oui\n== ping depuis le netns\nping_recus=3",
-   "exemple_rate": "== prediction\nprediction_avant_jailer=oui\n== processus de la VM\nvm_pid=51377\nvm_uid=0\nvm_jailee_sans_droits=non\n== tap\ntap_proprietaire=0\ntap_a_l_uid_de_la_vm=non\n== ping depuis le netns\nping_recus=0"
+   "exemple_sortie": "== prediction\nprediction_avant_jailer=oui\n== processus de la VM\nvm_pid=51377\nvm_uid=700000000\ntap_proprietaire=700000000\nvm_jailee_sans_droits=oui\n== netns de la VM\nnetns_de_la_vm=4026532701\nnetns_du_nom=4026532701\ntap_vus_par_la_vm=1\ntap_dans_hote=0\nnetns_nomme_rejoint=oui\n== ping depuis le netns\nping_recus=3\n== sans --netns\nsans_netns_interfaces=lo\nsans_netns_ok=oui",
+   "exemple_rate": "== prediction\nprediction_avant_jailer=oui\n== processus de la VM\nvm_pid=51377\nvm_uid=0\ntap_proprietaire=0\nvm_jailee_sans_droits=non\n== netns de la VM\nnetns_de_la_vm=4026532812\nnetns_du_nom=4026532701\ntap_vus_par_la_vm=0\ntap_dans_hote=1\nnetns_nomme_rejoint=non\n== ping depuis le netns\nping_recus=0\n== sans --netns\nsans_netns_interfaces=netns_de_l_hote:lo,eth0,tailscale0\nsans_netns_ok=non"
+  },
+  {
+   "id": "5.9",
+   "titre": "Dix lancements par le jailer sans fuite",
+   "minutes": 75,
+   "piece": "f.kvm",
+   "but": "Dix lancements par le jailer, chacun dans un netns neuf qui rejoint un netns nommé avec son tap, ne laissent derrière eux ni netns, ni montage, ni tap, ni chroot ; tu avais prédit ce qui reste.",
+   "pourquoi": "Le shim garde un `CLONE_NEWNET` (`server.go:198`) : si ce netns neuf fuit à chaque lancement, il reste un netns par sandbox créée, et retirer `CLONE_NEWNET` devient la bonne voie pour l'étape 6.",
+   "pas": [
+    "Écris `prediction-cycles.md` avant tout : ce qui reste, après dix lancements par le jailer dans un netns neuf, du netns neuf, du netns nommé, des montages et du chroot.",
+    "Écris `/var/tmp/f2-essai/cycles.sh`, qui fait dix fois : lancer par le jailer, dans un netns neuf, une VM qui rejoint un netns nommé `f2essai-c` (avec son tap, comme en 5.5), attendre la réponse au ping, tuer la VM, supprimer netns, tap et chroot.",
+    "Lance la preuve, qui rejoue `cycles.sh`.",
+    "Arrête ensuite les deux VM de 5.5 et supprime `f2essai-j`. Regarde aussi `ls /var/tmp/f2-essai/jail` : la preuve ne lit ni les tap ni les chroot."
+   ],
+   "ou": [
+    {
+     "nom": "internal/packages/shim/server.go:198",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/shim/server.go#L198",
+     "note": "le shim lance le jailer dans un `CLONE_NEWNET` : le netns anonyme qui ne contient que `lo`"
+    },
+    {
+     "nom": "firecracker src/jailer/src/env.rs:665",
+     "url": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/src/jailer/src/env.rs#L665",
+     "note": "le jailer rejoint le netns nommé avant les limites, le cgroup et le chroot"
+    }
+   ],
+   "deps": [
+    "5.5"
+   ],
+   "notions": [
+    "netns",
+    "jailer"
+   ],
+   "prediction": "Après dix lancements, que reste-t-il du netns neuf créé par le shim, et que reste-t-il du netns nommé ?",
+   "seul": true,
+   "apres": "Dix lancements par le jailer dans un netns neuf, qui rejoint un netns nommé, ne laissent aucun netns derrière eux : le schéma de l'étape 6 tient pour ce cas.",
+   "preuve": {
+    "commandes": "f2h \"$(cat <<'EOF'\nD=/var/tmp/f2-essai\necho \"== prediction\"\nv=non\n[ -s \"$D/prediction-cycles.md\" ] && [ -s \"$D/cycles.sh\" ] && [ \"$(stat -c %W \"$D/prediction-cycles.md\")\" -lt \"$(stat -c %W \"$D/cycles.sh\")\" ] && v=oui\necho \"prediction_avant_cycles=$v\"\necho \"== dix cycles\"\nn1=$(findmnt -rn -t nsfs | wc -l); u1=$(readlink /proc/[0-9]*/ns/net 2>/dev/null | sort -u | wc -l); r1=$(ip netns list | wc -l)\ntimeout 400 bash \"$D/cycles.sh\" > \"$D/cycles.txt\" 2>&1 < /dev/null\ncode=$?\nn2=$(findmnt -rn -t nsfs | wc -l); u2=$(readlink /proc/[0-9]*/ns/net 2>/dev/null | sort -u | wc -l); r2=$(ip netns list | wc -l)\necho \"cycles_code=$code\"\necho \"cycles_montages_en_plus=$((n2 - n1))\"\necho \"cycles_netns_vivants_en_plus=$((u2 - u1))\"\necho \"cycles_netns_nommes_en_plus=$((r2 - r1))\"\nv=non\n[ \"$code\" = 0 ] && [ \"$((n2 - n1))\" -eq 0 ] && [ \"$((u2 - u1))\" -eq 0 ] && [ \"$((r2 - r1))\" -eq 0 ] && v=oui\necho \"cycles_propres=$v\"\nEOF\n)\"",
+    "avant": "`cycles.sh` existe et `prediction-cycles.md` est écrite avant lui.",
+    "attendu": "La prédiction précède `cycles.sh`, les dix cycles se terminent en 0, et ils ne laissent ni montage de netns, ni netns avec processus, ni netns nommé en plus.",
+    "controles": [
+     {
+      "libelle": "La prédiction est écrite avant le script des cycles",
+      "motif": "^prediction_avant_cycles=oui$",
+      "aide": "`prediction-cycles.md` doit être créé avant `cycles.sh`."
+     },
+     {
+      "libelle": "Dix lancements ne laissent aucun netns derrière eux",
+      "motif": "^cycles_propres=oui$",
+      "aide": "`cycles_code` doit valoir 0 et les trois compteurs `en_plus` 0 : un netns qui reste après les cycles veut dire que le netns neuf fuit, et retirer `CLONE_NEWNET` devient la bonne voie. Regarde aussi `cycles.txt`."
+     }
+    ]
+   },
+   "question": {
+    "q": "Pourquoi compter les montages, les netns avec processus et les netns nommés, et pas seulement `ip netns list` ?",
+    "points": [
+     "Un netns anonyme n'a pas de nom : `ip netns list` ne le voit jamais.",
+     "Un netns reste vivant tant qu'un processus ou un montage le tient.",
+     "Un compteur qui monte d'un par cycle dit où chercher : le processus ou le montage."
+    ]
+   },
+   "indices": [
+    "Regarde `/proc/<pid>/ns/net` et `findmnt -t nsfs` : qu'est-ce qui garde un netns en vie ?",
+    "La notion en jeu est la durée de vie d'un netns : qui la tient, et quand elle s'arrête.",
+    "Si le nombre monte d'un par cycle, quel processus ou quel montage survit à la mort de la VM ?"
+   ],
+   "exemple_sortie": "== prediction\nprediction_avant_cycles=oui\n== dix cycles\ncycles_code=0\ncycles_montages_en_plus=0\ncycles_netns_vivants_en_plus=0\ncycles_netns_nommes_en_plus=0\ncycles_propres=oui",
+   "exemple_rate": "== prediction\nprediction_avant_cycles=oui\n== dix cycles\ncycles_code=0\ncycles_montages_en_plus=0\ncycles_netns_vivants_en_plus=3\ncycles_netns_nommes_en_plus=0\ncycles_propres=non"
   },
   {
    "id": "5.6",
-   "titre": "Casser deux invariants réseau et écrire la page",
+   "titre": "Casser deux invariants, sonder l'hôte, écrire la page",
    "minutes": 90,
    "piece": "f.kvm",
-   "but": "Une restauration témoin passe, deux ruptures volontaires sont observées et notées, et `docs/reseau-invariants.md` énonce les invariants avec ce qui casse quand on en change un.",
+   "but": "Une restauration témoin passe, deux ruptures volontaires sont observées et notées, et `docs/reseau-invariants.md` énonce les invariants avec ce qui casse quand on en change un, et ce que 5.5 a montré du jailer.",
    "pourquoi": "La documentation de Firecracker dit que le tap est restauré par son nom enregistré et que chaque invité garde sa configuration IP (`network-for-clones.md`). L'étape 6 en fait une règle : sans avoir vu ce qui casse quand l'une change, ce reste une phrase de doc.",
    "pas": [
-    "Arrête la VM restaurée de 5.4 (tue son processus) et garde `gel/`, `gel-disque/`, le netns `f2essai-a` et son tap. Avant chaque restauration de cette tâche, remets la copie de `gel-disque/` à l'emplacement du disque : le disque a bougé depuis le gel, pas la mémoire restaurée.",
+    "Arrête la VM restaurée de 5.4 (tue son processus) et garde `gel/`, le netns `f2essai-a` et son tap. Avant chaque restauration de cette tâche, remets le disque dans l'état que ta décision de 5.4 prévoit : si une restauration échoue ou se comporte mal sans rapport avec la rupture, regarde d'abord le disque.",
     "Écris `prediction-ruptures.md` avant d'essayer. Quatre ruptures : `tap` (le tap a un autre nom), `netns` (la restauration se fait dans un netns sans le tap), `mac` (la MAC du tap, côté hôte, change, pas celle de l'invité), `ip` (l'adresse du tap, côté hôte, change). Pour chacune : la restauration échoue-t-elle, et sinon le compteur et la passerelle continuent-ils ?",
     "Fais d'abord une restauration témoin sans rupture dans `/var/tmp/f2-essai/rupture-temoin/`, console dans `console.log`, 10 s. Elle doit montrer au moins trois lignes `passerelle=ok` : sans cela, aucune rupture ne compte.",
     "Fais au moins deux ruptures. Pour chacune, restaure l'état de 5.4 en ne changeant que cela, sous `/var/tmp/f2-essai/rupture-NOM/` (NOM vaut `tap`, `netns`, `mac` ou `ip`), garde la sortie du processus dans `console.log` de ce dossier et laisse tourner 10 s (si la passerelle revient tard, c'est peut-être le cache ARP : note-le). Rétablis ensuite l'invariant et supprime la VM.",
-    "Écris dans ton clone `docs/reseau-invariants.md` (le dossier `docs/` existe) : une ligne `cle: valeur` pour `ip_invite`, `ip_passerelle`, `mac_invite` (la MAC de l'invité, vue dans la console) et `nom_du_tap`, avec les valeurs de ton essai, puis une ligne `casse_NOM: ce que tu as vu` par rupture faite, et une ligne `non_essaye: un netns par VM, testé par les clones de l'étape 14`. Lance la preuve."
+    "Écris dans ton clone `docs/reseau-invariants.md` (le dossier `docs/` existe ; complète-le s'il existe déjà) : une ligne `cle: valeur` pour `ip_invite`, `ip_passerelle`, `mac_invite` (la MAC de l'invité, vue dans la console) et `nom_du_tap`, avec les valeurs de ton essai, une ligne `jailer_netns: ce que 5.5 a montré (netns rejoint, propriétaire du tap)`, puis une ligne `casse_NOM: ce que tu as vu` par rupture faite et une ligne `non_essaye: un netns par VM, testé par les clones de l'étape 14`. Lance la preuve."
    ],
    "ou": [
     {
@@ -529,30 +623,32 @@
     }
    ],
    "deps": [
-    "5.4"
+    "5.4",
+    "5.5"
    ],
    "notions": [
     "invariant",
-    "mac"
+    "mac",
+    "tap"
    ],
    "prediction": "Parmi les quatre ruptures, lesquelles font échouer la restauration elle-même, lesquelles la laissent passer mais coupent la passerelle, et lesquelles ne changent rien ?",
    "seul": true,
    "apres": "Le schéma de l'étape 6 repose sur des invariants dont au moins deux ont été cassés pour voir ce qui change ; `un netns par VM` n'est pas essayé ici, les clones de l'étape 14 le testent.",
    "preuve": {
-    "commandes": "f2h \"$(cat <<'EOF'\nD=/var/tmp/f2-essai\npage=$(cat)\ncle() { printf '%s\\n' \"$page\" | sed -n \"s/^$1: *//p\" | head -n 1; }\necho \"== temoin\"\nt=$(grep -c '^compteur=[0-9]* passerelle=ok' \"$D/rupture-temoin/console.log\" 2>/dev/null)\necho \"temoin_ok=${t:-0}\"\necho \"== page des invariants\"\nip=$(cle ip_invite); gw=$(cle ip_passerelle); mac=$(cle mac_invite); tap=$(cle nom_du_tap)\nv=non\nif [ -n \"$ip\" ] && [ -n \"$gw\" ] && [ -n \"$mac\" ] && [ -n \"$tap\" ] \\\n   && grep -qiF \"hwaddr=$mac\" \"$D/console-avant.log\" && grep -qE \"ipaddr=$ip([^0-9]|$)\" \"$D/console-avant.log\" \\\n   && grep -qE \"gw=$gw([^0-9]|$)\" \"$D/console-avant.log\" && ip -n f2essai-a link show \"$tap\" >/dev/null 2>&1; then v=oui; fi\necho \"page_coherente=$v\"\necho \"== ruptures\"\nk=0\nch=0\nfor r in \"$D\"/rupture-*; do\n  [ -d \"$r\" ] || continue\n  nom=${r##*/rupture-}\n  [ -n \"$(cle \"casse_$nom\")\" ] || continue\n  [ -s \"$D/prediction-ruptures.md\" ] && [ \"$(stat -c %W \"$r\")\" -gt \"$(stat -c %W \"$D/prediction-ruptures.md\")\" ] || continue\n  [ -s \"$r/console.log\" ] || continue\n  g=$(grep -c '^compteur=[0-9]* passerelle=ok' \"$r/console.log\")\n  echo \"rupture nom=$nom passerelle_ok=${g:-0}\"\n  k=$((k + 1))\n  [ \"${g:-0}\" -lt 3 ] && ch=$((ch + 1))\ndone\necho \"ruptures_documentees=$k\"\necho \"ruptures_qui_changent=$ch\"\nEOF\n)\" < docs/reseau-invariants.md",
+    "commandes": "f2h \"$(cat <<'EOF'\nD=/var/tmp/f2-essai\npage=$(cat)\ncle() { printf '%s\\n' \"$page\" | sed -n \"s/^$1: *//p\" | head -n 1; }\necho \"== temoin\"\nt=$(grep -c '^compteur=[0-9]* passerelle=ok' \"$D/rupture-temoin/console.log\" 2>/dev/null)\necho \"temoin_ok=${t:-0}\"\necho \"== page des invariants\"\nip=$(cle ip_invite); gw=$(cle ip_passerelle); mac=$(cle mac_invite); tap=$(cle nom_du_tap)\nv=non\nif [ -n \"$ip\" ] && [ -n \"$gw\" ] && [ -n \"$mac\" ] && [ -n \"$tap\" ] \\\n   && grep -qiF \"hwaddr=$mac\" \"$D/console-avant.log\" && grep -qE \"ipaddr=$ip([^0-9]|$)\" \"$D/console-avant.log\" \\\n   && grep -qE \"gw=$gw([^0-9]|$)\" \"$D/console-avant.log\" && [ -n \"$(cle jailer_netns)\" ] && ip -n f2essai-a link show \"$tap\" >/dev/null 2>&1; then v=oui; fi\necho \"page_coherente=$v\"\necho \"== ruptures\"\nk=0\nch=0\nfor r in \"$D\"/rupture-*; do\n  [ -d \"$r\" ] || continue\n  nom=${r##*/rupture-}\n  [ -n \"$(cle \"casse_$nom\")\" ] || continue\n  [ -s \"$D/prediction-ruptures.md\" ] && [ \"$(stat -c %W \"$r\")\" -gt \"$(stat -c %W \"$D/prediction-ruptures.md\")\" ] || continue\n  [ -s \"$r/console.log\" ] || continue\n  g=$(grep -c '^compteur=[0-9]* passerelle=ok' \"$r/console.log\")\n  echo \"rupture nom=$nom passerelle_ok=${g:-0}\"\n  k=$((k + 1))\n  [ \"${g:-0}\" -lt 3 ] && ch=$((ch + 1))\ndone\necho \"ruptures_documentees=$k\"\necho \"ruptures_qui_changent=$ch\"\nEOF\n)\" < docs/reseau-invariants.md",
     "avant": "`docs/reseau-invariants.md` existe dans ton clone, `rupture-temoin/` et les dossiers `rupture-*` sont dans `/var/tmp/f2-essai`, et le netns `f2essai-a` et son tap existent encore.",
-    "attendu": "La restauration témoin a au moins trois lignes `passerelle=ok`, la page donne les valeurs que la console montre, au moins deux ruptures sont documentées dont une coupe la passerelle ou la restauration.",
+    "attendu": "La restauration témoin a au moins trois lignes `passerelle=ok`, la page donne les valeurs que la console montre, et au moins deux ruptures sont documentées dont une coupe la passerelle ou la restauration.",
     "controles": [
      {
       "libelle": "La restauration témoin, sans rupture, garde la passerelle",
       "motif": "^temoin_ok=(\\d+)$",
       "min": 3,
-      "aide": "Sans témoin qui passe, un échec peut venir du disque ou du tap pris par une autre VM. Arrête les VM restantes (`pgrep -a firecracker`) et remets le disque de `gel-disque/`."
+      "aide": "Sans témoin qui passe, un échec peut venir du disque ou du tap pris par une autre VM. Arrête les VM restantes (`pgrep -a firecracker`) et remets le disque dans l'état prévu en 5.4."
      },
      {
       "libelle": "La page des invariants donne les valeurs que l'invité affiche",
       "motif": "^page_coherente=oui$",
-      "aide": "Les quatre clés doivent être là, IP, passerelle et MAC dans la ligne `IP-Config` de `console-avant.log`, et le tap dans `f2essai-a`. Le format exact de cette ligne n'est pas vérifié ici."
+      "aide": "Les quatre clés doivent être là, IP, passerelle et MAC dans la ligne `IP-Config` de `console-avant.log` (le noyau l'écrit `device=eth0, hwaddr=…, ipaddr=…, mask=…, gw=…`, lu dans ses sources 5.10, 6.1 et 6.18), le tap dans `f2essai-a`, et la ligne `jailer_netns:` doit être là."
      },
      {
       "libelle": "Au moins deux ruptures sont prédites, essayées et notées",
@@ -585,6 +681,77 @@
    "exemple_rate": "== temoin\ntemoin_ok=0\n== page des invariants\npage_coherente=oui\n== ruptures\nrupture nom=mac passerelle_ok=8\nruptures_documentees=1\nruptures_qui_changent=0"
   },
   {
+   "id": "5.8",
+   "titre": "Sonder l'hôte depuis un netns jetable",
+   "minutes": 75,
+   "piece": "f.kvm",
+   "but": "Une sonde sans VM montre qu'un paquet d'un netns jetable atteint l'hôte tant qu'aucune règle ne le jette, et que ce que la table `input` jette est compté ; la ligne `hote_sans_regle:` est dans `docs/reseau-invariants.md`.",
+   "pourquoi": "Un paquet d'une VM vers une adresse de l'hôte est livré en local sans passer par `forward` : sans règle d'entrée, le gRPC du worker lui est ouvert (lu dans le noyau, paquet réel non essayé).",
+   "pas": [
+    "Lis `nft list ruleset` et `iptables -S INPUT` sur l'hôte : s'il jette déjà ce qui entre par une interface neuve (ufw, politique `drop`), note-le dans `prediction-hote.md` et lance la sonde avec l'adresse d'écoute d'une interface qu'il autorise (non essayé ici).",
+    "Écris `prediction-hote.md` : un paquet venu d'un netns jetable vers une adresse de l'hôte est-il livré, et que change une table `nft` dont la chaîne `input` jette ce qui entre par le veth ?",
+    "Écris `/var/tmp/f2-essai/sonde-hote.sh`, qui prend `sans` ou `avec` : il monte le netns `f2essai-p` relié à l'hôte par un veth (`f2essai-ph` côté hôte), lance sur l'hôte un écouteur TCP sur une adresse de l'hôte qui n'est pas celle du veth (celle de `tailscale0` si tu en as une), tente une connexion depuis le netns avec `timeout 3` et imprime `code=` suivi du code de sortie.",
+    "Avec `avec`, il pose avant une table `f2essai_guard` (`policy accept`, un seul `drop` sur le veth, un compteur) et imprime aussi `compteur=` suivi du compteur. Il efface tout à la fin, même après une erreur (le paquet `nftables` s'il manque).",
+    "Ajoute dans `docs/reseau-invariants.md` (crée-le s'il n'existe pas) une ligne `hote_sans_regle: ce que la sonde a donné, avec et sans table`. Lance la preuve."
+   ],
+   "ou": [
+    {
+     "nom": "internal/packages/shim/server.go:198",
+     "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/shim/server.go#L198",
+     "note": "le netns anonyme d'une VM : ce que la sonde imite avec un netns jetable"
+    }
+   ],
+   "deps": [
+    "5.1"
+   ],
+   "notions": [
+    "nft",
+    "veth",
+    "netns"
+   ],
+   "prediction": "Un paquet venu d'un netns jetable vers une adresse de l'hôte est-il livré, et la table qui jette sur `input` le compte-t-elle ?",
+   "apres": "Un paquet d'un netns jetable atteint l'hôte sans règle, et une table `input` le jette en le comptant : une règle d'entrée est nécessaire pour l'étape 6.",
+   "preuve": {
+    "commandes": "f2h \"$(cat <<'EOF'\nD=/var/tmp/f2-essai\npage=$(cat)\ncle() { printf '%s\\n' \"$page\" | sed -n \"s/^$1: *//p\" | head -n 1; }\necho \"== sonde de l'hote\"\nh1=$(nft list tables 2>/dev/null | grep -v f2essai_ | sort | sha256sum)\ns=$(timeout 60 bash \"$D/sonde-hote.sh\" sans 2>&1 < /dev/null | sed -n 's/^code=//p' | tail -n 1)\na=$(timeout 60 bash \"$D/sonde-hote.sh\" avec 2>&1 < /dev/null)\nsa=$(printf '%s\\n' \"$a\" | sed -n 's/^code=//p' | tail -n 1)\nca=$(printf '%s\\n' \"$a\" | sed -n 's/^compteur=//p' | tail -n 1)\nh2=$(nft list tables 2>/dev/null | grep -v f2essai_ | sort | sha256sum)\nreste=$(( $(ip netns list | grep -c '^f2essai-p') + $(ip -o link | grep -c 'f2essai-p') + $(nft list tables 2>/dev/null | grep -c f2essai_guard) ))\necho \"sonde_sans_table_code=${s:-aucun}\"\necho \"sonde_avec_table_code=${sa:-aucun}\"\necho \"sonde_avec_table_compteur=${ca:-0}\"\necho \"sonde_reste=$reste\"\nv=non\n[ \"$s\" = 0 ] && [ -n \"$sa\" ] && [ \"$sa\" != 0 ] && [ \"${ca:-0}\" -ge 1 ] && [ \"$h1\" = \"$h2\" ] && [ \"$reste\" -eq 0 ] && [ -n \"$(cle hote_sans_regle)\" ] && v=oui\necho \"sonde_hote_ok=$v\"\nEOF\n)\" < docs/reseau-invariants.md",
+    "avant": "`sonde-hote.sh` est dans `/var/tmp/f2-essai` et `docs/reseau-invariants.md` a sa ligne `hote_sans_regle:`.",
+    "attendu": "La sonde réussit sans règle, échoue avec la table en comptant le paquet, ne change pas les autres tables de l'hôte et ne laisse rien.",
+    "controles": [
+     {
+      "libelle": "Sans règle, la connexion du netns jetable atteint l'hôte",
+      "motif": "^sonde_sans_table_code=(\\d+)$",
+      "max": 0,
+      "aide": "La connexion sans table doit réussir (code 0). Un code non nul veut dire qu'un autre pare-feu (ufw, Docker, règle de l'hébergeur) jette déjà l'entrée : ce n'est pas ta faute, note lequel (`nft list ruleset`) dans `prediction-hote.md`, et refais la sonde depuis une interface qu'il autorise ou sur une autre machine."
+     },
+     {
+      "libelle": "La table `input` jette le paquet et le compte",
+      "motif": "^sonde_avec_table_compteur=(\\d+)$",
+      "min": 1,
+      "aide": "Avec la table, la connexion doit échouer et le compteur de la règle `drop` valoir au moins 1."
+     },
+     {
+      "libelle": "La sonde ne change pas les autres tables, rien ne traîne, la ligne est dans la page",
+      "motif": "^sonde_hote_ok=oui$",
+      "aide": "Les tables de l'hôte autres que `f2essai_*` ne doivent pas bouger, `sonde_reste` doit valoir 0 (netns, veth, table effacés) et la page doit avoir la ligne `hote_sans_regle:`."
+     }
+    ]
+   },
+   "question": {
+    "q": "Pourquoi le paquet d'un netns jetable atteint-il l'hôte sans passer par la chaîne `forward`, et que protège la chaîne `input` ?",
+    "points": [
+     "Une adresse de l'hôte est locale : le paquet est livré à l'hôte lui-même, il n'est pas routé vers une autre machine.",
+     "`forward` ne concerne que ce que l'hôte route pour d'autres : une règle qui n'y est que n'arrête pas ce paquet.",
+     "`input` voit ce qui est livré à l'hôte : c'est là que les services du worker (gRPC) se protègent."
+    ]
+   },
+   "indices": [
+    "Relis `recherche/32-firecracker-securite-prod.md` §6.5, point 1 : pourquoi ce paquet ne passe-t-il pas par `forward` ?",
+    "La notion en jeu est le point du chemin où chaque chaîne `nft` se branche : `input` pour ce qui est livré à l'hôte, `forward` pour ce qui le traverse.",
+    "Pour ton compteur : sur quelle interface d'entrée la règle `drop` doit-elle porter pour ne rien casser d'autre ?"
+   ],
+   "exemple_sortie": "== sonde de l'hote\nsonde_sans_table_code=0\nsonde_avec_table_code=124\nsonde_avec_table_compteur=1\nsonde_reste=0\nsonde_hote_ok=oui",
+   "exemple_rate": "== sonde de l'hote\nsonde_sans_table_code=124\nsonde_avec_table_code=124\nsonde_avec_table_compteur=0\nsonde_reste=0\nsonde_hote_ok=non"
+  },
+  {
    "id": "5.7",
    "titre": "Rejouer le gel et la restauration en une commande",
    "minutes": 75,
@@ -592,7 +759,7 @@
    "but": "`demo.sh` rejoue le gel, le kill et la restauration de bout en bout dans un netns `f2essai-demo`, puis nettoie, et les valeurs de la page des invariants sont celles que sa console montre.",
    "pourquoi": "Un essai fait à la main ne se rejoue pas : l'étape 6 a besoin d'une référence qu'on relance en une commande, et d'une preuve qu'il ne reste ni VM, ni tap, ni netns.",
    "pas": [
-    "Nettoie ce qui reste des tâches précédentes : VM, netns `f2essai-a` et `f2essai-j`, taps.",
+    "Nettoie ce qui reste des tâches précédentes : VM (celle de `f2essai-j` et celle sans `--netns` comprises), netns `f2essai-a`, `f2essai-j`, `f2essai-c` et `f2essai-p`, taps, veth.",
     "Écris `/var/tmp/f2-essai/demo.sh` à partir de ce que tu as lancé à la main : dans un netns `f2essai-demo`, il lance la VM par socket, attend quelques lignes de compteur, fige, tue, restaure, pingue l'invité depuis le netns (sortie brute dans `demo/ping-apres.txt`), garde les consoles dans `demo/avant.log` et `demo/apres.log`, puis supprime VM, tap et netns.",
     "Garde une copie de `demo.sh` dans ton clone, sous `docs/essai-snapshot/demo.sh`.",
     "Lance la preuve : elle exécute `demo.sh` elle-même."
@@ -610,7 +777,9 @@
     }
    ],
    "deps": [
-    "5.6"
+    "5.6",
+    "5.8",
+    "5.9"
    ],
    "notions": [
     "snapshot"
@@ -619,7 +788,7 @@
    "demo": "Sur la machine KVM, une seule commande boote une VM, fige son état, tue le processus et le restaure : le compteur de l'invité reprend où il s'était arrêté et l'hôte pingue l'invité. La page des invariants donne les valeurs que la console montre, et il ne reste ni VM, ni tap, ni netns.",
    "apres": "Une seule commande rejoue le gel, le kill et la restauration d'une VM, avec un compteur qui reprend et un réseau qui répond, et ne laisse rien derrière elle.",
    "preuve": {
-    "commandes": "f2h \"$(cat <<'EOF'\nD=/var/tmp/f2-essai\npage=$(cat)\ncle() { printf '%s\\n' \"$page\" | sed -n \"s/^$1: *//p\" | head -n 1; }\necho \"== demo rejouee\"\nrm -rf \"$D/demo\"\nmkdir -p \"$D/demo\"\ntimeout 240 bash \"$D/demo.sh\" > \"$D/demo/sortie.txt\" 2>&1\ncode=$?\necho \"demo_code=$code\"\nn1=$(grep -o '^compteur=[0-9]*' \"$D/demo/avant.log\" | tail -n 1 | cut -d= -f2)\nn2=$(grep -o '^compteur=[0-9]*' \"$D/demo/apres.log\" | head -n 1 | cut -d= -f2)\necho \"compteur_avant=${n1:-0}\"\necho \"compteur_apres=${n2:-0}\"\np=$(sed -n 's/.* \\([0-9]*\\) received.*/\\1/p' \"$D/demo/ping-apres.txt\" 2>/dev/null | head -n 1)\necho \"ping_apres_recus=${p:-0}\"\nv=non\n[ \"$code\" = 0 ] && [ \"${n1:-0}\" -gt 5 ] && [ \"${n2:-0}\" -ge $((${n1:-0} - 2)) ] && [ \"${n2:-0}\" -le $((${n1:-0} + 60)) ] && [ \"${p:-0}\" -ge 3 ] && v=oui\necho \"demo_ok=$v\"\necho \"== page des invariants\"\nip=$(cle ip_invite); gw=$(cle ip_passerelle); mac=$(cle mac_invite)\nv=non\nif [ -n \"$ip\" ] && [ -n \"$gw\" ] && [ -n \"$mac\" ] && [ -n \"$(cle nom_du_tap)\" ] \\\n   && grep -qiF \"hwaddr=$mac\" \"$D/demo/avant.log\" && grep -qE \"ipaddr=$ip([^0-9]|$)\" \"$D/demo/avant.log\" \\\n   && grep -qE \"gw=$gw([^0-9]|$)\" \"$D/demo/avant.log\" && grep -qF \"PING $ip \" \"$D/demo/ping-apres.txt\"; then v=oui; fi\necho \"page_coherente=$v\"\necho \"== ce qui reste\"\nn=$(ip netns list | grep -c '^f2essai')\nfor p in $(pgrep -x firecracker); do\n  tr '\\0' ' ' < /proc/$p/cmdline | grep -q 'f2-essai' && n=$((n + 1))\ndone\necho \"reste=$n\"\nEOF\n)\" < docs/reseau-invariants.md",
+    "commandes": "f2h \"$(cat <<'EOF'\nD=/var/tmp/f2-essai\npage=$(cat)\ncle() { printf '%s\\n' \"$page\" | sed -n \"s/^$1: *//p\" | head -n 1; }\necho \"== demo rejouee\"\nrm -rf \"$D/demo\"\nmkdir -p \"$D/demo\"\ntimeout 240 bash \"$D/demo.sh\" > \"$D/demo/sortie.txt\" 2>&1\ncode=$?\necho \"demo_code=$code\"\nn1=$(grep -o '^compteur=[0-9]*' \"$D/demo/avant.log\" | tail -n 1 | cut -d= -f2)\nn2=$(grep -o '^compteur=[0-9]*' \"$D/demo/apres.log\" | head -n 1 | cut -d= -f2)\necho \"compteur_avant=${n1:-0}\"\necho \"compteur_apres=${n2:-0}\"\np=$(sed -n 's/.* \\([0-9]*\\) received.*/\\1/p' \"$D/demo/ping-apres.txt\" 2>/dev/null | head -n 1)\necho \"ping_apres_recus=${p:-0}\"\nv=non\n[ \"$code\" = 0 ] && [ \"${n1:-0}\" -gt 5 ] && [ \"${n2:-0}\" -ge $((${n1:-0} - 2)) ] && [ \"${n2:-0}\" -le $((${n1:-0} + 60)) ] && [ \"${p:-0}\" -ge 3 ] && v=oui\necho \"demo_ok=$v\"\necho \"== page des invariants\"\nip=$(cle ip_invite); gw=$(cle ip_passerelle); mac=$(cle mac_invite)\nv=non\nif [ -n \"$ip\" ] && [ -n \"$gw\" ] && [ -n \"$mac\" ] && [ -n \"$(cle nom_du_tap)\" ] \\\n   && grep -qiF \"hwaddr=$mac\" \"$D/demo/avant.log\" && grep -qE \"ipaddr=$ip([^0-9]|$)\" \"$D/demo/avant.log\" \\\n   && grep -qE \"gw=$gw([^0-9]|$)\" \"$D/demo/avant.log\" && grep -qF \"PING $ip \" \"$D/demo/ping-apres.txt\"; then v=oui; fi\necho \"page_coherente=$v\"\necho \"== ce qui reste\"\nn=$(ip netns list | grep -c '^f2essai')\nfor p in $(pgrep -x firecracker); do\n  tr '\\0' ' ' < /proc/$p/cmdline | grep -q 'f2-essai' && n=$((n + 1))\n  case \"$(readlink /proc/$p/root)\" in \"$D\"/*) n=$((n + 1)) ;; esac\ndone\necho \"reste=$n\"\nEOF\n)\" < docs/reseau-invariants.md",
     "avant": "`docs/reseau-invariants.md` existe dans ton clone et `/var/tmp/f2-essai/demo.sh` aussi. La preuve lance `demo.sh` elle-même.",
     "attendu": "`demo.sh` se termine sans erreur, le compteur reprend après la restauration et trois pings répondent, la page donne les valeurs que la console de la démo montre, et rien ne reste.",
     "controles": [
@@ -631,12 +800,12 @@
      {
       "libelle": "La page des invariants donne les valeurs que l'invité affiche",
       "motif": "^page_coherente=oui$",
-      "aide": "Les quatre clés doivent être là, et IP, passerelle et MAC doivent apparaître dans la ligne `IP-Config` de `demo/avant.log` et dans l'en-tête de `demo/ping-apres.txt`. Le format exact de la ligne `IP-Config` n'est pas vérifié ici."
+      "aide": "Les quatre clés doivent être là, et IP, passerelle et MAC doivent apparaître dans la ligne `IP-Config` de `demo/avant.log` (`device=eth0, hwaddr=…, ipaddr=…, mask=…, gw=…`) et dans l'en-tête de `demo/ping-apres.txt`."
      },
      {
       "libelle": "Il ne reste ni VM, ni netns de l'essai",
       "absent": "^reste=[1-9]",
-      "aide": "Supprime les netns `f2essai*` (`ip netns delete`) et tue les Firecracker dont la ligne de commande contient `f2-essai`."
+      "aide": "Supprime les netns `f2essai*` (`ip netns delete`) et tue les Firecracker dont la ligne de commande contient `f2-essai` ou dont la racine est sous `/var/tmp/f2-essai`."
      }
     ]
    },
@@ -701,6 +870,15 @@
    "titre": "Jailer",
    "texte": "Le programme de Firecracker qui prépare une cellule pour une VM : il rejoint un netns, construit un chroot, change d'uid puis lance Firecracker. Il doit donc démarrer en root.",
    "lien": "https://github.com/firecracker-microvm/firecracker/blob/4c4355622379786165d92128ee3c452cc8362fd1/docs/jailer.md"
+  },
+  "veth": {
+   "titre": "Paire veth",
+   "texte": "Deux interfaces virtuelles reliées bout à bout : ce qui entre par l'une sort par l'autre. On met un bout dans un netns et l'autre dans le netns de l'hôte, pour relier les deux."
+  },
+  "nft": {
+   "titre": "Table `nft`",
+   "texte": "`nft` pilote le pare-feu du noyau : des tables contiennent des chaînes, attachées à un point du chemin d'un paquet (`input` pour ce qui est livré à l'hôte lui-même). Une chaîne en `policy accept` laisse passer ce qu'aucune règle `drop` ne jette.",
+   "lien": "https://wiki.nftables.org/wiki-nftables/index.php/Quick_reference-nftables_in_10_minutes"
   }
  }
 }

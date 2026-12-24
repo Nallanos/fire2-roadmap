@@ -7,6 +7,7 @@ import { readFileSync, writeFileSync, readdirSync, existsSync, mkdirSync, rmSync
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { spawnSync } from 'node:child_process';
 
 const ICI = dirname(fileURLToPath(import.meta.url));
 const RACINE = process.env.SORTIE || join(ICI, '..');
@@ -140,6 +141,9 @@ export function controler(D) {
     if (p.mesure && bon.mesure === null) faute(t.id, 'la mesure ne se lit pas dans la bonne sortie');
     if (juger('').ok) faute(t.id, 'une sortie vide est acceptée');
     if (juger(p.commandes).ok) faute(t.id, 'coller la commande sans la lancer suffit');
+    const syntaxe = spawnSync('bash', ['-n'], { input: `{ echo x\n${p.commandes.trim()}\n} 2>&1 | tee /dev/null`, encoding: 'utf8' });
+    if (syntaxe.status) faute(t.id, `commande refusée par bash : ${syntaxe.stderr.trim().slice(0, 160)}`);
+    for (const m of JSON.stringify(t).matchAll(/tâches? (\d{1,2}\.\d{1,2})(?![\d.])/g)) if (!vus.has(m[1])) faute(t.id, `renvoi vers la tâche ${m[1]}, qui n'existe pas`);
     if (t.seul) for (const x of [...t.pas, ...t.indices]) if (/\b(PUT|PATCH|POST)\s+[`/]|curl\s|```/.test(x)) faute(t.id, `indice trop proche de la solution : ${x.slice(0, 80)}`);
   }
   return fautes;
