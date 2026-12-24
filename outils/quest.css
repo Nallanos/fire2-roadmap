@@ -144,7 +144,12 @@ textarea::placeholder, input::placeholder { color: #8fb0ab; opacity: 1; }
 .seul-note { background: var(--plan); border-radius: var(--rayon); padding: 11px 14px; }
 .pas, .indices { padding-left: 24px; }
 .pas li + li, .indices li + li { margin-top: 8px; }
+.pas > li + li { margin-top: 16px; }
+.pas ul { margin-top: 6px; padding-left: 16px; list-style: disc; color: var(--doux); }
+.pas ul li + li { margin-top: 5px; }
 .pas li::marker, .indices li::marker { color: var(--doux); font-variant-numeric: tabular-nums; }
+.avant { padding-left: 18px; }
+.avant li + li { margin-top: 5px; }
 .ou { list-style: none; padding: 0; }
 .ou li + li { margin-top: 7px; }
 .prediction { display: grid; gap: 7px; }

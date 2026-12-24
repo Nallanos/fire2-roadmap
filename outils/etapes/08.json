@@ -19,7 +19,7 @@
    "pourquoi": "L'agent vit dans l'image disque : un worker récent peut parler à une VM dont l'agent est ancien, et rien ne le dit avant l'appel (le proto n'a qu'un appel, `Exec`, à la ligne 8). Écrire le contrat d'abord fixe les noms que le worker, l'API et le client reprendront tels quels.",
    "pas": [
     "Dans `proto/agent/v1/agent.proto`, ajoute les messages et les appels : `GetInfo`, `StartProcess`, `ListProcesses`, `SignalProcess` et `ReadLog`. Un processus a un `id` (texte, choisi par le client sinon généré), une `tag`, un `state` (`running` ou `exited`), un `exit_code` et un `signal`. Ne déclare ni flux, ni entrée, ni état `lost` : les tâches en option 8.5, 8.6 et 8.10 les ajoutent avec leurs appels.",
-    "Fixe dans le contrat les choix de la suite : le curseur est un nombre d'octets (`uint64`) et chaque réponse de `ReadLog` rend `next` ; `StartProcess` porte `args`, `env`, `cwd`, `user` et `timeout_s` ; `SignalProcess` signale le groupe sauf si `only_leader` est vrai ; `GetInfo` rend `agent_version`, `api_level` et `capabilities`.",
+    "Fixe dans le contrat les choix de la suite : le curseur est un nombre d'octets (`uint64`) et chaque réponse de `ReadLog` rend `next` ; `StartProcess` porte `args`, `env`, `cwd`, `user`, `timeout_s` (négatif : sans échéance) et `log_max` (octets ; négatif : sans plafond) ; `SignalProcess` signale le groupe sauf si `only_leader` est vrai ; `GetInfo` rend `agent_version`, `api_level` et `capabilities`.",
     "Règles du fichier : jamais de numéro de champ réutilisé, `reserved 1;` dans `ExecStart` (le champ 1 manque déjà), aucun champ obligatoire, et le défaut de chaque champ ajouté garde l'ancien comportement. Écris au-dessus de chaque appel un commentaire : qui l'appelle, et ce qui arrive si le client part.",
     "Lance `make proto` (il installe protoc et les greffons sous `.tools/`, versions épinglées dans le `Makefile`), puis `go build ./...`. Seuls les fichiers de `gen/agent/v1` changent.",
     "Écris d'abord `TestGetInfoAnnouncesTheAPILevel` dans `internal/packages/agent/grpc_server_test.go` avec `newTestClient` : `api_level` vaut au moins 1 et `capabilities` contient `exec`. Vois-le échouer, puis ajoute `GetInfo` dans `grpc_server.go`. Il ne liste que ce qui marche : chaque tâche suivante ajoute son nom (`process.detach`, `process.signal.group`, `process.log`, et plus tard `process.adopt`, `process.stdin`, `process.follow` si tu fais les options)."
@@ -107,11 +107,39 @@
    "but": "`StartProcess` lance la commande dans son propre groupe de processus, sans attendre ses sorties, rend un `id` et un pid ; `ListProcesses` la montre ; un id encore vivant est refusé ; quand elle finit, son code de sortie est gardé.",
    "pourquoi": "Aujourd'hui `cmd.Run()` attend la commande et la copie de ses tubes (`service.go:61`), et `exec.CommandContext` la tue avec le flux (`service.go:45`) : un serveur de dev ne peut pas vivre plus longtemps que l'appel qui l'a lancé.",
    "pas": [
-    "Écris d'abord les quatre tests (noms exacts ci-dessous), vois-les échouer. Chaque `StartProcess` de test donne `cwd` `/` : le défaut `/home/user` n'existe pas sur ta machine et `CheckCwd` refuserait la commande (`start()` de `grpc_server_test.go:98` fait pareil). `TestStartProcessIsListedAndKeepsItsExitCode` : démarre `sh -c 'echo hi; exit 3'` avec l'id `job1`, attends l'état `exited` par `ListProcesses`, vérifie `exit_code` 3 ; un nouveau `StartProcess` avec `job1`, maintenant fini, est accepté et remplace l'ancien (journal compris). `TestStartRefusesAnIdThatIsStillAlive` : `sleep 30` avec l'id `job2`, un second `StartProcess` avec `job2` rend `AlreadyExists` et ne lance rien (le pid de `ListProcesses` ne change pas). `TestStartedProcessOutlivesTheCallerContext` : annule le contexte de l'appel, `sleep 30` vit encore. `TestStartRefusesAnIdThatIsAPath` : `../x`, `a/b`, `.`, `..`, `.x` et un id de 65 caractères sont refusés en `InvalidArgument` ; un id vide est remplacé par un id généré.",
+    {
+     "fais": "Écris d'abord les quatre tests de processus dans le paquet agent, et vois-les échouer.",
+     "points": [
+      "`cwd` : chaque `StartProcess` de test donne `cwd` `/`, car le défaut `/home/user` n'existe pas sur ta machine et `CheckCwd` refuserait la commande (`start()` de `grpc_server_test.go:98` fait pareil).",
+      "`TestStartProcessIsListedAndKeepsItsExitCode` : démarre `sh -c 'echo hi; exit 3'` avec l'id `job1`, attends l'état `exited` par `ListProcesses`, vérifie `exit_code` 3. Un nouveau `StartProcess` avec `job1`, maintenant fini, est accepté et remplace l'ancien, journal compris.",
+      "`TestStartRefusesAnIdThatIsStillAlive` : `sleep 30` avec l'id `job2` ; un second `StartProcess` avec `job2` rend `AlreadyExists` et ne lance rien (le pid de `ListProcesses` ne change pas).",
+      "`TestStartedProcessOutlivesTheCallerContext` : annule le contexte de l'appel ; `sleep 30` vit encore.",
+      "`TestStartRefusesAnIdThatIsAPath` : `../x`, `a/b`, `.`, `..`, `.x` et un id de 65 caractères sont refusés en `InvalidArgument` ; un id vide est remplacé par un id généré."
+     ]
+    },
     "Crée `internal/packages/agent/process.go` : une table des processus (map et mutex) avec id, tag, pid, pgid, état, code, heures. Chaque processus part d'un `exec.Cmd` avec `SysProcAttr{Setpgid: true}` et sans `CommandContext` : le contexte de l'appel ne doit pas le tuer. `cmd.Stdin` reste nil, donc l'entrée est `/dev/null` (piloter l'entrée est l'option 8.6).",
-    "Sortie : ouvre `<dossier d'état>/<id>/out.log` en `O_APPEND` et donne ce même `*os.File` à `cmd.Stdout` et `cmd.Stderr`. `os/exec` ne crée alors ni tube ni goroutine de copie, donc rien n'attend la fermeture d'un tube tenu par un petit-enfant. Le dossier d'état vient de `FIRE2_AGENT_STATE_DIR`, par défaut `/var/lib/fire2/proc`, créé au premier `StartProcess` (pas dans `NewAgentService`, qui n'a pas d'argument : `newTestClient` l'appelle ainsi). Les tests le règlent avec `t.Setenv(\"FIRE2_AGENT_STATE_DIR\", t.TempDir())`. Il est sur le disque, pas dans `/tmp` ni `/run`, qui sont des tmpfs donc de la RAM. stdout et stderr arrivent mélangés dans l'ordre d'écriture : c'est voulu, les outils d'agent veulent un flux fusionné.",
+    {
+     "fais": "Envoie la sortie dans `<dossier d'état>/<id>/out.log`, ouvert en `O_APPEND`, et donne ce même `*os.File` à `cmd.Stdout` et `cmd.Stderr`.",
+     "points": [
+      "Pas de tube : `os/exec` ne crée alors ni tube ni goroutine de copie, donc rien n'attend la fermeture d'un tube tenu par un petit-enfant.",
+      "Dossier d'état : il vient de `FIRE2_AGENT_STATE_DIR`, par défaut `/var/lib/fire2/proc`, et il est créé au premier `StartProcess`, pas dans `NewAgentService`, qui n'a pas d'argument (`newTestClient` l'appelle ainsi).",
+      "Tests : ils règlent le dossier avec `t.Setenv(\"FIRE2_AGENT_STATE_DIR\", t.TempDir())`.",
+      "Disque : le dossier est sur le disque, pas dans `/tmp` ni `/run`, qui sont des tmpfs donc de la RAM.",
+      "Flux fusionné : stdout et stderr arrivent mélangés dans l'ordre d'écriture. C'est voulu, les outils d'agent veulent un flux fusionné."
+     ]
+    },
     "Une goroutine par processus appelle `cmd.Wait()`, puis note l'état, le code (`ProcessState.ExitCode()`, et le signal si le processus est mort tué) et l'heure. Lis le code dans `ProcessState`, pas dans l'erreur de `Wait`. Le code est gardé dès le retour de `Wait`, mais l'état reste `running` tant qu'un membre du groupe vit : 8.3 pose `exited` à ce moment-là. Jusque-là, avec un seul processus sans enfant, ça revient au même.",
-    "`StartProcess` reprend les contrôles de l'exec (`CheckInputCommandContext`, `cwd` par défaut `/home/user`), génère un id (`p-` et 8 caractères aléatoires) si le client n'en donne pas, n'accepte qu'un id de la forme `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` (l'id devient un nom de dossier sous le dossier d'état : `.` et `..` ne contiennent aucun `/` et passeraient un contrôle fait sur le séparateur), refuse un id encore vivant (`AlreadyExists`, le client qui a perdu la réponse retrouve son processus par `ListProcesses`) et remplace un id fini. Branche `ListProcesses`, ajoute `process.detach` à `GetInfo`, puis lance tout le paquet : les tests `TestGRPCExec*` doivent rester verts."
+    {
+     "fais": "Écris `StartProcess` : mêmes contrôles que l'exec, id validé, puis branche `ListProcesses` et ajoute `process.detach` à `GetInfo`.",
+     "points": [
+      "Contrôles : reprends `CheckInputCommandContext` et le `cwd` par défaut `/home/user`.",
+      "Id absent : génère `p-` suivi de 8 caractères aléatoires.",
+      "Id donné : il doit suivre `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`, parce qu'il devient un nom de dossier sous le dossier d'état (`.` et `..` ne contiennent aucun `/` et passeraient un contrôle fait sur le séparateur).",
+      "Id encore vivant : refuse avec `AlreadyExists` ; le client qui a perdu la réponse retrouve son processus par `ListProcesses`.",
+      "Id fini : il est remplacé.",
+      "Fin : lance tout le paquet ; les tests `TestGRPCExec*` doivent rester verts."
+     ]
+    }
    ],
    "ou": [
     {
@@ -203,10 +231,44 @@
    "but": "`SignalProcess` envoie TERM, KILL, INT ou HUP au groupe du processus, et `timeout_s` tue le groupe à l'échéance. Après un kill, plus aucun membre du groupe ne vit.",
    "pourquoi": "Aujourd'hui l'annulation ne vise que le processus direct : `npm run dev` lancé par `sh` laisse `node` vivant (aucun `Setpgid` dans `cmd/agent` ni dans `internal/packages/agent`). Un kill qui laisse `node` vivant garde le port 3000 occupé : le serveur relancé échoue.",
    "pas": [
-    "Écris d'abord, avec un helper `groupMembers(pgid)` qui lit `/proc/*/stat`, `TestSignalKillsTheWholeGroup` : démarre `sh -c 'sleep 300 & sleep 300 & wait'`, vérifie 3 membres, envoie TERM au groupe, vérifie 0 membre en moins de 2 secondes, et journalise le résultat que le test a calculé : `t.Logf(\"marqueur membres=%d survivants=%d\", avant, apres)`. Vois-le échouer sans le code. Chaque test borne son attente (2 s au plus) et échoue au lieu d'attendre.",
-    "Ajoute `TestSignalLeaderOnlyLeavesTheChildren` (`only_leader` : les deux `sleep` restent, nettoie-les en fin de test), `TestSignalReachesTheGroupAfterTheLeaderEnded` (`sh -c 'sleep 300 & echo go'` : le chef est fini, le groupe vit encore, un signal le tue ; un second signal quand le groupe est vide rend `FailedPrecondition`) `TestProcessTimeoutKillsTheGroup` (`timeout_s` 1), `TestGroupBecomesExitedWhenLastChildDies` (`sh -c 'sleep 300 & echo go'` : le chef finit, le `sleep` est tué de l'extérieur, `ListProcesses` rend `exited` en moins de 2 s sans qu'aucun signal soit envoyé par l'agent) et `TestTimeoutDoesNotFireAfterExit` (`timeout_s` 2, le processus finit en 0,3 s : trois secondes plus tard, la minuterie n'a envoyé aucun signal ; fais passer l'envoi par une variable du paquet que le test remplace pour compter).",
-    "Implémente `SignalProcess` : seulement `TERM`, `KILL`, `INT`, `HUP` (autre chose : `InvalidArgument`), un seul appel `unix.Kill(-pgid, sig)`, et `ESRCH` (le groupe n'existe plus) devient `FailedPrecondition`. Une vérification par `/proc` juste avant l'appel ne ferme pas la course : le pgid d'un groupe vide peut être réutilisé entre elle et l'appel. Tant qu'un membre vit, le pgid ne peut pas être réutilisé : tu peux donc signaler un groupe dont le chef est fini. Un pgid ne reste sûr que tant que l'entrée est `running` : refuse tout signal (`FailedPrecondition`) dès qu'elle est `exited`, et pose `exited` dès que le groupe est vide. Quand le chef est ramassé, scanne `/proc` ; s'il reste des membres (`sh -c 'serveur & echo ok'`), un guetteur relance ce scan toutes les 500 ms à 1 s (même boucle que l'adoption de 8.5) tant que l'état est `running`, et pose `exited` quand le dernier membre meurt : sans lui, `ReadLog` ne dit jamais « fini » et le 33e processus de 8.12 est refusé à cause d'un mort.",
-    "`timeout_s` : un `time.AfterFunc` qui envoie TERM au groupe, puis KILL deux secondes plus tard s'il reste des membres. `0` veut dire le défaut de l'agent (3600 s, à poser en constante), avec un maximum de 86400. Annule la minuterie dès que le groupe est vide : une minuterie laissée armée enverrait `kill(-pgid)` une heure plus tard à un numéro peut-être réattribué (la table de pids du noyau est petite, 32768 par défaut).",
+    {
+     "fais": "Écris `TestSignalKillsTheWholeGroup`, avec un helper `groupMembers(pgid)` qui lit `/proc/*/stat`, et vois-le échouer sans le code.",
+     "points": [
+      "Scénario : démarre `sh -c 'sleep 300 & sleep 300 & wait'`, vérifie 3 membres, envoie TERM au groupe, vérifie 0 membre en moins de 2 secondes.",
+      "Marqueur : journalise le résultat calculé par le test, `t.Logf(\"marqueur membres=%d survivants=%d\", avant, apres)`.",
+      "Attente : chaque test borne son attente et échoue au lieu d'attendre, 2 s au plus, sauf `TestTimeoutDoesNotFireAfterExit`, qui attend 3 s exprès."
+     ]
+    },
+    {
+     "fais": "Écris avant le code les cinq autres tests de signaux.",
+     "points": [
+      "`TestSignalLeaderOnlyLeavesTheChildren` : avec `only_leader`, les deux `sleep` restent ; nettoie-les en fin de test.",
+      "`TestSignalReachesTheGroupAfterTheLeaderEnded` : `sh -c 'sleep 300 & echo go'` ; le chef est fini, le groupe vit encore et un signal le tue. Un second signal, quand le groupe est vide, rend `FailedPrecondition`.",
+      "`TestProcessTimeoutKillsTheGroup` : `timeout_s` à 1.",
+      "`TestGroupBecomesExitedWhenLastChildDies` : `sh -c 'sleep 300 & echo go'` ; le chef finit, le `sleep` est tué de l'extérieur, et `ListProcesses` rend `exited` en moins de 2 s sans qu'aucun signal soit envoyé par l'agent.",
+      "`TestTimeoutDoesNotFireAfterExit` : `timeout_s` 2, le processus finit en 0,3 s ; trois secondes plus tard, la minuterie n'a envoyé aucun signal. Fais passer l'envoi par une variable du paquet que le test remplace pour compter."
+     ]
+    },
+    {
+     "fais": "Implémente `SignalProcess` et la pose de l'état `exited`, dans le même changement.",
+     "points": [
+      "Signaux : seulement `TERM`, `KILL`, `INT`, `HUP` ; autre chose donne `InvalidArgument`.",
+      "Appel : un seul `unix.Kill(-pgid, sig)` ; `ESRCH` (le groupe n'existe plus) devient `FailedPrecondition`.",
+      "Course sur le pgid : une vérification par `/proc` juste avant l'appel ne l'évite pas, car le pgid d'un groupe vide peut être réutilisé entre les deux. Tant qu'un membre vit, il ne peut pas l'être : tu peux donc signaler un groupe dont le chef est fini.",
+      "Entrée `running` : un pgid n'est sûr que tant que l'entrée est `running`. Refuse tout signal (`FailedPrecondition`) dès qu'elle est `exited`, et pose `exited` dès que le groupe est vide.",
+      "Fenêtre acceptée : il reste 0,5 à 1 s avant le scan du guetteur. Elle ne devient dangereuse que si la table de pids fait un tour complet dans ce délai : risque accepté.",
+      "Chef ramassé (`Wait` a rendu) : scanne `/proc`. S'il reste des membres (`sh -c 'serveur & echo ok'`), un guetteur relance ce scan toutes les 500 ms à 1 s (même boucle que l'adoption de 8.5) tant que l'état est `running`.",
+      "Guetteur : il pose `exited` quand le dernier membre meurt. Sans lui, `ReadLog` ne dit jamais « fini » et le 33e processus de 8.12 est refusé à cause d'un mort."
+     ]
+    },
+    {
+     "fais": "Pose `timeout_s` avec un `time.AfterFunc` qui envoie TERM au groupe, puis KILL deux secondes plus tard s'il reste des membres.",
+     "points": [
+      "Défaut : `0` veut dire le défaut de l'agent, 3600 s à poser en constante ; le maximum est 86400.",
+      "Sans échéance : une valeur négative ne pose aucune minuterie. C'est ce qu'il faut à un serveur de dev, car l'échéance de la sandbox reste la seule borne.",
+      "Annulation : annule la minuterie dès que le groupe est vide. Une minuterie laissée armée enverrait `kill(-pgid)` une heure plus tard à un numéro peut-être réattribué (la table de pids du noyau est petite, 32768 par défaut)."
+     ]
+    },
     "Les exits distinguent le code et le signal : un processus tué rend `signal: TERM` et pas un code inventé. Écris dans le commentaire du proto la limite connue : un enfant qui appelle `setsid` sort du groupe. Ajoute `process.signal.group` à `GetInfo`."
    ],
    "ou": [
@@ -300,11 +362,45 @@
    "but": "`ReadLog` rend la suite du journal à partir d'un curseur, attend jusqu'à `wait_ms` quand il n'y a rien, et dit quand le journal est plein. Relire depuis un ancien curseur redonne les mêmes octets.",
    "pourquoi": "Aujourd'hui le worker accumule toute la sortie en mémoire (`res.Stdout = append(...)`, `client.go:397`) : la recherche a mesuré 60 Mio en 5 s avec `yes`. Un journal borné sur le disque de la VM, avec un curseur, rend la lecture reprenable et sans doublon.",
    "pas": [
-    "Écris d'abord le scénario du contrat, `TestLogCursorReplaysWithoutDuplicates` : démarre `sh -c 'echo one; sleep 1; echo two'`, lis avec `wait_ms` 5000 (tu reçois `one`), coupe (nouvel appel, nouveau contexte), relis depuis le dernier `next` : tu reçois `two`. `ReadLog` rend la main dès que `two` est écrit, et le passage à `exited` vient d'un `cmd.Wait` séparé : relis donc depuis le dernier `next` jusqu'à l'état `exited` (la lecture vide qui suit rend l'état et le code 0). Les morceaux mis bout à bout font `one\\ntwo\\n` exactement une fois, et relire depuis 0 après la fin redonne tout. Le test journalise ce qu'il a compté : `t.Logf(\"marqueur octets=%d doublons=%d trous=%d\", ...)`.",
-    "`ReadLog` lit `out.log` depuis `cursor`, au plus `max_bytes` (défaut 64 Kio, maximum 1 Mio), et rend `next = cursor + len(data)`. Sans donnée et processus vivant, il attend : relis la taille du fichier toutes les 50 ms jusqu'à `wait_ms` (maximum 25 s : un proxy ou un client coupe souvent une requête muette vers 30 s ; chiffre de la recherche, non mesuré). Pas de boucle sans pause, et le contexte de l'appel arrête l'attente. Écris `TestReadLogWaitsForNewOutput` : la lecture rend la main dès que la donnée arrive, bien avant `wait_ms`.",
+    {
+     "fais": "Écris d'abord le scénario du contrat, `TestLogCursorReplaysWithoutDuplicates`, et vois-le échouer.",
+     "points": [
+      "Scénario : démarre `sh -c 'echo one; sleep 1; echo two'`, lis avec `wait_ms` 5000 (tu reçois `one`), coupe (nouvel appel, nouveau contexte), relis depuis le dernier `next` : tu reçois `two`.",
+      "Fin : `ReadLog` rend la main dès que `two` est écrit, et le passage à `exited` vient d'un `cmd.Wait` séparé. Relis donc depuis le dernier `next` jusqu'à l'état `exited` (la lecture vide qui suit rend l'état et le code 0).",
+      "Contrôle : les morceaux mis bout à bout font `one\\ntwo\\n` exactement une fois, et relire depuis 0 après la fin redonne tout.",
+      "Marqueur : le test journalise ce qu'il a compté, `t.Logf(\"marqueur octets=%d doublons=%d trous=%d\", ...)`."
+     ]
+    },
+    {
+     "fais": "Implémente `ReadLog` : il lit `out.log` depuis `cursor` et rend `next = cursor + len(data)`.",
+     "points": [
+      "Taille : au plus `max_bytes`, défaut 64 Kio, maximum 1 Mio.",
+      "Attente : sans donnée et processus vivant, relis la taille du fichier toutes les 50 ms jusqu'à `wait_ms`. Pas de boucle sans pause ; le contexte de l'appel arrête l'attente.",
+      "`wait_ms` : maximum 25 s, car un proxy ou un client coupe souvent une requête muette vers 30 s (chiffre de la recherche, non mesuré).",
+      "Test : écris `TestReadLogWaitsForNewOutput` ; la lecture rend la main dès que la donnée arrive, bien avant `wait_ms`."
+     ]
+    },
     "Processus fini et curseur au bout du fichier : réponse vide avec l'état, le code et le signal. Curseur au-delà de la taille : `OutOfRange`.",
-    "Plafond : `FIRE2_AGENT_LOG_MAX` (défaut 16 Mio). N'utilise pas `RLIMIT_FSIZE` : il plafonnerait tous les fichiers de la commande et de ses enfants, et un `git clone`, un build ou une base SQLite de plus de 16 Mio échoueraient en `EFBIG`. L'agent surveille à la place la taille de `out.log` toutes les 100 ms. Au plafond, il envoie TERM au groupe puis KILL deux secondes plus tard (le chemin de `timeout_s`, tâche 8.3), et `ReadLog` met `truncated` à vrai tant que la taille du fichier a atteint le plafond. La tête du journal reste lisible. Le plafond est approximatif : la commande peut dépasser entre deux mesures. Écris `TestLogIsCappedAndTheReaderIsTold` (plafond 1 Mio, la commande est `yes` : elle est tuée, `truncated` est vrai, le fichier cesse de grandir) et `TestBigFilesOutsideTheJournalAreNotCapped` (même plafond, la commande écrit 8 Mio dans un autre fichier et finit avec le code 0).",
-    "Ajoute `process.log` à `GetInfo`. Dans le commentaire du proto de `ReadLog`, écris ce que l'agent perd quand l'init le relance : sa table des processus (`ListProcesses` rend une liste vide, `ReadLog` rend `NotFound`), le délai `timeout_s` et la surveillance du plafond, alors que les processus vivent encore et que leurs journaux restent sur le disque (l'option 8.5 les retrouve). Non vérifié ici : la taille du disque de ta VM. Les 64 derniers journaux terminés (la borne sur leur nombre vient en 8.12, `FIRE2_AGENT_MAX_FINISHED`) à 16 Mio font 1 Gio au pire : baisse `FIRE2_AGENT_LOG_MAX` si le disque est plus petit."
+    {
+     "fais": "Plafonne le journal avec `log_max` et une surveillance de la taille de `out.log`, puis écris les deux tests de plafond.",
+     "points": [
+      "Valeurs : `log_max` est en octets, par processus. 0 veut dire `FIRE2_AGENT_LOG_MAX` (défaut 16 Mio) ; une valeur négative veut dire sans plafond, et la surveillance n'est pas armée.",
+      "Pas de `RLIMIT_FSIZE` : il plafonnerait tous les fichiers de la commande et de ses enfants, et un `git clone`, un build ou une base SQLite de plus de 16 Mio échoueraient en `EFBIG`.",
+      "Surveillance : l'agent regarde la taille de `out.log` toutes les 100 ms. Au plafond, il envoie TERM au groupe puis KILL deux secondes plus tard (le chemin de `timeout_s`, tâche 8.3).",
+      "Lecteur : `ReadLog` met `truncated` à vrai dès que la taille du fichier a atteint le plafond. La tête du journal reste lisible.",
+      "Précision : le plafond est approximatif, la commande peut dépasser entre deux mesures.",
+      "`TestLogIsCappedAndTheReaderIsTold` : plafond 1 Mio, la commande est `yes`. Elle est tuée, `truncated` est vrai, le fichier cesse de grandir.",
+      "`TestBigFilesOutsideTheJournalAreNotCapped` : même plafond ; la commande écrit 8 Mio dans un autre fichier et finit avec le code 0."
+     ]
+    },
+    {
+     "fais": "Ajoute `process.log` à `GetInfo`, puis écris dans le commentaire du proto de `ReadLog` ce que l'agent perd quand l'init le relance.",
+     "points": [
+      "Perdu : sa table des processus (`ListProcesses` rend une liste vide, `ReadLog` rend `NotFound`), le délai `timeout_s` et la surveillance du plafond.",
+      "Conservé : les processus vivent encore et leurs journaux restent sur le disque ; l'option 8.5 les retrouve.",
+      "Disque : non vérifié ici, la taille du disque de ta VM. Les 64 derniers journaux terminés (la borne vient en 8.12, `FIRE2_AGENT_MAX_FINISHED`) à 16 Mio font 1 Gio au pire : baisse `FIRE2_AGENT_LOG_MAX` si le disque est plus petit."
+     ]
+    }
    ],
    "ou": [
     {
@@ -403,7 +499,15 @@
    "but": "Quand l'agent redémarre, il relit ses fichiers d'état : un processus encore vivant reste `running` et lisible, un processus mort pendant l'absence passe `lost` avec un code inconnu. Utile dès que l'agent peut redémarrer en cours de travail (l'init le relance une seconde après sa mort) : sans cette tâche, ses processus vivent encore mais il ne les connaît plus.",
    "pourquoi": "L'init relance l'agent une seconde après sa mort (`restartDelay`, `init.go:24`) et ses commandes deviennent des orphelins adoptés par le PID 1, qui ramasse leur statut sans le garder (`reap`, `init_linux.go:174`). Sans mémoire sur disque, l'agent redémarré ne connaît plus aucun de ses processus.",
    "pas": [
-    "Écris d'abord `TestProcessesSurviveAnAgentRestart` : un service A sur un dossier d'état temporaire lance `sleep 300` ; un hook de test `abandon()` coupe les goroutines d'attente de A sans toucher au processus (la mort de l'agent), et interdit à A d'écrire `exit.json` : dans la vraie vie l'init jette le statut de l'orphelin ; un service B sur le même dossier liste le processus `running` avec le même pid, et `ReadLog` marche.",
+    {
+     "fais": "Écris d'abord `TestProcessesSurviveAnAgentRestart` : un service A lance `sleep 300`, puis un service B, sur le même dossier d'état, le retrouve.",
+     "points": [
+      "Service A : il travaille sur un dossier d'état temporaire.",
+      "Hook `abandon()` : il coupe les goroutines d'attente de A sans toucher au processus (la mort de l'agent).",
+      "Pas d'`exit.json` : le hook interdit à A de l'écrire, car dans la vraie vie l'init jette le statut de l'orphelin.",
+      "Service B : il liste le processus `running` avec le même pid, et `ReadLog` marche."
+     ]
+    },
     "Ajoute au proto l'état `lost` et le champ `exit_known` (faux pour `lost`), puis `make proto`. À chaque démarrage de processus, écris `<id>/meta.json` de façon atomique (fichier temporaire puis `rename`) : id, tag, args, pid, pgid, `start_ticks` (champ 22 de `/proc/<pid>/stat`) et heure. À la fin, écris `exit.json` (code, signal) de la même façon.",
     "Au démarrage, `NewAgentService` scanne le dossier. Avec `exit.json` : `exited`. Sans `exit.json` : si `/proc/<pid>` existe avec les mêmes `start_ticks` et n'est pas un zombie, `running`, surveillé toutes les 500 ms ; sinon `lost` et `exit_known` faux. `TestAdoptionRefusesAReusedPID` met dans `meta.json` le pid d'un processus vivant avec de faux `start_ticks` : l'état doit être `lost`.",
     "`TestProcessIsLostWhenItDiesWhileTheAgentIsDown` : B adopte un processus qu'on tue ensuite : B ne peut pas faire `Wait` (ce n'est pas son enfant), il voit la mort par `/proc` et rend `lost`, jamais un code inventé.",
@@ -571,7 +675,16 @@
     "Dans `proto/worker/v1/worker.proto`, ajoute les quatre appels. Chaque requête porte `sandbox_id` ; les champs reprennent ceux du proto de l'agent (même nom, même sens, `cursor` et `next` en octets ; `lost` et `exit_known` de 8.5 y compris). Lance `make proto`.",
     "Dans `internal/packages/runtime/client.go`, sors l'ouverture de connexion de `Exec` dans une fonction commune (une connexion neuve par appel, comme aujourd'hui) et ajoute les quatre méthodes. `execTimeout` ne les concerne pas : la durée vient du contexte de l'appelant et, pour `ReadLog`, de `wait_ms`.",
     "Avant chaque appel `process.*`, appelle `GetInfo` de l'agent (mets le résultat en cache par client) : sans la capacité, rends `FailedPrecondition` avec un texte du genre `sandbox agent api_level 1 has no process.detach: rebuild the rootfs`, sans lancer rien. Test d'acceptation : `TestProcessCallsRefuseAnAgentWithoutTheCapability` avec un faux agent qui ne l'annonce pas, réponse en moins de 100 ms.",
-    "Fais cette couche d'une traite : si tu t'arrêtes entre l'interface et `FakeVMs`, `go vet -tags integration ./test/divergence/` ne compile plus. Ajoute les quatre verbes à `vm` (`vm.go`), au `Manager` (comme `Exec`, `manager.go:266`), à `WorkerService` (`worker/sandbox.go:58`, la couche que le serveur gRPC du worker appelle par `s.service`), à l'interface `SandboxManager` du worker et au faux `FakeVMs` de `test/divergence/fakevms.go`, sinon le banc de divergence ne compile plus. Les faux de test qui implémentent ces interfaces à la main reçoivent aussi les verbes : `sandboxManagerStub` de `worker/monitoring_test.go`, les faux de `worker/grpc_client_test.go` et ceux de `sandboxmgr/manager_test.go` (le compilateur les liste). Dans `worker/grpc_client.go`, chaque méthode commence par `checkSandboxID`, et une fonction `processError` garde les codes `InvalidArgument`, `NotFound`, `AlreadyExists`, `FailedPrecondition` et `ResourceExhausted` avec le message de l'agent, tout le reste devient `Internal` sans détail.",
+    {
+     "fais": "Ajoute les quatre verbes à toute la pile d'une traite, de `vm` jusqu'à `FakeVMs`, puis à `grpc_client.go`.",
+     "points": [
+      "Une traite : si tu t'arrêtes entre l'interface et `FakeVMs`, `go vet -tags integration ./test/divergence/` ne compile plus.",
+      "Couches : `vm` (`vm.go`), `Manager` (comme `Exec`, `manager.go:266`), `WorkerService` (`worker/sandbox.go:58`, la couche que le serveur gRPC du worker appelle par `s.service`), l'interface `SandboxManager` du worker et `FakeVMs` (`test/divergence/fakevms.go`).",
+      "Faux écrits à la main : `sandboxManagerStub` de `worker/monitoring_test.go`, ceux de `worker/grpc_client_test.go` et ceux de `sandboxmgr/manager_test.go` reçoivent aussi les verbes ; le compilateur les liste.",
+      "`grpc_client.go` : chaque méthode commence par `checkSandboxID`.",
+      "`processError` : cette fonction garde les codes `InvalidArgument`, `NotFound`, `AlreadyExists`, `FailedPrecondition` et `ResourceExhausted` avec le message de l'agent. Tout le reste devient `Internal` sans détail."
+     ]
+    },
     "Tests : `TestProcessCallsReachTheAgent` (runtime, avec le faux Firecracker et le vrai agent de `exec_test.go` : démarrer, lire par curseur, tuer ; ce vrai agent crée son dossier d'état au premier `StartProcess`, donc `t.Setenv(\"FIRE2_AGENT_STATE_DIR\", t.TempDir())` en tête de chaque test de runtime qui lance un processus), `TestWorkerProcessCallsCheckTheSandboxID` (la liste `notSandboxIDs` du fichier de test du worker passe sur chaque appel) et `TestWorkerProcessErrorsKeepOnlyKnownCodes`. Vérifie que `go vet -tags integration ./test/divergence/` compile."
    ],
    "ou": [
@@ -680,10 +793,48 @@
    "pourquoi": "L'unique route d'exec (`http.go:58`) rend une réponse JSON à la fin de la commande et tue la commande quand le client part (`http.go:580`). Sans routes de processus, aucun client HTTP ni outil MCP ne peut lancer un serveur de dev.",
    "pas": [
     "Sors du handler `exec` (`http.go:510`) la partie commune : lire l'utilisateur, trouver la sandbox, vérifier qu'il est à lui et `running`, ouvrir le client du worker. Les routes de processus la réutilisent, et `exec` garde exactement son comportement.",
-    "Ajoute les quatre routes. Dans l'URL, `{pid}` est l'`id` du processus rendu à la création, jamais le pid Linux (il est réutilisé). Le corps de `POST .../processes` reprend `command`, `env` et `cwd` de `execRequest` (`http.go:72`) et ajoute `id`, `tag` et `timeout_s` (puis `user` en 8.12, `open_stdin` en 8.9). `POST .../processes` rend `201` avec `{id, pid, tag, state}` ; un id invalide : `400` ; un id encore vivant : `409`. `GET .../processes` rend `{\"processes\":[{id,pid,tag,state}]}`. `state` peut valoir `lost` (8.5) : `logs` et `processes` écrivent alors aussi `exit_known`, même à `false`. `POST .../signal` prend `{\"signal\":\"TERM\",\"only_leader\":false}` et rend `204`. `GET .../logs` prend `cursor`, `wait_ms` (maximum 25000) et `max_bytes`, et rend `{data, next, state, exit_code, signal, truncated}` ; `exit_code` est toujours présent une fois le processus fini, même à 0 (pas d'`omitempty` sur un entier : un pointeur ou un champ toujours écrit).",
-    "`data` est du texte UTF-8, `next` reste un nombre d'octets : coupe `data` sur une frontière de caractère : retiens pour la lecture suivante seulement une séquence incomplète de 1 à 3 octets en fin de lecture (`utf8.FullRune`), sauf si le processus est fini. Un octet invalide au milieu ne se retient pas : il passe (`encoding/json` en fait U+FFFD) et `next` compte les octets du journal consommés, pas ceux écrits dans le JSON. Rends toujours au moins un caractère entier, même si `max_bytes` est plus petit : sinon `data` reste vide, `next` ne bouge pas et le client ne progresse plus. Écris `TestProcessLogsRouteCutsOnACharacterBoundary`, avec un `é` coupé en deux et un octet `0xFF` au milieu du journal : le curseur doit le dépasser.",
-    "Traduis les codes du worker : inconnu `404`, id déjà vivant `409`, capacité absente `409` avec le message d'action, trop de processus `429`. Une sandbox d'un autre utilisateur donne `404`, comme `exec` : `TestProcessRoutesRefuseAnotherUsersSandbox`. Ajoute à `internal/testutil/fakeworker.go` une fonction de faux par appel (`StartProcessFunc`, etc., sur le modèle d'`ExecFunc`, `Unimplemented` si nil) : les deux tests s'en servent. Rien de secret dans la query string (le journal de chi l'écrit en entier).",
-    "Reconstruis l'image : `make rootfs ROOTFS_BASE=<ton ext4 de base>` (`Makefile:126`). Refaire le fichier ne change pas les VM : elles démarrent sur le volume de base du pool dm-thin, que seul `fire2-thinpool-import-base` remplace (tâche Ansible `Import rootfs.ext4`). Copie `dist/rootfs.ext4` sur le worker d'essai à `<fire2_install_dir>/firecracker/images/rootfs.ext4` (par Ansible, change aussi `firecracker_rootfs_sha256` : sans somme neuve, `get_url` ne retélécharge pas un fichier déjà présent), puis lance `f2h '/usr/local/sbin/fire2-thinpool-import-base'` : il doit afficher `imported` (`unchanged` veut dire que l'image est la même qu'avant). Relance le worker et l'orchestrateur d'essai (le worker lit son répertoire d'images dans `FIRECRACKER_IMAGE_DIR`, par défaut `<fire2_install_dir>/firecracker/images` par Ansible ; `FC_IMAGE_DIR` ne sert qu'au test de fumée du Makefile), puis crée une nouvelle sandbox : celles déjà créées gardent l'ancien agent. Non vérifié ici : ta commande exacte de déploiement. La preuve commence par vérifier que l'agent de la VM est le nouveau, puis contient une vérification de non-régression : l'ancien `exec` marche comme avant."
+    {
+     "fais": "Ajoute les quatre routes ; `{pid}` dans l'URL est l'`id` du processus rendu à la création.",
+     "points": [
+      "Pid : n'utilise jamais le pid Linux dans l'URL, il est réutilisé.",
+      "`POST .../processes` : le corps reprend `command`, `env` et `cwd` de `execRequest` (`http.go:72`) et ajoute `id`, `tag`, `timeout_s` et `log_max` (puis `user` en 8.12, `open_stdin` en 8.9). Réponse `201` avec `{id, pid, tag, state}` ; id invalide : `400` ; id encore vivant : `409`.",
+      "`GET .../processes` : rend `{\"processes\":[{id,pid,tag,state}]}`.",
+      "État `lost` : `state` peut valoir `lost` (8.5) ; `logs` et `processes` écrivent alors aussi `exit_known`, même à `false`.",
+      "`POST .../signal` : prend `{\"signal\":\"TERM\",\"only_leader\":false}` et rend `204`.",
+      "`GET .../logs` : prend `cursor`, `wait_ms` (maximum 25000) et `max_bytes`, et rend `{data, next, state, exit_code, signal, truncated}`.",
+      "`exit_code` : toujours présent une fois le processus fini, même à 0. Pas d'`omitempty` sur un entier : utilise un pointeur ou un champ toujours écrit."
+     ]
+    },
+    {
+     "fais": "Coupe `data` sur une frontière de caractère UTF-8 pendant que `next` reste un nombre d'octets, puis écris `TestProcessLogsRouteCutsOnACharacterBoundary`.",
+     "points": [
+      "Séquence incomplète : retiens pour la lecture suivante seulement une séquence incomplète de 1 à 3 octets en fin de lecture (`utf8.FullRune`), sauf si le processus est fini.",
+      "Octet invalide au milieu : ne le retiens pas, il passe (`encoding/json` en fait U+FFFD). `next` compte les octets du journal consommés, pas ceux écrits dans le JSON.",
+      "Progrès : rends toujours au moins un caractère entier, même si `max_bytes` est plus petit. Sinon `data` reste vide, `next` ne bouge pas et le client ne progresse plus.",
+      "Test : un `é` coupé en deux et un octet `0xFF` au milieu du journal ; le curseur doit le dépasser."
+     ]
+    },
+    {
+     "fais": "Traduis les codes du worker en statuts HTTP et ajoute au faux worker une fonction par appel.",
+     "points": [
+      "Codes : inconnu `404` ; id déjà vivant `409` ; capacité absente `409` avec le message d'action ; trop de processus `429`.",
+      "Autre utilisateur : la sandbox d'un autre utilisateur donne `404`, comme `exec` ; écris `TestProcessRoutesRefuseAnotherUsersSandbox`.",
+      "Faux worker : dans `internal/testutil/fakeworker.go`, une fonction par appel (`StartProcessFunc`, etc., sur le modèle d'`ExecFunc`, `Unimplemented` si nil). Les deux tests de la tâche s'en servent.",
+      "Query string : rien de secret dedans, le journal de chi l'écrit en entier."
+     ]
+    },
+    {
+     "fais": "Reconstruis l'image avec `make rootfs ROOTFS_BASE=<ton ext4 de base>` (`Makefile:126`), importe-la dans le pool, relance les services d'essai et crée une nouvelle sandbox.",
+     "points": [
+      "Pool : refaire le fichier ne change pas les VM. Elles démarrent sur le volume de base du pool dm-thin, que seul `fire2-thinpool-import-base` remplace (tâche Ansible `Import rootfs.ext4`).",
+      "Copie : copie `dist/rootfs.ext4` sur le worker d'essai à `<fire2_install_dir>/firecracker/images/rootfs.ext4`, par Ansible. Change aussi `firecracker_rootfs_sha256` : sans somme neuve, `get_url` ne retélécharge pas un fichier déjà présent.",
+      "Import : lance `f2h '/usr/local/sbin/fire2-thinpool-import-base'` ; il doit afficher `imported` (`unchanged` veut dire que l'image est la même qu'avant).",
+      "Relance : relance le worker et l'orchestrateur d'essai. Le worker lit son répertoire d'images dans `FIRECRACKER_IMAGE_DIR`, par défaut `<fire2_install_dir>/firecracker/images` par Ansible ; `FC_IMAGE_DIR` ne sert qu'au test de fumée du Makefile.",
+      "Nouvelle sandbox : crée-en une, car celles déjà créées gardent l'ancien agent.",
+      "Non vérifié ici : ta commande exacte de déploiement.",
+      "Preuve : elle vérifie d'abord que l'agent de la VM est le nouveau, puis que l'ancien `exec` marche comme avant."
+     ]
+    }
    ],
    "ou": [
     {
@@ -725,7 +876,7 @@
    "preuve": {
     "avant": "Orchestrateur et worker d'essai à jour avec les tâches jusqu'à 8.7, image reconstruite et importée dans le pool comme au pas 5 ci-dessus, `API_HOST` (hôte:port, sans schéma) et `FIRE2_HOTE` posés, `FIRE2_TOKEN` exporté si tu n'as pas `.sandbox/token-local`, puis `source ../fire2-roadmap/outils/f2.sh`.",
     "commandes": "id=$(f2 new)\ns() { f2 api POST /api/sandboxes/$id/processes \"$1\" | sed '$d' | jq -r .id; }\nn=$(f2 run $id 'grep -c process.detach /usr/local/bin/fire2-agent' | head -1)\necho \"agent_a_jour=$([ \"${n:-0}\" -ge 1 ] 2>/dev/null && echo oui || echo non)\"\necho \"== lancer\"\nrep=$(f2 api POST /api/sandboxes/$id/processes '{\"command\":[\"sh\",\"-c\",\"echo un; sleep 3; echo deux\"],\"tag\":\"essai\"}')\necho \"$rep\" | tail -1\np=$(echo \"$rep\" | sed '$d' | jq -r .id)\necho \"== première lecture\"\na=$(f2 api GET \"/api/sandboxes/$id/processes/$p/logs?cursor=0&wait_ms=2000\")\necho \"$a\" | sed '$d' | jq -c '{data,next,state}'\nc=$(echo \"$a\" | sed '$d' | jq -r .next)\necho \"== suite depuis le curseur, processus fini\"\nsleep 4\nf2 api GET \"/api/sandboxes/$id/processes/$p/logs?cursor=$c&wait_ms=3000\" | sed '$d' | jq -c '{data,next,state,exit_code}'\necho \"== relecture depuis le début, et liste\"\ntout=$(f2 api GET \"/api/sandboxes/$id/processes/$p/logs?cursor=0\" | sed '$d' | jq -j .data | tr '\\n' ' ')\necho \"rejeu_complet=$([ \"$tout\" = \"un deux \" ] && echo oui || echo non)\"\necho \"liste=$(f2 api GET /api/sandboxes/$id/processes | sed '$d' | jq -r '[.processes[].tag] | join(\",\")')\"\necho \"== signal\"\nq=$(s '{\"command\":[\"sleep\",\"300\"]}')\nf2 api POST /api/sandboxes/$id/processes/$q/signal '{\"signal\":\"KILL\"}' | tail -1\nsleep 1\necho \"signal=$(f2 api GET \"/api/sandboxes/$id/processes/$q/logs?cursor=0\" | sed '$d' | jq -r '.state + \":\" + (.signal // \"\")')\"\necho \"== refus\"\necho \"inconnu_$(f2 api GET \"/api/sandboxes/$id/processes/inconnu/logs?cursor=0\" | tail -1)\"\necho \"chemin_$(f2 api POST /api/sandboxes/$id/processes '{\"id\":\"../x\",\"command\":[\"true\"]}' | tail -1)\"\ns '{\"id\":\"vivant\",\"command\":[\"sleep\",\"60\"]}' >/dev/null\necho \"doublon_$(f2 api POST /api/sandboxes/$id/processes '{\"id\":\"vivant\",\"command\":[\"true\"]}' | tail -1)\"\necho \"== l'ancien exec\"\necho \"ancien=$(f2 run $id 'echo ancien' | head -1)\"\nf2 clean",
-    "attendu": "L'agent de la VM est à jour ; la création rend 201 ; la première lecture rend `un` avec `next` 3 ; la suite rend `deux` avec `next` 8, l'état `exited` et le code 0 ; relire depuis 0 redonne tout et la liste montre l'étiquette ; `sleep 300` tué par `KILL` est `exited` ; un id inconnu donne 404, un id qui est un chemin donne 400, un id encore vivant donne 409 ; l'ancien exec répond encore.",
+    "attendu": "Agent de la VM à jour. Création : 201. Première lecture : `un`, `next` 3. Suite : `deux`, `next` 8, état `exited`, code 0 ; relire depuis 0 redonne tout et la liste montre l'étiquette. `sleep 300` tué par `KILL` est `exited`. Id inconnu : 404 ; id chemin : 400 ; id vivant : 409. L'ancien exec répond.",
     "controles": [
      {
       "libelle": "l'agent de la VM est le nouveau",
@@ -794,8 +945,23 @@
    "but": "`POST .../stdin` (corps `{\"data\":\"...\",\"close\":true}`, réponse `204`) écrit dans l'entrée d'un processus lancé avec `open_stdin`, et `POST .../processes` accepte `open_stdin`. Utile quand un client HTTP ou un outil MCP doit répondre à une question posée par une commande.",
    "pourquoi": "Après 8.6, `open_stdin` n'existe que dans l'agent : le worker ferme encore l'entrée de toute commande (`stream.CloseSend()`, `client.go:382`) et aucune route n'atteint `WriteStdin`.",
    "pas": [
-    "Écris d'abord `TestProcessStdinRouteForwardsToTheWorker` avec le faux worker (`ExecFunc` montre le modèle d'une fonction de faux appel) : le test ne compile pas encore. Écris aussi `TestWriteProcessStdinRefusesAnAgentWithoutTheCapability` (`runtime` : faux agent qui n'annonce pas `process.stdin`, `FailedPrecondition` sans rien envoyer) et `TestWorkerProcessStdinChecksTheSandboxID` (`worker` : un id qui n'est pas un id de sandbox est refusé, comme en 8.7). Il vérifie aussi que le faux worker reçoit `open_stdin=true` quand le JSON de création le porte.",
-    "Fais suivre l'appel comme 8.7 : `WriteProcessStdin` dans `proto/worker/v1/worker.proto` (`make proto`), `runtime.Client` (refus par `GetInfo` si la capacité `process.stdin` manque, comme en 8.7), `vm`, `Manager`, `WorkerService`, l'interface `SandboxManager`, `grpc_client.go` (avec `checkSandboxID`) et `FakeVMs`. Le champ `open_stdin` entre aussi dans `StartProcessRequest` du proto du worker et dans la signature de `runtime.Client.StartProcess` (8.7 a copié les champs avant que 8.6 le crée), comme 8.12 le fait pour `user`. Fais l'interface et `FakeVMs` d'une traite : entre les deux, le banc de divergence ne compile plus.",
+    {
+     "fais": "Écris d'abord trois tests qui échouent, avec le faux worker (`ExecFunc` montre le modèle d'une fonction de faux appel).",
+     "points": [
+      "`TestProcessStdinRouteForwardsToTheWorker` : il ne compile pas encore. Il vérifie aussi que le faux worker reçoit `open_stdin=true` quand le JSON de création le porte.",
+      "`TestWriteProcessStdinRefusesAnAgentWithoutTheCapability` (`runtime`) : un faux agent qui n'annonce pas `process.stdin` ; `FailedPrecondition`, sans rien envoyer.",
+      "`TestWorkerProcessStdinChecksTheSandboxID` (`worker`) : un id qui n'est pas un id de sandbox est refusé, comme en 8.7."
+     ]
+    },
+    {
+     "fais": "Fais suivre `WriteProcessStdin` dans toute la pile, comme en 8.7, d'une traite.",
+     "points": [
+      "Proto : `WriteProcessStdin` dans `proto/worker/v1/worker.proto`, puis `make proto`.",
+      "Couches : `runtime.Client` (refus par `GetInfo` si la capacité `process.stdin` manque), `vm`, `Manager`, `WorkerService`, l'interface `SandboxManager`, `grpc_client.go` (avec `checkSandboxID`) et `FakeVMs`.",
+      "Champ `open_stdin` : il entre aussi dans `StartProcessRequest` du proto du worker et dans la signature de `runtime.Client.StartProcess` (8.7 a copié les champs avant que 8.6 le crée), comme 8.12 le fait pour `user`.",
+      "Ordre : fais l'interface et `FakeVMs` d'une traite ; entre les deux, le banc de divergence ne compile plus."
+     ]
+    },
     "Ajoute le champ `open_stdin` au JSON de `POST .../processes` et la route `POST .../stdin`. Traduis les codes du worker comme en 8.8 : un processus fini ou adopté (`FailedPrecondition`) donne `409` avec le message.",
     "Relance les paquets orchestrateur et worker, et vérifie que `go vet -tags integration ./test/divergence/` compile."
    ],
@@ -884,7 +1050,14 @@
    "but": "L'agent expose `FollowLog` (flux du serveur) et le worker le relaie par `FollowProcessLog`, sans le plafond de 4 minutes. Le serveur gRPC du worker chronomètre aussi les appels en flux. Utile quand un client veut chaque octet dès qu'il est écrit, sans relancer une lecture longue ; 8.11 en dépend.",
    "pourquoi": "L'appel d'exec du worker est unaire et plafonné à 4 minutes (`execTimeout`, `client.go:82`). Le serveur gRPC du worker n'a qu'un intercepteur unaire (`grpc_client.go:216`) : un appel en flux passerait à côté du chronométrage.",
    "pas": [
-    "Écris d'abord, avec `newTestClient`, `TestFollowLogStreamsUntilTheProcessEnds` (`sh -c 'echo un; sleep 1; echo deux'` : `FollowLog` depuis 0 rend des messages dont la concaténation est `un\\ndeux\\n`, le dernier porte l'état `exited` et le code 0, puis le flux se ferme) et `TestFollowLogStopsWhenTheClientLeaves` (le client annule : la boucle de l'agent s'arrête, le processus vit encore). Chaque test borne son attente (5 s au plus) et échoue au lieu d'attendre : un flux qui ne se ferme pas bloquerait sinon `go test` jusqu'à son délai.",
+    {
+     "fais": "Écris d'abord, avec `newTestClient`, les deux tests de flux de l'agent, et vois-les échouer.",
+     "points": [
+      "`TestFollowLogStreamsUntilTheProcessEnds` : avec `sh -c 'echo un; sleep 1; echo deux'`, `FollowLog` depuis 0 rend des messages dont la concaténation est `un\\ndeux\\n`. Le dernier porte l'état `exited` et le code 0, puis le flux se ferme.",
+      "`TestFollowLogStopsWhenTheClientLeaves` : le client annule ; la boucle de l'agent s'arrête, le processus vit encore.",
+      "Attente : chaque test borne son attente (5 s au plus) et échoue au lieu d'attendre. Un flux qui ne se ferme pas bloquerait sinon `go test` jusqu'à son délai."
+     ]
+    },
     "Agent : ajoute `FollowLog` (flux du serveur vers le client, mêmes champs que `ReadLog`) au proto, puis implémente-le en boucle sur la même lecture que `ReadLog`, jusqu'à la fin du processus (curseur au bout du fichier) ou jusqu'à l'annulation de `stream.Context()`. Ajoute `process.follow` à `GetInfo`.",
     "Worker : ajoute `FollowProcessLog` (flux du serveur) dans `proto/worker/v1/worker.proto`, puis `make proto`. Relaie les messages sans les modifier. Ajoute l'appel à `runtime.Client` (connexion neuve, durée donnée par le contexte de l'appelant, pas par `execTimeout`), à `vm`, `Manager`, `WorkerService` (`sandbox.go`), à l'interface `SandboxManager`, à `grpc_client.go` (avec `checkSandboxID`) et à `FakeVMs`.",
     "Ajoute `grpc.ChainStreamInterceptor` à côté de `ChainUnaryInterceptor(TimingInterceptor)` (`grpc_client.go:216`), avec le même chronométrage que `timing.go`. Les options d'authentification que l'étape 3 passe à `ServeGRPC` (`controlauth.WorkerServerOptions`, écrites en 3.6, passées à `ServeGRPC` en 3.11) contiennent déjà un intercepteur de flux, posé avec `grpc.ChainStreamInterceptor` : chaîne le tien après lui, jamais avec `grpc.StreamInterceptor`, qui paniquerait à la seconde pose.",
@@ -980,11 +1153,19 @@
     "8.10"
    ],
    "option": true,
-   "but": "`GET .../logs?cursor=N&follow=1` rend un flux SSE : un événement par morceau (`id:` est le curseur suivant), un commentaire de signe de vie toutes les 15 secondes, un événement `exit` à la fin. Se reconnecter avec le dernier `id` redonne la suite exacte, y compris pour une commande de plus de 4 minutes. Utile pour une console web, ou pour suivre sans scruter la sortie d'un processus qui dure plus de quelques minutes.",
+   "but": "`GET .../logs?cursor=N&follow=1` rend un flux SSE : un événement par morceau (`id:` est le curseur suivant), un commentaire de signe de vie toutes les 15 secondes, un événement `exit` à la fin. Se reconnecter avec le dernier `id` redonne la suite exacte, même après 4 minutes. Utile pour une console web, ou pour suivre sans scruter un processus qui dure plusieurs minutes.",
    "pourquoi": "Le flux du worker (tâche 8.10) n'arrive pas encore au client. Le serveur HTTP n'a pas de `WriteTimeout` (`cmd/api/main.go:62`), mais `timingWriter` n'expose que `Unwrap` (`timing_http.go:44`) : sans `Flush` qui traverse, rien ne part avant la fin.",
    "pas": [
     "Écris d'abord `TestFollowRouteResumesWithLastEventID` avec un faux worker (modèle : `ExecFunc`, `fakeworker.go:43` ; ajoute une fonction pour `FollowProcessLog`) : coupe après le 2e événement, reconnecte avec `Last-Event-ID`, les événements suivent sans doublon.",
-    "Avec `follow=1`, réponds en `text/event-stream`, appelle `FollowProcessLog` du worker, vide les tampons (`http.NewResponseController(w).Flush()` marche à travers `timingWriter` par `Unwrap`, d'après la recherche, mesuré en local ; `w.(http.Flusher)` échoue), et lis `Last-Event-ID` si `cursor` est absent. Ajoute `Last-Event-ID` à `AllowedHeaders` (`app.go:38`) pour qu'un navigateur d'un autre domaine puisse le renvoyer à la reconnexion (non vérifié ici : le comportement d'un vrai navigateur). `Idempotency-Key` y entre avec l'étape 17. Chaque morceau donne `id: <next>` et `data: {...}`.",
+    {
+     "fais": "Avec `follow=1`, réponds en `text/event-stream`, appelle `FollowProcessLog` du worker et vide les tampons à chaque morceau.",
+     "points": [
+      "Vidage : utilise `http.NewResponseController(w).Flush()`, qui traverse `timingWriter` par `Unwrap` (d'après la recherche, mesuré en local) ; `w.(http.Flusher)` échoue.",
+      "Reprise : lis `Last-Event-ID` si `cursor` est absent.",
+      "Autre domaine : ajoute `Last-Event-ID` à `AllowedHeaders` (`app.go:38`) pour qu'un navigateur d'un autre domaine puisse le renvoyer à la reconnexion. Non vérifié ici : le comportement d'un vrai navigateur. `Idempotency-Key` y entre avec l'étape 17.",
+      "Format : chaque morceau donne `id: <next>` et `data: {...}`."
+     ]
+    },
     "Signe de vie : écris `: ka` toutes les 15 secondes sans donnée. Fin : événement `exit` avec l'état et le code, puis ferme. Une erreur après l'envoi de l'en-tête 200 devient un événement `error`, pas un statut. `Server-Timing` est écrit avec l'en-tête : il ne mesure plus la commande, note-le dans le commentaire de la route.",
     "Reconstruis l'image comme au pas 5 de 8.8, import dans le pool compris (l'agent a changé en 8.10), relance worker et orchestrateur d'essai, puis lance la preuve (le second bloc dure environ 4 min 20 s)."
    ],
@@ -1017,7 +1198,7 @@
    "preuve": {
     "avant": "Orchestrateur, worker d'essai et image à jour avec les tâches jusqu'à celle-ci (`make rootfs` refait quand l'agent change, voir le pas 5 de 8.8), `API_HOST` et `FIRE2_HOTE` posés, puis `source ../fire2-roadmap/outils/f2.sh`. Le second bloc de la preuve dure environ 4 min 20 s : lance-le sans toucher au terminal.",
     "commandes": "echo \"== test de reprise\"\ngo test -count=1 -v -run '^(TestFollowRouteResumesWithLastEventID)$' ./internal/packages/orchestrator/ 2>&1 | grep -E '^(--- |ok|FAIL|panic)'\nid=$(f2 new)\ns() { f2 api POST /api/sandboxes/$id/processes \"$1\" | sed '$d' | jq -r .id; }\np=$(s '{\"command\":[\"sh\",\"-c\",\"for i in 1 2 3 4 5 6; do echo ligne$i; sleep 1; done\"]}')\necho \"== flux coupé après 2 secondes\"\nF2_DELAI=2 f2 api GET \"/api/sandboxes/$id/processes/$p/logs?cursor=0&follow=1\" >/tmp/fire2-q8-a.txt\ndernier=$(grep '^id: ' /tmp/fire2-q8-a.txt | tail -1 | cut -d' ' -f2)\necho \"avant_coupure=$(grep -c '^id: ' /tmp/fire2-q8-a.txt)\"\necho \"reconnexion_au_curseur=$dernier\"\necho \"reprise_milieu=$([ -n \"$dernier\" ] && [ \"$dernier\" -gt 0 ] && [ \"$dernier\" -lt 42 ] && echo oui || echo non)\"\nF2_DELAI=20 f2 api GET \"/api/sandboxes/$id/processes/$p/logs?cursor=$dernier&follow=1\" >/tmp/fire2-q8-b.txt\ntout=$(cat /tmp/fire2-q8-a.txt /tmp/fire2-q8-b.txt | grep -o 'ligne[0-9]' | sort)\necho \"lignes=$(echo \"$tout\" | wc -l) distinctes=$(echo \"$tout\" | uniq | wc -l)\"\necho \"evenement_exit=$(grep -c '^event: exit' /tmp/fire2-q8-b.txt)\"\necho \"== commande de 4 min 20\"\nq=$(s '{\"command\":[\"sh\",\"-c\",\"sleep 260; echo fini\"]}')\nF2_DELAI=300 f2 api GET \"/api/sandboxes/$id/processes/$q/logs?cursor=0&follow=1\" >/tmp/fire2-q8-c.txt\necho \"fini=$(grep -c fini /tmp/fire2-q8-c.txt) ka=$(grep -c '^: ka' /tmp/fire2-q8-c.txt)\"\ngrep -E '^http=' /tmp/fire2-q8-c.txt\nf2 clean",
-    "attendu": "Le test de reprise passe ; le premier flux livre des morceaux avant la coupure et la reprise part du milieu du journal (octet 1 à 41 sur 42) ; les six lignes arrivent une fois chacune (6 lignes, 6 distinctes) ; l'événement `exit` termine le second flux ; la commande de 260 secondes finit avec `fini` et au moins 8 signes de vie, sans que rien ne coupe à 4 minutes.",
+    "attendu": "Le test de reprise passe. Premier flux : des morceaux avant la coupure, reprise au milieu du journal (octet 1 à 41 sur 42). 6 lignes reçues, 6 distinctes, aucune rejouée. L'événement `exit` termine le second flux. La commande de 260 secondes finit avec `fini` et au moins 8 signes de vie, sans coupure à 4 minutes.",
     "controles": [
      {
       "libelle": "la reprise avec `Last-Event-ID` passe en test",
@@ -1075,11 +1256,47 @@
    "but": "Un processus de fond tourne par défaut sous l'utilisateur `user` (uid 1001, `HOME=/home/user`) et `\"user\":\"root\"` reste possible. L'agent refuse le 33e processus vivant et ne garde que les 64 derniers terminés.",
    "pourquoi": "Tout tourne en root aujourd'hui, et `/home/user` appartient à root (`install-agent.sh:106-108`). D'après la recherche, le mode « sans permission » de Claude Code refuse de tourner en root, et un processus de fond sans borne remplit le disque ou la table des processus d'une VM de 256 Mio.",
    "pas": [
-    "Écris d'abord quatre tests, qui passent sans root. Dans l'agent : `TestStartAsAnUnknownUserIsRefused` (`InvalidArgument`, message qui dit de reconstruire l'image), `TestStartRefusesWhenTooManyProcessesRun` (`FIRE2_AGENT_MAX_PROCESSES` à 2, le 3e rend `ResourceExhausted`) et `TestFinishedProcessesAreTrimmed` (`FIRE2_AGENT_MAX_FINISHED` à 2 : trois processus finis, le plus ancien est effacé, journal compris). Dans l'orchestrateur, avec le faux worker : `TestProcessRouteMapsResourceExhaustedTo429`. Il verrouille un mapping déjà fait en 8.7 (`processError`) et 8.8 (pas 4) : il est vert dès l'écriture, seul le test de l'agent doit d'abord échouer.",
-    "Champ `user` : cherche l'utilisateur avec `os/user.Lookup` (l'agent est compilé avec `CGO_ENABLED=0` : le paquet lit `/etc/passwd` en Go pur), pose `SysProcAttr.Credential` (uid, gid, groupes) et les variables `HOME`, `USER`, `LOGNAME`. Défaut : `user` (réglable par `FIRE2_AGENT_DEFAULT_USER`, voir le pas 5) ; `root` explicite : rien ne change. Le journal reste ouvert par l'agent (root) et donné à la commande : aucun `chown` du dossier d'état. `exec` ne change pas : il reste root (8.8), et la différence se paie à deux endroits. Git refuse un dépôt dont le propriétaire n'est pas l'utilisateur courant, même pour root (`detected dubious ownership`, code 128) : un dépôt cloné par un processus de fond se manipule par `exec` avec `runuser -l user -c 'git -C <dépôt> status'`. Et ce que `exec` crée appartient à root : un serveur de dev lancé en fond ne peut pas y écrire (`.cache`, verrous), donc `chown -R user:user <dossier>` après un clone ou un `npm install` par `exec`. Écris ces deux règles dans le commentaire du proto (non vérifié ici : `git` et `runuser` dans ton image).",
-    "Image : crée `user` à l'uid et au gid 1001 dans `rootfs/install-agent.sh`. Le 1000 est sans doute pris par `ubuntu` dans une base Ubuntu 24.04 ; non vérifié ici : `debugfs -R 'cat /etc/passwd' <base>`. Méthode : `debugfs -R 'dump /etc/passwd <fichier>' <base>` (idem pour `/etc/group`), ajoute sur l'hôte `user:x:1001:1001::/home/user:/bin/bash`, puis dans le fichier de commandes de `debugfs -w` : `rm /etc/passwd`, `write <fichier> /etc/passwd` et `set_inode_field /etc/passwd mode 0100644`. Passe `/home/user` à l'uid et au gid 1001 (lignes 106-108). Non vérifié ici : le résultat sur ta base, relis-le avec `debugfs -R 'stat /etc/passwd'`.",
+    {
+     "fais": "Écris d'abord quatre tests, qui passent sans root.",
+     "points": [
+      "Agent : `TestStartAsAnUnknownUserIsRefused` rend `InvalidArgument`, avec un message qui dit de reconstruire l'image.",
+      "Agent : `TestStartRefusesWhenTooManyProcessesRun` met `FIRE2_AGENT_MAX_PROCESSES` à 2 ; le 3e processus rend `ResourceExhausted`.",
+      "Agent : `TestFinishedProcessesAreTrimmed` met `FIRE2_AGENT_MAX_FINISHED` à 2 ; avec trois processus finis, le plus ancien est effacé, journal compris.",
+      "Orchestrateur, avec le faux worker : `TestProcessRouteMapsResourceExhaustedTo429`. Il verrouille un mapping déjà fait en 8.7 (`processError`) et 8.8 (pas 4), donc il est vert dès l'écriture ; seuls les tests de l'agent doivent d'abord échouer."
+     ]
+    },
+    {
+     "fais": "Applique le champ `user` dans l'agent : cherche l'utilisateur, pose les droits du processus et ses variables d'environnement.",
+     "points": [
+      "Recherche : `os/user.Lookup`. L'agent est compilé avec `CGO_ENABLED=0` : le paquet lit `/etc/passwd` en Go pur.",
+      "Droits : pose `SysProcAttr.Credential` (uid, gid, groupes) et les variables `HOME`, `USER`, `LOGNAME`.",
+      "Défaut : `user`, réglable par `FIRE2_AGENT_DEFAULT_USER` (voir le pas 5) ; `root` explicite : rien ne change.",
+      "Journal : il reste ouvert par l'agent (root) et donné à la commande ; aucun `chown` du dossier d'état.",
+      "`exec` : il ne change pas, il reste root (8.8), et la différence se paie à deux endroits.",
+      "Git : il refuse un dépôt dont le propriétaire n'est pas l'utilisateur courant, même pour root (`detected dubious ownership`, code 128). Un dépôt cloné par un processus de fond se manipule par `exec` avec `runuser -l user -c 'git -C <dépôt> status'`.",
+      "Propriétaire : ce que `exec` crée appartient à root, et un serveur de dev lancé en fond ne peut pas y écrire (`.cache`, verrous). Fais `chown -R user:user <dossier>` après un clone ou un `npm install` par `exec`.",
+      "Proto : écris ces deux règles dans le commentaire du proto (non vérifié ici : `git` et `runuser` dans ton image)."
+     ]
+    },
+    {
+     "fais": "Crée `user` à l'uid et au gid 1001 dans `rootfs/install-agent.sh`, et donne-lui `/home/user`.",
+     "points": [
+      "Uid 1001 : le 1000 est sans doute pris par `ubuntu` dans une base Ubuntu 24.04. Non vérifié ici : `debugfs -R 'cat /etc/passwd' <base>`.",
+      "Récupération : `debugfs -R 'dump /etc/passwd <fichier>' <base>`, idem pour `/etc/group` ; ajoute sur l'hôte `user:x:1001:1001::/home/user:/bin/bash`.",
+      "Réécriture : dans le fichier de commandes de `debugfs -w`, `rm /etc/passwd`, `write <fichier> /etc/passwd`, puis `set_inode_field /etc/passwd mode 0100644`.",
+      "Dossier : passe `/home/user` à l'uid et au gid 1001 (lignes 106-108).",
+      "Contrôle : non vérifié ici, le résultat sur ta base ; relis-le avec `debugfs -R 'stat /etc/passwd'`."
+     ]
+    },
     "Bornes : 32 processus vivants au plus par sandbox (`FIRE2_AGENT_MAX_PROCESSES`), les 64 derniers terminés gardés avec leur journal (`FIRE2_AGENT_MAX_FINISHED`), les plus anciens effacés. Traverse le champ `user` jusqu'à l'API (proto du worker, runtime, JSON de `POST .../processes`). `ResourceExhausted` arrive déjà au `429` depuis 8.7 et 8.8 : vérifie-le par le test.",
-    "Les tests des tâches 8.2 à 8.7 ne donnent aucun `user` : avec le défaut `user`, ils échouent sur ta machine (pas root, pas de `user` dans `/etc/passwd`). Pose `FIRE2_AGENT_DEFAULT_USER=root` pour tous les tests : un `TestMain` dans le paquet agent (il n'en a pas) et une ligne dans celui de `runtime/client_test.go:26`. `root` ne pose aucun `Credential`, donc ça marche sans être root. Lance ensuite les paquets agent et runtime en entier.",
+    {
+     "fais": "Pose `FIRE2_AGENT_DEFAULT_USER=root` pour tous les tests existants, puis lance les paquets agent et runtime en entier.",
+     "points": [
+      "Raison : les tests des tâches 8.2 à 8.7 ne donnent aucun `user`. Avec le défaut `user`, ils échouent sur ta machine (pas root, pas de `user` dans `/etc/passwd`).",
+      "Où : un `TestMain` dans le paquet agent (il n'en a pas) et une ligne dans celui de `runtime/client_test.go:26`.",
+      "Pourquoi ça marche : `root` ne pose aucun `Credential`, donc les tests tournent sans être root."
+     ]
+    },
     "Reconstruis l'image comme au pas 5 de 8.8, relance worker et orchestrateur d'essai, puis lance la preuve."
    ],
    "ou": [
@@ -1186,7 +1403,18 @@
    "pas": [
     "Écris d'abord `TestProcessTools` dans `cmd/mcp/main_test.go` (modèle : `TestTools`, ligne 115, et son `fakeAPI`) : démarrer, lire à partir de `next`, tuer. Le faux serveur d'API vérifie que `max_bytes=30000` et un `wait_ms` d'au plus 25000 arrivent dans chaque lecture. Vois-le échouer.",
     "Dans `cmd/mcp/client.go` (modèle : `Exec`, ligne 201), ajoute les appels HTTP des routes de la tâche 8.8 : créer, lire avec `cursor`, `wait_ms` et `max_bytes`, signaler.",
-    "Dans `cmd/mcp/tools.go` ajoute `start_process` (il crée le processus, fait une seule lecture longue de 20 s par défaut et rend `id`, `output`, `next` et `state`), `read_process_output` (avec `cursor` et `wait_ms`, au plus 25 s ; il rend `next` et l'état) et `kill_process`. Chaque lecture passe `max_bytes=30000` : la sortie rendue ne dépasse pas 30 000 caractères, `next` dit où reprendre et la description dit que le reste se lit à l'appel suivant. Le plafond de 55 s vient de la recherche (Codex coupe un appel d'outil à 60 s d'après sa doc, non essayé avec un vrai client). Dans les descriptions, dis la vérité : le processus survit à l'appel, le curseur est un décalage en octets, la sandbox meurt à son TTL avec tous ses processus (l'échéance tue la VM).",
+    {
+     "fais": "Dans `cmd/mcp/tools.go`, ajoute `start_process`, `read_process_output` et `kill_process`, avec des lectures bornées à 30 000 caractères.",
+     "points": [
+      "`start_process` : avec `timeout_s`, il crée le processus, fait une seule lecture longue de 20 s par défaut et rend `id`, `output`, `next` et `state`.",
+      "`read_process_output` : avec `cursor` et `wait_ms` (au plus 25 s), il rend `next` et l'état.",
+      "`kill_process` : il tue le processus.",
+      "Sortie : chaque lecture passe `max_bytes=30000`, donc la sortie rendue ne dépasse pas 30 000 caractères. `next` dit où reprendre, et la description dit que le reste se lit à l'appel suivant.",
+      "Plafond de 55 s : il vient de la recherche (Codex coupe un appel d'outil à 60 s d'après sa doc, non essayé avec un vrai client).",
+      "Description de `start_process` : « Défauts : 3600 s d'échéance et 16 Mio de journal ; au-delà, le processus est tué (TERM puis KILL). Passe `timeout_s` pour un serveur de dev qui doit vivre plus longtemps ».",
+      "Vérité des descriptions : le processus survit à l'appel, le curseur est un décalage en octets, et la sandbox meurt à son TTL avec tous ses processus (l'échéance tue la VM)."
+     ]
+    },
     "Garde `exec_command` pour les commandes courtes : sa description dit « pour les commandes de moins d'une minute ; au-delà, `start_process` » au lieu de « Times out after 4 minutes ». `TestTools` compte les outils (`main_test.go:124`, 5 aujourd'hui) : passe-le à 8."
    ],
    "ou": [
@@ -1263,7 +1491,15 @@
    "but": "`fire2 exec`, `fire2 logs` et `fire2 kill` pilotent les processus de fond. Deux boucles `sh` écrivent en fond sous un `sh` chef, leur sortie se relit par curseur après avoir coupé le client, tuer le chef seul les laisse écrire et tuer le groupe n'en laisse aucune.",
    "pourquoi": "Sans client en ligne de commande, chaque essai de processus de fond passe par `curl` et `jq`. Et rien ne montre encore de bout en bout que le kill du groupe atteint les enfants d'un `sh`, ce que la tâche 8.3 ne teste qu'en local.",
    "pas": [
-    "Dans `cmd/fire2` (créé à l'étape 7 avec `doctor`), ajoute `fire2 exec [--detach] [--tag T] [--user U] [--timeout 3600s] <sandbox> -- cmd args...`. Les options vont avant `<sandbox>` : le paquet `flag` s'arrête au premier argument qui n'est pas une option. Attaché : démarre un processus, suit la sortie par lectures longues répétées (`wait_ms`, tâche 8.8, chaque lecture repart du `next` de la précédente), l'affiche, sort avec le code de la commande. Couper le client ne tue pas le processus : il affiche `process=<id>` et la commande de reprise. `--detach` affiche seulement `process=<id>` sur stdout et rend la main.",
+    {
+     "fais": "Dans `cmd/fire2` (créé à l'étape 7 avec `doctor`), ajoute `fire2 exec [--detach] [--tag T] [--user U] [--timeout 3600s] <sandbox> -- cmd args...`.",
+     "points": [
+      "Options : elles vont avant `<sandbox>`, car le paquet `flag` s'arrête au premier argument qui n'est pas une option.",
+      "Attaché : démarre un processus et suit la sortie par lectures longues répétées (`wait_ms`, tâche 8.8), chacune repartant du `next` de la précédente. Affiche la sortie et sort avec le code de la commande.",
+      "Coupure du client : elle ne tue pas le processus ; le client affiche `process=<id>` et la commande de reprise.",
+      "`--detach` : affiche seulement `process=<id>` sur stdout et rend la main."
+     ]
+    },
     "Configuration : le client lit `API_HOST` (hôte:port, sans schéma, comme `f2.sh`) et le jeton dans `FIRE2_TOKEN` (il ne lit pas `.sandbox/token-local` : la preuve exporte la variable depuis ce fichier). `fire2 doctor` n'en lit aucun (il ne contrôle que la machine) : c'est la première configuration réseau de `cmd/fire2`.",
     "Ajoute `fire2 logs [--cursor N] [--follow] [--wait 3s] <sandbox> <id>` (la sortie va sur stdout telle quelle : le curseur est le nombre d'octets déjà vus ; `--follow` relance la lecture longue jusqu'à l'état `exited`) et `fire2 kill [--signal TERM] [--leader-only] <sandbox> <id>`.",
     "La démo n'a besoin que de `sh`, que l'image a sûrement : deux boucles qui écrivent un compteur par seconde, sans serveur ni python3. Elles tournent sous un `sh` chef, pour que le groupe ait deux enfants, et la commande porte un mot repère (`q8demo`) pour les retrouver dans `/proc`.",
@@ -1282,9 +1518,14 @@
    ],
    "demo": "Lance deux boucles `sh` en fond sous un `sh` chef dans une sandbox, coupe le client, relis seulement la suite depuis le curseur, tue le chef seul (les deux boucles écrivent encore), puis tue le groupe : plus aucun processus ne reste et le journal ne grandit plus. Montrable en une minute.",
    "preuve": {
-    "avant": "Orchestrateur, worker d'essai et image à jour avec les tâches jusqu'à celle-ci (`make rootfs` refait quand l'agent change, voir le pas 5 de 8.8, import dans le pool compris), `API_HOST` et `FIRE2_HOTE` posés, puis `source ../fire2-roadmap/outils/f2.sh`. Exporte aussi `export FIRE2_TOKEN=${FIRE2_TOKEN:-$(cat .sandbox/token-local)}` : le binaire en ligne de commande ne lit pas `.sandbox/token-local`. `API_HOST` est `hôte:port` sans schéma. Compile avec `go build` à l'étape 7 comme `fire2 doctor`.",
+    "avant": [
+     "Orchestrateur, worker d'essai et image à jour avec les tâches jusqu'à celle-ci (`make rootfs` refait quand l'agent change, voir le pas 5 de 8.8, import dans le pool compris).",
+     "`API_HOST` (hôte:port, sans schéma) et `FIRE2_HOTE` posés, puis `source ../fire2-roadmap/outils/f2.sh`.",
+     "Exporte `export FIRE2_TOKEN=${FIRE2_TOKEN:-$(cat .sandbox/token-local)}` : le binaire en ligne de commande ne lit pas `.sandbox/token-local`.",
+     "Compile avec `go build` à l'étape 7, comme `fire2 doctor`."
+    ],
     "commandes": "export FIRE2_TOKEN=${FIRE2_TOKEN:-$(cat .sandbox/token-local 2>/dev/null)}\necho \"== démo\"\nrm -f /tmp/fire2-q8\ngo build -o /tmp/fire2-q8 ./cmd/fire2 && echo \"build=ok\"\nf2 inv avant\nid=$(f2 new)\np=$(/tmp/fire2-q8 exec --detach --tag boucles \"$id\" -- sh -c ': q8demo; i=0; while :; do i=$((i+1)); echo a$i; sleep 1; done & j=0; while :; do j=$((j+1)); echo b$j; sleep 1; done & wait' | sed -n 's/^process=//p')\necho \"boucles_lancees=$([ -n \"$p\" ] && echo oui || echo non)\"\ntimeout 3 /tmp/fire2-q8 logs --follow \"$id\" \"$p\" >/tmp/fire2-q8-vu.txt\nnb=$(wc -c </tmp/fire2-q8-vu.txt)\nsleep 3\n/tmp/fire2-q8 logs --cursor \"$nb\" --wait 3s \"$id\" \"$p\" >/tmp/fire2-q8-suite.txt\ncat /tmp/fire2-q8-vu.txt /tmp/fire2-q8-suite.txt | grep '^a' | awk '{ if (substr($0,2)+0 != NR) bad=1 } END { print \"suite_continue=\" ((bad || NR < 4) ? \"non\" : \"oui\") \" lignes_a=\" NR }'\necho \"suite_apres_coupure=$(grep -c '^a' /tmp/fire2-q8-suite.txt)\"\necho \"== kill du chef seul, puis du groupe\"\ncompte() { f2 run $id 'grep -l \"[q]8demo\" /proc/[0-9]*/cmdline 2>/dev/null | wc -l' | head -1; }\ntaille() { /tmp/fire2-q8 logs --cursor 0 \"$id\" \"$p\" | wc -c; }\n/tmp/fire2-q8 kill --leader-only \"$id\" \"$p\"\nsleep 1\necho \"apres_chef=$(compte)\"\nt1=$(taille); sleep 3; t2=$(taille)\necho \"ecrit_apres_chef=$([ \"$t2\" -gt \"$t1\" ] && echo oui || echo non)\"\n/tmp/fire2-q8 kill \"$id\" \"$p\"\nsleep 1\necho \"survivants=$(compte)\"\nt1=$(taille); sleep 3; t2=$(taille)\necho \"journal_fige=$([ \"$t2\" = \"$t1\" ] && echo oui || echo non)\"\necho \"etat_final=$(f2 api GET \"/api/sandboxes/$id/processes/$p/logs?cursor=0\" | sed '$d' | jq -r .state)\"\nf2 clean\nf2 inv apres",
-    "attendu": "Les boucles sont lancées ; le journal lu en deux fois, coupure du client au milieu, donne `a1`, `a2`, `a3`... sans trou ni doublon et la suite contient de nouvelles lignes ; après `--leader-only` les deux boucles vivent encore et le journal grandit ; après le kill du groupe, zéro processus repère le journal ne bouge plus et le processus est `exited` ; après l'attente du nettoyage, l'hôte ne garde aucun résidu.",
+    "attendu": "Boucles lancées. Journal lu en deux fois, coupure au milieu : `a1`, `a2`, `a3`... sans trou ni doublon, avec de nouvelles lignes ensuite. Après `--leader-only`, les deux boucles vivent et le journal grandit. Après le kill du groupe : zéro processus repère, journal figé, état `exited`. Après l'attente du nettoyage, aucun résidu sur l'hôte.",
     "controles": [
      {
       "libelle": "le client se compile",

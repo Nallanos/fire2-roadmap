@@ -17,7 +17,14 @@
       "pas": [
         "Choisis Apache-2.0. Raisons : une clause de brevets explicite, et c'est la licence de `e2b-dev/infra` et de `e2b-dev/E2B` (lue dans leurs fichiers `LICENSE`). Prends MIT seulement si tu veux un texte de dix lignes et que les brevets ne te concernent pas ; évite GPL et AGPL, qui éloignent les lecteurs d'un portfolio (un avis, pas une mesure).",
         "Télécharge le texte officiel à la racine du dépôt avec `gh api licenses/apache-2.0 --jq .body > LICENSE`. Laisse le texte tel quel, sans y mettre ton nom : c'est cette forme que GitHub sait reconnaître.",
-        "Relève les licences des modules compilés dans `cmd/` : `go install github.com/google/go-licenses/v2@latest`, puis `go-licenses csv ./cmd/... 2>/dev/null | cut -d, -f3 | sort | uniq -c` (non lancé ici ; si l'outil échoue avec ton Go, saute ce pas). La recherche en a lu 38 avec `go list -deps` : aucune GPL ni LGPL, cinq modules River sous MPL-2.0 (Mozilla Public License). Si ton relevé en trouve une autre, note-la avant de pousser.",
+        {
+          "fais": "Relève les licences des modules compilés dans `cmd/` avec `go-licenses`, avant de pousser.",
+          "points": [
+            "Commandes : `go install github.com/google/go-licenses/v2@latest`, puis `go-licenses csv ./cmd/... 2>/dev/null | cut -d, -f3 | sort | uniq -c`. Non lancé ici ; si l'outil échoue avec ton Go, saute ce pas.",
+            "Résultat de la recherche : 38 modules lus avec `go list -deps`, aucune GPL ni LGPL, cinq modules River sous MPL-2.0 (Mozilla Public License).",
+            "Autre licence : si ton relevé en trouve une, note-la avant de pousser."
+          ]
+        },
         "Ajoute une section `## License` à la fin de `README.md` : une phrase qui nomme la licence avec un lien vers `LICENSE`, et une phrase qui dit que les dépendances gardent leur propre licence (River est sous MPL-2.0).",
         "Commite sur `main` et pousse : GitHub lit la licence sur la branche par défaut."
       ],
@@ -87,8 +94,22 @@
       "pas": [
         "Depuis un clone neuf, lance ce que le README demande aujourd'hui et note chaque échec : c'est la liste de ce que le texte doit expliquer. `make sandbox-up` utilise `postgres:${POSTGRESQL_VERSION}` et rien dans le dépôt ne définit cette variable (`docker-compose.yml:8` ; non lancé ici). Ne lance pas `make sandbox-start` : il démarre des workers, et un worker refuse de démarrer sans jailer (`internal/packages/sandboxmgr/jailer.go:114`).",
         "Remplace `Project status` par l'état réel : rootfs Ubuntu 24.04 avec l'agent en PID 1 (le premier processus de la VM, décrit plus bas dans le README), champs `runtime` et `image` encore ignorés, taille limitée à 1 vCPU et 256 Mio (`internal/packages/worker/monitoring.go:68`).",
-        "Ajoute `## Prerequisites` avec ce qu'un worker exige : Linux x86_64 avec `/dev/kvm` (KVM, la virtualisation du noyau ; `ansible/roles/fire2_worker/tasks/main.yml:13`), root, un `jailer` exécutable (`internal/packages/sandboxmgr/jailer.go:114`), cgroup v2, un processeur avec `xsave` (`grep -c -w xsave /proc/cpuinfo` rend plus de 0 : Firecracker vérifie `KVM_CAP_XCRS` au démarrage, `src/vmm/src/arch/x86_64/kvm.rs:43`, et sans lui il ne démarre que derrière un script de test que le dépôt ne contient pas, `docs/ARCHITECTURE.md:90`), une plage d'UID (numéros d'utilisateur) libre, un pool dm-thin. Écris le mot `xsave` tel quel : la preuve le cherche. Dis aussi que l'API seule n'a besoin que de Go 1.26, Docker et dbmate.",
-        "Ajoute `## Limits` : pas de réseau dans la VM (le netns du shim ne contient que `lo`, `internal/packages/shim/server.go:198`), pas de snapshots, pas de fichiers par API, pas d'exec en flux, taille fixe. Ajoute que restaurer un snapshot demande en plus `xsave` : Firecracker appelle `set_xcrs` sans condition à la restauration (`src/vmm/src/arch/x86_64/vcpu.rs:967`), lecture du code, non essayé. Écris les mots `network`, `snapshot`, `streaming` et `xsave` tels quels : la preuve les cherche.",
+        {
+          "fais": "Ajoute `## Prerequisites` avec ce qu'un worker exige, et écris le mot `xsave` tel quel : la preuve le cherche.",
+          "points": [
+            "Système : Linux x86_64 avec `/dev/kvm` (KVM, la virtualisation du noyau ; `ansible/roles/fire2_worker/tasks/main.yml:13`), root, cgroup v2, une plage d'UID (numéros d'utilisateur) libre et un pool dm-thin.",
+            "Jailer : un `jailer` exécutable (`internal/packages/sandboxmgr/jailer.go:114`).",
+            "`xsave` : `grep -c -w xsave /proc/cpuinfo` doit rendre plus de 0. Firecracker vérifie `KVM_CAP_XCRS` au démarrage (`src/vmm/src/arch/x86_64/kvm.rs:43`) ; sans lui, il ne démarre que derrière un script de test que le dépôt ne contient pas (`docs/ARCHITECTURE.md:90`).",
+            "API seule : elle n'a besoin que de Go 1.26, Docker et dbmate. Dis-le aussi."
+          ]
+        },
+        {
+          "fais": "Ajoute `## Limits` et écris les mots `network`, `snapshot`, `streaming` et `xsave` tels quels : la preuve les cherche.",
+          "points": [
+            "Limites actuelles : pas de réseau dans la VM (le netns du shim ne contient que `lo`, `internal/packages/shim/server.go:198`), pas de snapshots, pas de fichiers par API, pas d'exec en flux, taille fixe.",
+            "Restauration : restaurer un snapshot demande en plus `xsave`, car Firecracker appelle `set_xcrs` sans condition (`src/vmm/src/arch/x86_64/vcpu.rs:967`). Lecture du code, non essayé."
+          ]
+        },
         "Remplace la ligne `Requirements: Go 1.23+, …` de `## Running it` (`README.md:137`, périmée : le module demande Go 1.26) et mets en tête de la section la commande `go test -tags integration -run TestA1_WorkerCrashesAndComesBack ./test/divergence/` (Go et Docker, rien d'autre), puis la pile API, avec une ligne qui dit de définir `POSTGRESQL_VERSION` dans `.env` avant `make sandbox-up` (un correctif viendra à l'étape 11), puis le chemin worker avec KVM."
       ],
       "ou": [
@@ -189,7 +210,15 @@
       "pourquoi": "`make sandbox-list`, `sandbox-wipe` et `ansible-smoke` visent `PROD_API_HOST` tant qu'on ne passe pas `API_HOST` (`make/sandbox.mk:17-18`), `cmd/mcp` retombe sur une URL réelle (`cmd/mcp/main.go:26`) et `firecracker-smoke` sur une IP réelle (`Makefile:140`). Une valeur oubliée doit échouer au lieu de retomber sur la production.",
       "pas": [
         "Dans `make/sandbox.mk:17-22`, supprime `PROD_API_HOST` et le `ifeq`, laisse `API_HOST` vide par défaut. Garde `$(SANDBOX_LOG_DIR)/token-local` pour `localhost:*` et `127.0.0.1:*` (`$(filter localhost:% 127.0.0.1:%,$(API_HOST))`), car `f2` lit ce nom ; les autres hôtes écrivent dans `token-remote`. Ajoute une cible `sandbox-check-host` (`test -n \"$(API_HOST)\"`, message qui nomme `API_HOST`) et fais-en une dépendance de `sandbox-token`, que toutes les cibles `curl` appellent déjà.",
-        "Dans `sandbox-token` (`make/sandbox.mk:62-77`), garde `PROD_TOKEN` (il est dans ton `.env`) : pour un hôte `localhost:*` ou `127.0.0.1:*`, `cmd/devtoken` comme aujourd'hui ; pour tout autre hôte, écris `PROD_TOKEN` dans le fichier de jeton, ou échoue en le nommant. Mets à jour le commentaire de la ligne 62 (`.gitignore` ignore déjà `.sandbox/`). Même garde pour `FC_HOST` (`Makefile:140`) : retire sa valeur par défaut (`FC_HOST ?=` vide, sans adresse) et fais échouer `firecracker-smoke` en nommant `FC_HOST` quand elle est vide ; sans cela la preuve de 1.4 compte encore cette adresse.",
+        {
+          "fais": "Dans `sandbox-token` (`make/sandbox.mk:62-77`), garde `PROD_TOKEN` pour les hôtes distants, puis retire la valeur par défaut de `FC_HOST` (`Makefile:140`).",
+          "points": [
+            "Hôte local : `localhost:*` ou `127.0.0.1:*` garde `cmd/devtoken`, comme aujourd'hui.",
+            "Autre hôte : écris `PROD_TOKEN` (il est dans ton `.env`) dans le fichier de jeton, ou échoue en le nommant.",
+            "Commentaire : mets à jour celui de la ligne 62 (`.gitignore` ignore déjà `.sandbox/`).",
+            "`FC_HOST` : mets `FC_HOST ?=` vide, sans adresse, et fais échouer `firecracker-smoke` en nommant `FC_HOST` quand elle est vide. Sans cela, la preuve de 1.4 compte encore cette adresse."
+          ]
+        },
         "`outils/f2.sh` (dépôt de la feuille de route) lit `PROD_API_HOST` dans ton terminal, puis dans `.env`, puis dans `make/sandbox.mk`, pour refuser la production : une fois la variable supprimée du Makefile, seules les deux premières sources restent. Mets `PROD_API_HOST=<adresse>` dans ton `.env` (non suivi) : `f2.sh` n'a rien à changer.",
         "Dans `cmd/mcp/main.go`, supprime `defaultAPIURL` (`:26`, utilisé `:37`) : sans `FIRE2_API_URL`, le serveur quitte avec un message qui nomme la variable, avant de chercher un jeton. Mets à jour le commentaire de tête et `README.md:123`.",
         "Lance la preuve : le faux `curl` empêche toute requête réelle, même si ton correctif manque."
@@ -226,7 +255,7 @@
           {
             "libelle": "`make` refuse sans `API_HOST` et accepte un hôte local",
             "motif": "^garde_make=oui$",
-            "aide": "Sans `API_HOST`, `sandbox-list` doit s'arrêter avant `curl` ; avec `localhost:8081`, il doit aller jusqu'à `curl`. Sans `API_HOST` du tout (même exporté dans ton terminal), `make` doit refuser : il reste une valeur par défaut dans `make/sandbox.mk`. Si ça échoue partout, `sandbox-token` demande autre chose que `DATABASE_URL` avant `curl`."
+            "aide": "Sans `API_HOST`, même exporté dans ton terminal, `sandbox-list` doit s'arrêter avant `curl` ; s'il passe, une valeur par défaut reste dans `make/sandbox.mk`. Avec `localhost:8081`, il doit aller jusqu'à `curl` ; sinon `sandbox-token` demande autre chose que `DATABASE_URL`."
           },
           {
             "libelle": "`f2` refuse toujours l'hôte de production",
@@ -265,7 +294,16 @@
       "pourquoi": "L'inventaire Ansible, deux fichiers de variables et `web/.env.production` contiennent des adresses réelles, et l'inventaire un nom de connexion SSH et des noms de clés (`ansible/inventory/hosts.yml`). Le dépôt est public : ces valeurs n'ont rien à y faire.",
       "pas": [
         "Ansible : copie `ansible/inventory/hosts.yml` vers `hosts.example.yml` avec des adresses de documentation (`192.0.2.x`), des noms d'hôtes génériques (`worker-vm-1`, `orchestrator-1`), `ansible_user: deploy` et des clés `~/.ssh/example.key`. Ajoute `ansible/inventory/hosts.yml` à `.gitignore` et retire-le de l'index (`git rm --cached`). Retire aussi le nom de la machine de production des commentaires des autres fichiers suivis (`git grep -il maindev` en liste cinq : `Makefile`, `make/sandbox.mk`, `fire2_orchestrator/tasks/journald.yml`, `fire2_victorialogs/defaults/main.yml` et l'inventaire).",
-        "Dans `ansible/group_vars/workers.yml:5` et `all.yml:27`, ne garde plus l'adresse en dur. Dans `all.yml`, définis `orchestrator_ts_ip: \"{{ lookup('env', 'ORCHESTRATOR_TS_IP') }}\"` (comme `firecracker_kernel_url` lit `FIRECRACKER_KERNEL_URL` ; mets `ORCHESTRATOR_TS_IP` dans ton `.env`, à côté de `TAILSCALE_AUTHKEY`), puis construis `orchestrator_grpc_addr` (`workers.yml`, port 7001) et `victorialogs_addr` (`all.yml`, port `victorialogs_port`) à partir d'elle. Ajoute `orchestrator_ts_ip | length > 0` aux deux `assert` (`fire2_worker/tasks/main.yml:5`, `fire2_vector/tasks/main.yml:5`) et nomme `ORCHESTRATOR_TS_IP` dans leur `fail_msg`. Piège : `\"{{ lookup('env', 'X') }}:9428\"` vaut `:9428` si `X` est vide et passe `| length > 0` ; c'est pourquoi l'hôte seul est testé. Tout appel d'Ansible qui joue ces rôles doit désormais définir `orchestrator_ts_ip` (variable d'environnement, ou `-e orchestrator_ts_ip=…`).",
+        {
+          "fais": "Dans `ansible/group_vars/workers.yml:5` et `all.yml:27`, supprime l'adresse en dur et dérive-la d'une seule variable, `orchestrator_ts_ip`.",
+          "points": [
+            "Définition : dans `all.yml`, `orchestrator_ts_ip: \"{{ lookup('env', 'ORCHESTRATOR_TS_IP') }}\"`, comme `firecracker_kernel_url` lit `FIRECRACKER_KERNEL_URL`. Mets `ORCHESTRATOR_TS_IP` dans ton `.env`, à côté de `TAILSCALE_AUTHKEY`.",
+            "Dérivées : construis `orchestrator_grpc_addr` (`workers.yml`, port 7001) et `victorialogs_addr` (`all.yml`, port `victorialogs_port`) à partir d'elle.",
+            "Gardes : ajoute `orchestrator_ts_ip | length > 0` aux deux `assert` (`fire2_worker/tasks/main.yml:5`, `fire2_vector/tasks/main.yml:5`) et nomme `ORCHESTRATOR_TS_IP` dans leur `fail_msg`.",
+            "Piège : `\"{{ lookup('env', 'X') }}:9428\"` vaut `:9428` si `X` est vide et passe `| length > 0` ; c'est pourquoi l'hôte seul est testé.",
+            "Appels : tout appel d'Ansible qui joue ces rôles doit définir `orchestrator_ts_ip`, par variable d'environnement ou par `-e orchestrator_ts_ip=…`."
+          ]
+        },
         "Dans `ansible-deploy` et `orchestrator-deploy` (`Makefile:71-73`, `:88-90`), refuse un `ANSIBLE_INVENTORY` absent avec un message qui renvoie à `hosts.example.yml`.",
         "Front : retire `web/.env.production` de l'index, remplace la valeur de `web/.env.example` par `http://localhost:8081`, et fais échouer `web/src/api/client.ts:6` si `VITE_API_URL` est vide. Mets la vraie valeur dans les variables de ton hébergeur du front (non vérifié ici : elle y est peut-être déjà).",
         "L'historique git garde les anciennes valeurs. Ce sont des adresses, pas des secrets ; décide si ça te gêne, et passe un scanner de secrets sur l'historique (`gitleaks`, non lancé ici) avant d'annoncer le dépôt."
@@ -467,7 +505,17 @@
       "pourquoi": "`jailer_e2e` exige root, KVM et un pool dm-thin (`docs/ARCHITECTURE.md:84`). GitHub n'officialise pas la virtualisation imbriquée sur ses runners (`recherche/63-projet-maintenu-portfolio.md` §5.1). Sans mesure sur ton dépôt, tu ne sais pas si l'étape 4 peut rejouer `jailer_e2e` en CI.",
       "pas": [
         "Crée `.github/workflows/kvm-probe.yml` : `workflow_dispatch` avec une entrée `echec` (`oui` ou `non`, `non` par défaut), un `schedule` hebdomadaire, runner `ubuntu-24.04` (étiquette fixe, pas `latest`), `timeout-minutes: 15`, `continue-on-error: true` sur le job, et une seule étape `echo`. Fusionne sur `main` : un `workflow_dispatch` ne se lance que si le fichier est sur la branche par défaut. Les versions suivantes se testent sans fusionner avec `gh workflow run kvm-probe.yml --ref <branche>`.",
-        "Étape 1, sans rien modifier : imprime `PROBE noyau=…`, `PROBE hyperviseur=…` (champ `Hypervisor vendor` de `lscpu`, `aucun` s'il est vide), `PROBE xsave=…` (`oui` si `grep -qw xsave /proc/cpuinfo`, sinon `non` : sans `xsave`, Firecracker ne démarrerait pas sur ce runner sans script de contournement, et ne restaurerait pas de snapshot, lecture du code, non essayé), `PROBE vmx_svm=…` (nombre de lignes `vmx` ou `svm` dans `/proc/cpuinfo`) et `PROBE cgroup=…` (`stat -fc %T /sys/fs/cgroup`, `cgroup2fs` attendu : `internal/packages/sandboxmgr/jailer.go:132`). Calcule chaque valeur dans une variable (`v=…; echo \"PROBE noyau=$v\"`) : jamais le littéral final dans le script, car le journal réimprime le texte du script.",
+        {
+          "fais": "Étape 1 du workflow, sans rien modifier : imprime une ligne `PROBE clé=valeur` par fait sur le runner.",
+          "points": [
+            "`PROBE noyau=…` : le noyau du runner.",
+            "`PROBE hyperviseur=…` : champ `Hypervisor vendor` de `lscpu`, `aucun` s'il est vide.",
+            "`PROBE xsave=…` : `oui` si `grep -qw xsave /proc/cpuinfo` réussit, sinon `non`. Sans `xsave`, Firecracker ne démarrerait pas sur ce runner sans script de contournement, et ne restaurerait pas de snapshot (lecture du code, non essayé).",
+            "`PROBE vmx_svm=…` : nombre de lignes `vmx` ou `svm` dans `/proc/cpuinfo`.",
+            "`PROBE cgroup=…` : `stat -fc %T /sys/fs/cgroup`, `cgroup2fs` attendu (`internal/packages/sandboxmgr/jailer.go:132`).",
+            "Piège : calcule chaque valeur dans une variable (`v=…; echo \"PROBE noyau=$v\"`), jamais le littéral final dans le script, car le journal réimprime le texte du script."
+          ]
+        },
         "Étape 2 : écris la règle udev publiée par GitHub pour ouvrir `/dev/kvm` à tous les utilisateurs (annonce du 02/04/2024, `recherche/63` §5.1) : `echo 'KERNEL==\"kvm\", GROUP=\"kvm\", MODE=\"0666\", OPTIONS+=\"static_node=kvm\"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules`, puis `sudo udevadm control --reload-rules` et `sudo udevadm trigger --name-match=kvm`. Imprime `PROBE kvm_rw=oui` ou `non` d'après un vrai test de lecture et d'écriture.",
         "Étape 3 : un shell ne fait pas d'ioctl, utilise `python3 -c \"import fcntl,os; print(fcntl.ioctl(os.open('/dev/kvm', os.O_RDWR), 0xAE00))\"` (`KVM_GET_API_VERSION`, 12 attendu ; non vérifié ici : le numéro vient de la doc du noyau). Imprime `PROBE kvm_api=…` (un nombre ou `non`), puis `PROBE verdict=` calculé (`ok` ou `ko`). Chaque commande qui peut rater finit par `|| true` : le journal doit rester complet quand KVM manque.",
         "Étape 4 : imprime `PROBE echec_force=` suivi de la valeur de l'entrée `echec`, puis sors en erreur si elle vaut `oui` : c'est la contre-épreuve du caractère non bloquant. Ne démarre pas Firecracker ici : l'étape 4 de la feuille de route le fait avec `jailer_e2e` sur ton hôte KVM.",
@@ -560,9 +608,36 @@
       "but": "Un Postgres et une API à toi, séparés de l'instance en ligne, tournent sur une machine KVM : `f2 api GET /api/sandboxes` répond 200. La page `docs/mesures/hote.md` dit ce que la machine sait faire (CPU, `xsave`, noyau, taille de page, cgroup v2, `dm_thin_pool`, mémoire, disque) et sur quelle machine tu feras les étapes de snapshot.",
       "pourquoi": "Les preuves des étapes suivantes lancent `f2` et `f2h` contre une pile d'essai, et rien dans le dépôt ne dit comment l'avoir : `make sandbox-up` lit `POSTGRESQL_VERSION`, que rien ne définit (`docker-compose.yml:8`), et dbmate refuse un Postgres sans TLS tant que l'URL n'a pas `sslmode=disable`. Sans `xsave` dans `/proc/cpuinfo`, Firecracker 1.16.1 refuse de démarrer sauf derrière un script de test que le dépôt ne contient pas (`docs/ARCHITECTURE.md:90`) et une restauration de snapshot échouerait d'après le code (lecture, non essayé) : mieux vaut le savoir avant les étapes de snapshot.",
       "pas": [
-        "Choisis la machine : Linux x86_64 avec `/dev/kvm`, root et Docker, qui n'est pas ton worker en ligne, avec Go et `dbmate` installés (le binaire de github.com/amacneil/dbmate). Lance `grep -c -w xsave /proc/cpuinfo` : `0` veut dire sans `xsave`. Les étapes 1 à 4 et 6 à 12 ne restaurent aucun snapshot et n'ont besoin que du démarrage (sans `xsave`, derrière le script de lancement de test que tu as écrit hors du dépôt, `docs/ARCHITECTURE.md:90`), avec une exception : 6.1 relit `docs/reseau-invariants.md`, la page écrite en 5.7 sur la « machine des snapshots » de `docs/mesures/hote.md`, donc commite-la et tire-la sur la machine de ton worker, ou fais 6.1 là-bas ; les étapes 5, 13, 14, 15 (reprise) et 20 restaurent un snapshot et demandent un processeur avec `xsave`.",
-        "Écris `.env` à la racine de ton clone (`.gitignore:17` l'ignore), sans guillemets : `DATABASE_URL=postgresql://temporal:temporal@localhost/temporal?sslmode=disable` et `DBMATE_NO_DUMP_SCHEMA=true`. Le Makefile inclut `.env` puis exporte tout (`make/sandbox.mk:3-4`), donc `make sandbox-token` et `make sandbox-migrate` les voient dans n'importe quel terminal. La valeur par défaut de `internal/app/config.go:75` n'a pas `sslmode`, et dbmate exige TLS alors que le Postgres de `docker-compose.yml` n'en a pas (doc de dbmate ; non essayé ici) ; sans `DBMATE_NO_DUMP_SCHEMA`, dbmate écrit `db/schema.sql` dans ton clone et lui faut `pg_dump`. Si `.env` a déjà une ligne `DATABASE_URL`, remplace-la (elle ne doit pas viser la production). Puis `POSTGRESQL_VERSION=17 make sandbox-up` (prends la version majeure de ton Postgres en ligne si tu la connais) et `make sandbox-migrate`.",
-        "Écris `~/fire2-api-essai.sh` hors du dépôt, à lancer depuis ton clone : `set -a; . ./.env; set +a; pkill -x fire2-api; sleep 1; go build -o /tmp/fire2-api ./cmd/api || exit 1; PORT=8081 ORCHESTRATOR_GRPC_BIND_HOST=127.0.0.1 nohup /tmp/fire2-api > /tmp/api.log 2>&1 &` puis une boucle qui attend `curl -sf localhost:8081/health`. Il lit `.env`, arrête l'API d'essai en cours, reconstruit et relance ; ce que tu exportes ou mets devant dans ton terminal (`FIRE2_CONTROL_AUTH=off bash ~/fire2-api-essai.sh`) passe à l'API, sauf ce que `.env` fixe. Les tâches suivantes relancent l'API avec lui. Sans `ORCHESTRATOR_GRPC_BIND_HOST`, l'API cherche l'adresse Tailscale (`internal/app/config.go:87-95`). Lance `bash ~/fire2-api-essai.sh`, puis `curl -s localhost:8081/health`.",
+        {
+          "fais": "Choisis une machine Linux x86_64 qui n'est pas ton worker en ligne et qui a `/dev/kvm`, root, Docker, Go et `dbmate`, puis lance `grep -c -w xsave /proc/cpuinfo`.",
+          "points": [
+            "`dbmate` : le binaire de github.com/amacneil/dbmate.",
+            "Résultat : `0` veut dire sans `xsave`.",
+            "Sans `xsave` : les étapes 1 à 4 et 6 à 12 ne restaurent aucun snapshot et n'ont besoin que du démarrage, derrière le script de lancement de test que tu as écrit hors du dépôt (`docs/ARCHITECTURE.md:90`).",
+            "Avec `xsave` : les étapes 5, 13, 14, 15 (reprise) et 20 restaurent un snapshot et exigent un processeur qui l'a.",
+            "Exception 6.1 : cette tâche relit `docs/reseau-invariants.md`, la page écrite en 5.7 sur la « machine des snapshots » de `docs/mesures/hote.md`. Commite cette page et tire-la sur la machine de ton worker, ou fais 6.1 là-bas."
+          ]
+        },
+        {
+          "fais": "Écris `.env` à la racine de ton clone, sans guillemets, puis lance `POSTGRESQL_VERSION=17 make sandbox-up` et `make sandbox-migrate`.",
+          "points": [
+            "Contenu : `DATABASE_URL=postgresql://temporal:temporal@localhost/temporal?sslmode=disable` et `DBMATE_NO_DUMP_SCHEMA=true`. `.gitignore:17` ignore ce fichier.",
+            "`.env` existant : si une ligne `DATABASE_URL` s'y trouve déjà, remplace-la ; elle ne doit pas viser la production.",
+            "Lecture par `make` : le Makefile inclut `.env` puis exporte tout (`make/sandbox.mk:3-4`), donc `make sandbox-token` et `make sandbox-migrate` le voient dans n'importe quel terminal.",
+            "`sslmode=disable` : la valeur par défaut de `internal/app/config.go:75` n'a pas `sslmode`, et dbmate exige TLS alors que le Postgres de `docker-compose.yml` n'en a pas (doc de dbmate ; non essayé ici).",
+            "`DBMATE_NO_DUMP_SCHEMA` : sans elle, dbmate écrit `db/schema.sql` dans ton clone et a besoin de `pg_dump`.",
+            "Version : `17` est un exemple ; prends la version majeure de ton Postgres en ligne si tu la connais."
+          ]
+        },
+        {
+          "fais": "Écris `~/fire2-api-essai.sh` hors du dépôt, lance-le depuis ton clone avec `bash ~/fire2-api-essai.sh`, puis vérifie `curl -s localhost:8081/health`.",
+          "points": [
+            "Contenu : `set -a; . ./.env; set +a; pkill -x fire2-api; sleep 1; go build -o /tmp/fire2-api ./cmd/api || exit 1; PORT=8081 ORCHESTRATOR_GRPC_BIND_HOST=127.0.0.1 nohup /tmp/fire2-api > /tmp/api.log 2>&1 &`, puis une boucle qui attend `curl -sf localhost:8081/health`.",
+            "Rôle : il lit `.env`, arrête l'API d'essai en cours, reconstruit et relance. Les tâches suivantes relancent l'API avec lui.",
+            "Variables : ce que tu exportes ou mets devant dans ton terminal (`FIRE2_CONTROL_AUTH=off bash ~/fire2-api-essai.sh`) passe à l'API, sauf ce que `.env` fixe.",
+            "`ORCHESTRATOR_GRPC_BIND_HOST` : sans elle, l'API cherche l'adresse Tailscale (`internal/app/config.go:87-95`)."
+          ]
+        },
         "Prends un jeton : `export API_HOST=localhost:8081 FIRE2_HOTE=local`, `make sandbox-token API_HOST=localhost:8081` (il lit le `.env` du pas 2), `source ../fire2-roadmap/outils/f2.sh`, puis `f2 api GET /api/sandboxes`. Si `FIRE2_HOTE` doit nommer une autre machine, c'est son nom ssh. Déclare ensuite la machine, une fois : `f2 essai` (il montre son nom et attend le mot `essai` ; sans ça `f2h` refuse, et la preuve l'appelle).",
         "Écris `docs/mesures/hote.md` : la sortie de la partie « ta machine » de la preuve (la fonction `faits` lancée par `f2h`), une ligne `clé=valeur` par fait, puis une ligne `Machine des snapshots : <nom de la machine>` (ou `reportés`) avec ta décision et la raison en une phrase. Commite-la : elle sert aux étapes de snapshot."
       ],
@@ -661,9 +736,37 @@
       "pourquoi": "Les preuves des étapes suivantes créent des sandboxes sur un worker d'essai, et rien dans le dépôt ne dit comment l'installer sans toucher à la production : `ansible/group_vars/workers.yml:5` pointe vers l'orchestrateur en ligne (avant 1.4), et sans `-e` ton worker s'y enregistrerait.",
       "pas": [
         "Prérequis de cette partie : `python3-virtualenv` (`make ansible-install` lance `python3 -m virtualenv`, `Makefile:57`), `sudo` sans mot de passe et une machine Debian ou Ubuntu (le rôle installe ses paquets avec `apt`, `tasks/thinpool.yml:15`). Le rôle installe aussi Tailscale sur la machine s'il manque, par `curl | sh` (`tasks/tailscale.yml`), et ne la fait rejoindre ton réseau que si `TAILSCALE_AUTHKEY` est défini : décide avant de continuer si tu l'acceptes sur cette machine.",
-        "Prépare : `make ansible-install`, `make ansible-build` (le rôle copie `dist/worker` et `dist/fire2-shim`, `ansible/roles/fire2_worker/tasks/binary.yml`), puis pose `vmlinux` et `rootfs.ext4` (télécharge-les depuis les adresses `FIRECRACKER_KERNEL_URL` et `FIRECRACKER_ROOTFS_URL` de ton `.env`, le stockage des images et non une machine en ligne, avec un simple `curl -O` en lecture ; le rootfs se refait aussi avec `make rootfs ROOTFS_BASE=<rootfs de base>`, `Makefile:122-128`) dans un dossier que tu sers avec `python3 -m http.server 8000 --bind 127.0.0.1`.",
-        "Installe le worker avec le rôle `fire2_worker` seul : un playbook de trois lignes, `ansible/essai.yml` (`hosts: workers`, `become: true`, `roles: [fire2_worker]`), et un inventaire de deux lignes, `ansible/inventaire-essai.ini` (`[workers]` puis `localhost ansible_connection=local`). Ajoute les deux chemins à `.git/info/exclude` : git ne les suit pas. Passe `-e orchestrator_grpc_addr=127.0.0.1:7001 -e orchestrator_ts_ip=127.0.0.1 -e worker_advertised_host=127.0.0.1 -e firecracker_kernel_url=http://127.0.0.1:8000/vmlinux -e firecracker_rootfs_url=http://127.0.0.1:8000/rootfs.ext4 -e firecracker_kernel_sha256=$(sha256sum <dossier servi>/vmlinux | cut -d' ' -f1) -e firecracker_rootfs_sha256=$(sha256sum <dossier servi>/rootfs.ext4 | cut -d' ' -f1)` : `orchestrator_ts_ip` est exigée depuis 1.4 et sans effet avant, et sans les autres `-e` ton worker s'enregistrerait auprès de l'orchestrateur en ligne. Les deux sha256 évitent que chaque redéploiement refasse un GET sur `127.0.0.1:8000` (`defaults/main.yml:49-53`) : une fois les images posées, le serveur n'a plus besoin de tourner ; sans eux, un serveur arrêté fait échouer tous les redéploiements. Piège : si une tâche ultérieure pose un autre `vmlinux` ou `rootfs.ext4` directement dans le dossier d'images du worker, copie aussi le fichier dans `<dossier servi>` : la somme du script change alors avec lui, sinon le redéploiement (somme différente, donc téléchargement forcé) remet l'ancien fichier, ou échoue si le serveur est arrêté. Écris `make ansible-build` et cette commande `.venv/bin/ansible-playbook ansible/essai.yml -i ansible/inventaire-essai.ini -e …` (avec tous tes `-e`) dans `~/fire2-essai.sh`, hors du dépôt : les tâches 2.5, 2.7, 3.12, 4.3 (que 4.5 et 4.6 rejouent), 6.8, 6.11, 12.3, 12.7, 12.8, 12.10, 18.2 et 18.8 redéploient en le lançant.",
-        "Sur une machine `xsave=non` (fiche de 1.7) : ajoute à `~/fire2-essai.sh` `-e firecracker_jailer_bin=<ton script de lancement>` (variable du rôle, `defaults/main.yml:77`, lue par `worker.env.j2:14`). Le script doit finir par `exec` sur le vrai jailer installé par le rôle (`docs/ARCHITECTURE.md:90`). Prévois un second script du même genre pour Firecracker lancé sans jailer (4.4 et 5.1). Ne pose ni l'un ni l'autre dans `/usr/local/bin` sous le nom d'un vrai binaire : le rôle l'écraserait au prochain déploiement. Rien de cela n'a été essayé ici.",
+        {
+          "fais": "Prépare : `make ansible-install`, `make ansible-build`, puis pose `vmlinux` et `rootfs.ext4` dans un dossier servi par `python3 -m http.server 8000 --bind 127.0.0.1`.",
+          "points": [
+            "`make ansible-build` : le rôle copie `dist/worker` et `dist/fire2-shim` (`ansible/roles/fire2_worker/tasks/binary.yml`).",
+            "Images : télécharge-les avec un simple `curl -O` en lecture, depuis les adresses `FIRECRACKER_KERNEL_URL` et `FIRECRACKER_ROOTFS_URL` de ton `.env` (le stockage des images, pas une machine en ligne).",
+            "Rootfs : il se refait aussi avec `make rootfs ROOTFS_BASE=<rootfs de base>` (`Makefile:122-128`)."
+          ]
+        },
+        {
+          "fais": "Installe le worker avec le rôle `fire2_worker` seul, par un playbook, un inventaire et une commande `ansible-playbook` que tu écris dans `~/fire2-essai.sh`, hors du dépôt.",
+          "points": [
+            "Playbook et inventaire : `ansible/essai.yml` (`hosts: workers`, `become: true`, `roles: [fire2_worker]`) et `ansible/inventaire-essai.ini` (`[workers]` puis `localhost ansible_connection=local`). Ajoute les deux chemins à `.git/info/exclude` : git ne les suit pas.",
+            "Commande : écris `make ansible-build` puis `.venv/bin/ansible-playbook ansible/essai.yml -i ansible/inventaire-essai.ini -e …`, avec tous tes `-e`, dans `~/fire2-essai.sh`.",
+            "Adresses : `-e orchestrator_grpc_addr=127.0.0.1:7001 -e orchestrator_ts_ip=127.0.0.1 -e worker_advertised_host=127.0.0.1`. `orchestrator_ts_ip` est exigée depuis 1.4 et sans effet avant. Sans les autres `-e`, ton worker s'enregistrerait auprès de l'orchestrateur en ligne.",
+            "Images : `-e firecracker_kernel_url=http://127.0.0.1:8000/vmlinux -e firecracker_rootfs_url=http://127.0.0.1:8000/rootfs.ext4`.",
+            "Sommes : `-e firecracker_kernel_sha256=$(sha256sum <dossier servi>/vmlinux | cut -d' ' -f1) -e firecracker_rootfs_sha256=$(sha256sum <dossier servi>/rootfs.ext4 | cut -d' ' -f1)`.",
+            "Effet des sommes : chaque redéploiement évite un GET sur `127.0.0.1:8000` (`defaults/main.yml:49-53`), donc le serveur peut s'arrêter une fois les images posées. Sans elles, un serveur arrêté fait échouer tous les redéploiements.",
+            "Piège : si une tâche pose un autre `vmlinux` ou `rootfs.ext4` directement dans le dossier d'images du worker, copie-le aussi dans `<dossier servi>`, pour que la somme du script suive. Sinon le redéploiement télécharge l'ancien fichier, ou échoue si le serveur est arrêté.",
+            "Redéploiements : les tâches 2.5, 2.7, 3.12, 4.3 (que 4.5 et 4.6 rejouent), 6.8, 6.11, 12.3, 12.7, 12.8, 12.10, 18.2 et 18.8 redéploient en lançant ce script."
+          ]
+        },
+        {
+          "fais": "Sur une machine `xsave=non` (fiche de 1.7), ajoute à `~/fire2-essai.sh` `-e firecracker_jailer_bin=<ton script de lancement>`.",
+          "points": [
+            "Variable : `firecracker_jailer_bin` est une variable du rôle (`defaults/main.yml:77`), lue par `worker.env.j2:14`.",
+            "Script : il doit finir par `exec` sur le vrai jailer installé par le rôle (`docs/ARCHITECTURE.md:90`).",
+            "Second script : prévois-en un du même genre pour Firecracker lancé sans jailer (4.4 et 5.1).",
+            "Emplacement : ne pose aucun des deux dans `/usr/local/bin` sous le nom d'un vrai binaire, car le rôle l'écraserait au prochain déploiement.",
+            "Statut : rien de cela n'a été essayé ici."
+          ]
+        },
         "Crée une sandbox : `f2 new`, puis `f2 run <id> 'echo ok'`. Si la création rend 502, lis `journalctl -u fire2-worker` et `/tmp/api.log` : le message d'origine du worker n'est que dans le journal de l'API (`recherche/12-fire2-exploitation.md` §2.1.2). Si la machine n'est pas encore déclarée (1.7), lance `f2 essai` : il affiche aussi l'état de `fire2-worker`."
       ],
       "ou": [
@@ -745,7 +848,16 @@
       "pas": [
         "Crée la branche `ci-integration` depuis `main` (qui porte `ci.yml` depuis 1.5) et ajoute à `ci.yml` un job `integration` (`name: integration`), avec le même runner et le même `setup-go` que `test`. Ne le fais pas dépendre de `test` : les deux tournent en parallèle.",
         "Deux étapes : `go test -tags integration -count=1 -v -timeout 10m ./test/divergence/`, puis `go test -tags integration -count=1 -timeout 10m ./internal/...` pour les autres tests qui utilisent Postgres (`internal/testutil/postgres.go`). Docker est présent sur les runners hébergés (non vérifié ici). Ouvre une PR, attends le run vert de `integration` et fusionne-la sur `main`.",
-        "Si un scénario est rouge au premier run, c'est un trou connu ou un vrai défaut : ne supprime pas le test. La doc dit qu'aucun trou n'est ouvert aujourd'hui (`docs/state-divergence.md:20`) : corrige la cause. Le banc interdit `t.Skip` pour un trou : un scénario qui en révèle un reste rouge et échoue par `gap(...)` avec un renvoi vers `docs/state-divergence.md` (`test/divergence/CLAUDE.md`, section Conventions) ; ne fusionne qu'avec la suite verte, et un scénario sauté n'imprimerait pas `--- PASS`, donc la démo échouerait. Ne mets pas `continue-on-error` sur ce job : le run resterait vert et la démo ne pourrait pas passer au rouge. Si un scénario n'est instable que sous charge (les délais du banc sont courts : heartbeat 2 s, réapeurs 200 ms), ajoute `-parallel 4` à la commande et note la durée mesurée du job.",
+        {
+          "fais": "Si un scénario est rouge au premier run, corrige la cause au lieu de supprimer le test.",
+          "points": [
+            "Cause : un trou connu ou un vrai défaut. La doc dit qu'aucun trou n'est ouvert aujourd'hui (`docs/state-divergence.md:20`).",
+            "Règle du banc : `t.Skip` est interdit pour un trou ; un scénario qui en révèle un reste rouge et échoue par `gap(...)` avec un renvoi vers `docs/state-divergence.md` (`test/divergence/CLAUDE.md`, section Conventions).",
+            "Fusion : ne fusionne qu'avec la suite verte. Un scénario sauté n'imprimerait pas `--- PASS`, donc la démo échouerait.",
+            "`continue-on-error` : ne le mets pas sur ce job, car le run resterait vert et la démo ne pourrait pas passer au rouge.",
+            "Charge : si un scénario n'est instable que sous charge (délais courts du banc : heartbeat 2 s, réapeurs 200 ms), ajoute `-parallel 4` à la commande et note la durée mesurée du job."
+          ]
+        },
         "Démo : après cette fusion, crée la branche `demo-rouge-puis-vert` depuis `main` et neutralise la requête des orphelins de `ReconcileInventory` (`internal/packages/sandbox/repository_reconcile.go:186-193` : fais rendre `nil, nil` à l'appel `queryIDs` qui la suit), la première ligne du tableau « Contre-épreuve » de `docs/state-divergence.md:118`. Ouvre une PR en brouillon : le job `integration` doit passer au rouge, avec le scénario `B2` en échec d'après la doc (non lancé ici).",
         "Annule la modification et pousse : le job repasse au vert et les 21 scénarios apparaissent en `--- PASS` dans le journal. Ferme la PR sans la fusionner."
       ],

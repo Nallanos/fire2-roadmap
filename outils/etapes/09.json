@@ -106,7 +106,15 @@
       "pas": [
         "Écris `rootfs/images/dev/Dockerfile` : `FROM ubuntu:24.04` épinglé par digest (relève-le avec `docker buildx imagetools inspect ubuntu:24.04`), puis `apt-get install --no-install-recommends` des paquets de `tools.txt`, plus `systemd` (`install-agent.sh` écrit sous `/etc/systemd/system`, non essayé sans) et `iproute2`, et `rm -rf /var/lib/apt/lists/*` à la fin.",
         "Installe Node par le tarball officiel : `ARG NODE_VERSION` et `ARG NODE_SHA256` (lus sur nodejs.org, version LTS en cours), `sha256sum -c`, extraction sous `/usr/local`, que le `PATH` fixe de l'agent contient.",
-        "Écris `/etc/hosts` après l'extraction, pas dans le Dockerfile : Docker monte son propre `/etc/hosts` pendant un `RUN` et `docker export` le rend vide [non vérifié ici]. Dans `rootfs/build-image.sh` (pas suivant), juste après `docker export \"$cid\" | sudo tar -x -C \"$dir\"`, ajoute `echo \"127.0.0.1 localhost\" | sudo tee \"$dir/etc/hosts\" >/dev/null`. Ne mets rien dans `/etc/resolv.conf` : l'agent l'écrit à chaque démarrage et remplace un lien mort (tâche 7.6). Garde `echo dev > /etc/fire2-image` dans le Dockerfile (un fichier ordinaire, il est gardé) : 9.8 s'en sert pour voir, depuis la VM, sur quelle image elle a démarré.",
+        {
+          "fais": "Écris `/etc/hosts` dans `rootfs/build-image.sh`, juste après l'extraction de l'export, et non dans le Dockerfile.",
+          "points": [
+            "Pourquoi pas le Dockerfile : Docker monte son propre `/etc/hosts` pendant un `RUN`, et `docker export` le rend vide [non vérifié ici].",
+            "Ligne à ajouter après `docker export \"$cid\" | sudo tar -x -C \"$dir\"` (pas suivant) : `echo \"127.0.0.1 localhost\" | sudo tee \"$dir/etc/hosts\" >/dev/null`.",
+            "`/etc/resolv.conf` : ne mets rien, l'agent l'écrit à chaque démarrage et remplace un lien mort (tâche 7.6).",
+            "`/etc/fire2-image` : garde `echo dev > /etc/fire2-image` dans le Dockerfile. C'est un fichier ordinaire, il est conservé, et 9.8 s'en sert pour voir, depuis la VM, sur quelle image elle a démarré."
+          ]
+        },
         "Écris `rootfs/build-image.sh NOM [TAILLE_MIB]` (8192 par défaut) : `docker build`, `docker create`, puis `docker export \"$cid\" | sudo tar -x -C \"$dir\"`, `truncate -s` du fichier `dist/images/NOM.base.ext4` et `sudo mke2fs -t ext4 -d \"$dir\" -L rootfs \"$fichier\"` (les fichiers restent à root), `sudo chown` du fichier final. `fakeroot` à la place de `sudo` seulement si tu n'as pas sudo (non essayé ici). L'agent n'est pas encore dedans : c'est 9.3."
       ],
       "ou": [
@@ -155,7 +163,7 @@
         ]
       },
       "question": {
-        "q": "`docker export` rend un arbre de fichiers : que lui manque-t-il pour démarrer dans Firecracker, et où la recette le réécrit-elle ?",
+        "q": "`docker export` rend un arbre de fichiers : que lui manque-t-il pour démarrer dans Firecracker, et dans quel script réécrit-on `/etc/hosts` ?",
         "points": [
           "Pas de noyau ni d'init : le noyau vient de Firecracker, `systemd` est installé par la recette pour `install-agent.sh`.",
           "`/etc/hosts` et `/etc/resolv.conf` sont des fichiers que Docker monte à l'exécution : l'export les laisse vides, `build-image.sh` réécrit `/etc/hosts` après l'extraction (un `RUN` du Dockerfile n'y survit pas).",
@@ -227,7 +235,7 @@
           {
             "libelle": "Pas de clé d'hôte SSH, `/etc/hosts` connaît localhost",
             "motif": "^image_saine=oui$",
-            "aide": "`/etc/hosts` est vide après l'export (la recette ne le réécrit pas), ou une clé d'hôte SSH est restée : `install-agent.sh` n'a pas été lancé sur ce fichier."
+            "aide": "`/etc/hosts` est vide après l'export (`build-image.sh` ne l'a pas écrit après `tar -x`), ou une clé d'hôte SSH est restée : `install-agent.sh` n'a pas été lancé sur ce fichier."
           },
           {
             "libelle": "L'agent de fire2 est dans l'image",
@@ -472,7 +480,16 @@
         "Donne un nom à l'import : `fire2-thinpool-import-base NOM FICHIER` écrit `base-NOM.env`. L'ID de la base se tire parmi ceux qu'aucun autre `base-*.env` n'utilise, et le périphérique temporaire d'import (ligne 14) ne doit pas être partagé entre deux imports.",
         "Au premier import nommé, renomme l'ancien `base.env` en `base-dev.env` si celui-ci n'existe pas encore : la tâche 9.4 y a mis l'image dev, et les volumes déjà créés gardent leur base.",
         "Côté Ansible, remplace `firecracker_rootfs_url` par une liste `firecracker_images` (`name`, `url`, `sha256`, le sha256 est obligatoire) qui télécharge `NOM.ext4` et appelle le script pour chaque image.",
-        "Copie sur le worker d'essai `dist/rootfs.ext4` sous `/opt/fire2/firecracker/images/minimal.ext4` et `dist/images/dev.ext4` sous `/opt/fire2/firecracker/images/dev.ext4`, installe le script à jour, puis importe les deux.",
+        {
+          "fais": "Reconstruis `minimal` avec le même agent que `dev`, copie les deux images sur le worker d'essai, installe le script d'import à jour, puis importe les deux.",
+          "points": [
+            "Commandes : `make agent`, puis `make rootfs ROOTFS_BASE=<ta base>` et `make image NAME=dev` dans la foulée, sur le même `dist/agent`.",
+            "Pourquoi le même agent : sinon `minimal` garde l'agent de la dernière reconstruction de `make rootfs` et n'annonce ni `file.read`, `file.write`, `file.list`, `exec.secrets` ni `port.tunnel`. Une sandbox `minimal` rendrait alors un 400 sur les fichiers au lieu de les servir.",
+            "Copie de `minimal` : `dist/rootfs.ext4` vers `/opt/fire2/firecracker/images/minimal.ext4`.",
+            "Copie de `dev` : `dist/images/dev.ext4` vers `/opt/fire2/firecracker/images/dev.ext4`."
+          ]
+        },
+        "Mets à jour `~/fire2-essai.sh` (1.8) : retire `-e firecracker_kernel_url`, `-e firecracker_rootfs_url` et les deux `-e firecracker_*_sha256`, qui n'ont plus d'effet, et passe `-e @images-essai.json` (la liste `firecracker_images` avec `name`, `url`, `sha256` de chaque image ; le serveur d'images de 1.8 doit tourner, ou les sha256 doivent correspondre aux fichiers déjà posés).",
         "Déploie le worker de 9.5 seulement après ces imports : sans `base-dev.env`, il refuse toute création."
       ],
       "ou": [
@@ -560,7 +577,14 @@
         "Écris le test rouge `TestResolveImage` dans `orchestrator`, pour une fonction `resolveImage(name string) (string, error)` que `createSandbox` appellera : vide donne `dev`, `minimal` passe, `node:20-alpine` est refusé.",
         "Ajoute `KnownImages` (`dev`, `minimal`) dans `internal/packages/sandbox/model.go`. `createSandbox` (`http.go:147`) met `dev` quand le champ est vide et répond `400 unknown image \"x\" (known: dev, minimal)` sinon. Supprime `defaultImageForRuntime` (`http.go:622`) : `runtime` ne choisit plus l'image.",
         "Corrige les deux tests d'intégration qui envoient `node:20-alpine` : `internal/app/app_integration_test.go:352` (le helper `createSandbox`, appelé par plusieurs tests) et `create_sandbox_integration_test.go:138` : mets `dev`. Mets aussi `dev` à la place des trois noms Docker des `curl` de `make/sandbox.mk:91-99` (cible `sandbox-seed`), sinon ils recevraient des 400.",
-        "Écris la migration `<prochain numéro>_image_names.sql` (le plus grand numéro de `internal/db/migrations/` plus un ; vérifie ensuite que `ls internal/db/migrations | cut -d_ -f1 | sort | uniq -d` ne rend rien, deux fichiers au même numéro cassent le `dbmate up`) : `UPDATE sandboxes SET image = 'dev' WHERE image NOT IN ('dev', 'minimal')`. Un job de création rejoué relit `image` dans la ligne (`create_sandbox_worker.go:277`) et échouerait sur un ancien nom Docker.",
+        {
+          "fais": "Écris la migration `<prochain numéro>_image_names.sql` : `UPDATE sandboxes SET image = 'dev' WHERE image NOT IN ('dev', 'minimal')`.",
+          "points": [
+            "Numéro : le plus grand numéro de `internal/db/migrations/` plus un.",
+            "Contrôle : `ls internal/db/migrations | cut -d_ -f1 | sort | uniq -d` ne doit rien rendre, car deux fichiers au même numéro cassent le `dbmate up`.",
+            "Pourquoi : un job de création rejoué relit `image` dans la ligne (`create_sandbox_worker.go:277`) et échouerait sur un ancien nom Docker."
+          ]
+        },
         "Mets à jour les descriptions de l'outil MCP (`cmd/mcp/tools.go:17` et `:21` disent que `runtime` ne change pas d'image), déploie l'API d'essai et joue la preuve. Le worker ignore encore le champ : la tâche 9.8 le branche."
       ],
       "ou": [
@@ -750,7 +774,15 @@
       "pas": [
         "Dans `jailer_e2e_test.go`, ajoute `TestJailerBootAndMeasureSizes` : il lit `FIRE2_E2E_SIZES` (liste `VCPUxMIO`, par exemple `1x256 2x1024 2x2048`) et crée chaque VM avec `Manager.Create`, qui ne passe pas par `CheckSandboxSize` (appelé seulement par l'API en `http.go:117` et par le gRPC du worker en `grpc_client.go:49`) : la borne reste en place.",
         "Pour chaque taille, attends l'agent (`e2eExec`), lance `nproc` et lis `MemTotal` dans la VM, et logue `invite vcpu=2 mem=1024 voit_cpu=2 voit_mem_mib=NNN`.",
-        "Charge l'invité sur le modèle de `TestJailerMeasureLimits` (`jailer_e2e_test.go:762`) mais proportionnellement : un seul tmpfs (`/dev/shm`) rempli à 45 % de la mémoire invitée (les trois tmpfs de `cmd/agent/init.go:67-69` — `/dev/shm`, `/run`, `/tmp` — valent chacun 50 % de la RAM, remplis ensemble ils tueraient l'invité), 200 Mio écrits sur le disque avec `fsync`, `memory.current` échantillonné toutes les 10 ms.",
+        {
+          "fais": "Charge l'invité sur le modèle de `TestJailerMeasureLimits` (`jailer_e2e_test.go:762`), mais proportionnellement à sa taille.",
+          "points": [
+            "Mémoire : un seul tmpfs (`/dev/shm`), rempli à 45 % de la mémoire invitée.",
+            "Pourquoi un seul : les trois tmpfs de `cmd/agent/init.go:67-69` (`/dev/shm`, `/run`, `/tmp`) valent chacun 50 % de la RAM, et remplis ensemble ils tueraient l'invité.",
+            "Disque : 200 Mio écrits avec `fsync`.",
+            "Mesure : `memory.current` échantillonné toutes les 10 ms."
+          ]
+        },
         "Logue `marge vcpu=2 mem=1024 pic_mib=N depasse_mib=N limite_mib=N oom_kill=N` (`depasse_mib` est le pic moins la mémoire de l'invité, `oom_kill` se lit dans `memory.events`), puis vérifie que l'agent répond encore.",
         "Arrête le worker d'essai pendant la mesure (ses VM survivent, `KillMode=process`) : son audit de 30 s détruirait les VM du test, qui partagent son dossier de sandboxes. Relance-le ensuite.",
         "Reporte les chiffres dans le tableau « Measured limits » de `docs/ARCHITECTURE.md` et écris sous le tableau la règle de marge retenue : 64 Mio fixes si chaque `depasse_mib` reste au moins 16 Mio sous la marge, sinon une marge qui croît avec l'invité."
@@ -796,7 +828,11 @@
       "apres": "Tu sais si le noyau invité sait démarrer à 2 vCPU et 2 Gio, et de combien le cgroup dépasse la mémoire de l'invité à trois tailles.",
       "preuve": {
         "commandes": "echo \"== arrêt du worker d'essai\"\nf2h 'systemctl stop fire2-worker'\necho \"== mesure\"\nf2h \"cd ${FIRE2_SRC:?exporte FIRE2_SRC, le chemin du clone sur la machine KVM} && set -a && . /opt/fire2/worker.env && set +a && export PATH=\\$PATH:/usr/local/go/bin && FIRE2_E2E_SIZES='1x256 2x1024 2x2048' go test -count=1 -tags jailer_e2e -run TestJailerBootAndMeasureSizes -v ./internal/packages/sandboxmgr 2>&1 | grep -E 'invite vcpu=|marge vcpu=|^(--- |ok|FAIL)|^go: |panic:|build failed'\"\necho \"== relance du worker\"\nf2h 'systemctl start fire2-worker'",
-        "avant": "Le worker d'essai n'héberge aucune sandbox à garder : l'orchestrateur le déclare perdu après deux minutes de silence par défaut. Fais `export FIRE2_SRC=/chemin/du/clone` avant de coller : le chemin de ton clone de fire2 sur la machine KVM (`$PWD` si `FIRE2_HOTE=local`). Go est installé sur cette machine (`/usr/local/go/bin` supposé ; non vérifié ici) et `/opt/fire2/worker.env` (lignes `CLE=valeur`) est le fichier d'environnement du worker : vérifie que `bash -c '. /opt/fire2/worker.env'` passe.",
+        "avant": [
+          "Le worker d'essai n'héberge aucune sandbox à garder : l'orchestrateur le déclare perdu après deux minutes de silence par défaut.",
+          "Fais `export FIRE2_SRC=/chemin/du/clone` avant de coller : le chemin de ton clone de fire2 sur la machine KVM (`$PWD` si `FIRE2_HOTE=local`).",
+          "Go est installé sur cette machine (`/usr/local/go/bin` supposé ; non vérifié ici) et `/opt/fire2/worker.env` (lignes `CLE=valeur`) est le fichier d'environnement du worker : vérifie que `bash -c '. /opt/fire2/worker.env'` passe."
+        ],
         "attendu": "Pour chaque taille une ligne `invite` (le noyau voit les cœurs et presque toute la mémoire) et une ligne `marge` sans `oom_kill`, puis la réussite du test.",
         "controles": [
           {
@@ -857,7 +893,14 @@
         "Écris les tests rouges dans le nouveau `internal/packages/capacity/capacity_test.go` : `TestFootprint` (vCPU, mémoire invitée plus la marge de 9.9) et `TestFits` (table : empreintes déjà là plus la demande contre le budget moins `memReserveMiB`, avec un worker de 1 Gio qui refuse un invité de 1 Gio et un worker de 8 Gio qui accepte 2 Gio plus 1 Gio).",
         "Écris le paquet : `Size{Vcpu, MemMiB}`, `Footprint`, `Fits(cpuBudget, memBudgetMiB int, hosted []Size, want Size) bool`, avec la réserve de 384 Mio déplacée depuis `monitoring.go:57`. Une seule copie de la formule, que le worker et l'orchestrateur appellent.",
         "Remplace la borne : `CheckSandboxSize` (`monitoring.go:69`) refuse seulement au-dessus de `MaxSandboxVcpu` et `MaxSandboxMemMiB`, égaux à la plus grande taille mesurée en 9.9. Mets à jour `TestCheckSandboxSize` (`capacity_test.go:49`) et `TestGRPCRefusesASandboxLargerThanASlot` (renommé `TestGRPCRefusesASandboxOutOfBounds`, `grpc_client_test.go:128`).",
-        "Dans `create_sandbox_integration_test.go:157`, renomme `TestCreateSandbox_LargerThanASlot_400` en `TestCreateSandbox_OutOfBounds_400` et garde des demandes au-dessus des nouvelles bornes : `MaxSandboxMemMiB + 1`, `MaxSandboxVcpu + 1`, et 64 vCPU avec 65536 Mio. Parmi les cas d'avant, `SandboxVcpu + 1` (2 vCPU) passe sous la borne et cesse d'être un 400 : retire-le ; `4096` Mio et 8 vCPU / 8192 Mio restent des 400 tant qu'ils dépassent la borne mesurée en 9.9 (2 vCPU, 2048 Mio).",
+        {
+          "fais": "Dans `create_sandbox_integration_test.go:157`, renomme `TestCreateSandbox_LargerThanASlot_400` en `TestCreateSandbox_OutOfBounds_400` et garde des demandes au-dessus des nouvelles bornes.",
+          "points": [
+            "Cas à garder : `MaxSandboxMemMiB + 1`, `MaxSandboxVcpu + 1`, et 64 vCPU avec 65536 Mio.",
+            "Cas à retirer : `SandboxVcpu + 1` (2 vCPU) passe sous la borne et cesse d'être un 400.",
+            "Cas qui restent des 400 : `4096` Mio, et 8 vCPU / 8192 Mio, tant qu'ils dépassent la borne mesurée en 9.9 (2 vCPU, 2048 Mio)."
+          ]
+        },
         "Corrige les textes qui disent « maximum 1 vCPU / 256 » : `README.md:91`, `cmd/mcp/tools.go:19` et `:20`, et `docs/ARCHITECTURE.md` s'il y parle de la borne d'un slot."
       ],
       "ou": [
@@ -935,14 +978,22 @@
       "minutes": 105,
       "piece": "v.taille",
       "but": "Le `Manager` du worker connaît son budget en cœurs et en mémoire, refuse en `ErrAtCapacity` une sandbox qui ne tient pas, et garde la taille des VM adoptées après un redémarrage. Un refus `ResourceExhausted` du worker finit la création tout de suite par un `503` avec `Retry-After`, sans les cinq reprises.",
-      "pourquoi": "Le worker compte des sandboxes (`hosted >= m.capacity`, `manager.go:149`), pas des Mio : un invité de 1 Gio compterait pour un slot de 320 Mio, et un worker de 1 Gio sans swap finirait sous le tueur OOM (Out Of Memory) du noyau. Une VM adoptée par `attach` (`vm.go:211`) n'a aucune taille : un worker redémarré la compterait pour zéro. Et un `ErrAtCapacity` rendu par le worker (`grpc_client.go:100`) est aujourd'hui réessayé comme une panne (`create_sandbox_worker.go:285`), jusqu'à une minute de reprises (`retry_policy.go:10`), puis rendu en `502` : le client attend pour une demande que ce worker refusera encore.",
+      "pourquoi": "Le worker compte des sandboxes (`hosted >= m.capacity`, `manager.go:149`), pas des Mio : un invité de 1 Gio compterait pour un slot de 320 Mio, et un worker de 1 Gio sans swap finirait sous le tueur OOM (Out Of Memory) du noyau. Une VM adoptée par `attach` (`vm.go:211`) n'a aucune taille : un worker redémarré la compterait pour zéro. Un `ErrAtCapacity` du worker (`grpc_client.go:100`) est réessayé comme une panne (`create_sandbox_worker.go:285`, `retry_policy.go:10`), jusqu'à une minute, puis rendu en `502`.",
       "pas": [
         "Écris d'abord `TestCreateRefusesASandboxThatDoesNotFit` avec le `harness` de `manager_test.go:105` : budget de 1 Gio, un invité de 1 Gio refusé en `ErrAtCapacity`, un invité de 256 Mio accepté.",
         "Donne son budget au `Manager` : `SetBudget(cpu, memMiB)` appelé avec `SetCapacity` (`monitoring.go:219`). `Create` (`manager.go:134`) appelle `capacity.Fits` avec les tailles des VM hébergées et répond `ErrAtCapacity` si non. Sans `SetBudget`, `Create` garde le compte de sandboxes actuel : les tests existants ne changent pas.",
         "Garde la taille des VM adoptées : `attach` (`vm.go:211`) crée un `CreateInput{ID}` sans taille. Relis la taille dans `vm.json` (`ReadVMConfig`, `runtime/client.go:258`). Test : `TestRecoveredSandboxesKeepTheirSize`, sur le modèle de `TestRecoveredSandboxesAreTracked`.",
         "Vérifie que les doublures de `SandboxManager` des tests du worker compilent avec la nouvelle méthode.",
         "Durcis d'abord `TestC3_WorkerRefusesTheCreate` (`scenarios_lifecycle_test.go:77`) : lis le code de `TryCreate`, vérifie qu'il vaut `503` et logue `t.Logf(\"C3: worker refuse, http=%d\", code)`. Vois-le rouge : il rend `502` aujourd'hui.",
-        "Dans `stepStartSandbox` (`create_sandbox_worker.go:284`), quand `status.Code(grpcErr)` vaut `codes.ResourceExhausted`, relis la sandbox et rends ce que `settled` (ligne 145) rend si elle est déjà finie (`TestC5_` attend un `502` dans ce cas), sinon termine la création comme `stepAssign` le fait pour un parc plein : `maybeCleanup` avec `isFinal` vrai et une erreur qui enveloppe `ErrClusterFull`. Rejoue `TestC3_` et `TestC5_` ; non vérifié ici : `TestC5_` repose sur des refus répétés du worker, et si elle devient rouge, donne-lui un autre moyen de garder le job en reprise (une erreur `Unavailable`, par exemple)."
+        {
+          "fais": "Dans `stepStartSandbox` (`create_sandbox_worker.go:284`), traite `codes.ResourceExhausted` (lu par `status.Code(grpcErr)`) comme un refus définitif, pas comme une panne à réessayer.",
+          "points": [
+            "Sandbox déjà finie : relis-la et rends ce que `settled` (ligne 145) rend dans ce cas ; `TestC5_` attend alors un `502`.",
+            "Sinon : termine la création comme `stepAssign` le fait pour un parc plein, avec `maybeCleanup` et `isFinal` vrai, et une erreur qui enveloppe `ErrClusterFull`.",
+            "Rejoue `TestC3_` et `TestC5_`.",
+            "Non vérifié ici : `TestC5_` repose sur des refus répétés du worker. Si elle devient rouge, donne-lui un autre moyen de garder le job en reprise (une erreur `Unavailable`, par exemple)."
+          ]
+        }
       ],
       "ou": [
         {
@@ -1048,10 +1099,26 @@
       "but": "`AssignWorker` additionne les empreintes des sandboxes déjà sur le worker et refuse celui où la demande ne tient pas (option : utile quand le parc a des workers de tailles différentes) ; le planificateur retombe alors sur un autre worker, et une sandbox de 2 Gio finit sur le gros worker, jamais sur le petit.",
       "pourquoi": "`AssignWorker` lit seulement `capacity` (`repository_postgres.go:191`) et compte des sandboxes (`count(*) … < $3`, ligne 203) : avec des tailles variables, un worker à 3 sandboxes de 2 Gio passerait pour moins plein qu'un worker à 4 sandboxes de 256 Mio.",
       "pas": [
-        "Écris d'abord deux scénarios rouges dans `test/divergence/scenarios_capacity_test.go` : `TestE3_BigSandboxGoesToTheWorkerThatFitsIt` (un worker `small` de 2 vCPU et `memBudgetFor(1)`, un `big` de 8 vCPU et 8192 Mio ; trois sandboxes de 2 vCPU et 2048 Mio, le quatrième est refusé en 503) et `TestE4_SizesAreSummedNotCounted` (un worker de 4096 Mio : deux sandboxes de 1024 Mio passent, un de 2048 Mio est refusé en 503, un troisième de 1024 Mio passe). Calcule les nombres du journal au lieu de les écrire : compte les sandboxes par worker (`SELECT worker_id, count(*) FROM sandboxes WHERE worker_id IS NOT NULL GROUP BY worker_id`), lis le code HTTP de chaque réponse, puis `t.Logf(\"E3: placed big=%d small=%d refused=%d\", big, small, code4)` et `t.Logf(\"E4: 1024,1024 ok; 2048 refused=%d; 1024 ok=%d\", c3, c4)` (ajoute `t.Fatalf` si les nombres, ou les deux premiers codes de E4, ne valent pas 3, 0, 503 et 201, 201).",
+        {
+          "fais": "Écris d'abord deux scénarios rouges dans `test/divergence/scenarios_capacity_test.go` : `TestE3_BigSandboxGoesToTheWorkerThatFitsIt` et `TestE4_SizesAreSummedNotCounted`.",
+          "points": [
+            "`E3` : un worker `small` de 2 vCPU et `memBudgetFor(1)`, un `big` de 8 vCPU et 8192 Mio ; trois sandboxes de 2 vCPU et 2048 Mio sont placées, la quatrième est refusée en 503.",
+            "`E4` : un worker de 4096 Mio ; deux sandboxes de 1024 Mio passent, une de 2048 Mio est refusée en 503, une troisième de 1024 Mio passe.",
+            "Journal : calcule les nombres au lieu de les écrire. Compte les sandboxes par worker avec `SELECT worker_id, count(*) FROM sandboxes WHERE worker_id IS NOT NULL GROUP BY worker_id`, et lis le code HTTP de chaque réponse.",
+            "Lignes : `t.Logf(\"E3: placed big=%d small=%d refused=%d\", big, small, code4)` et `t.Logf(\"E4: 1024,1024 ok; 2048 refused=%d; 1024 ok=%d\", c3, c4)`.",
+            "Garde-fou : `t.Fatalf` si `E3` ne donne pas 3, 0 et 503, ou si les deux premiers codes de `E4` ne valent pas 201 et 201."
+          ]
+        },
         "Ajoute les deux aides que ces scénarios demandent : l'option `WithBudget(cpu, memMiB)` à côté de `WithCapacity` (`simworker.go:82`, budgets posés en `:124`) et `TryCreateSized(vcpu, memMiB)` à côté de `TryCreate` (`cluster.go:217`, qui n'envoie que `runtime` et `ttl`).",
         "Dans `AssignWorker` (`repository_postgres.go:177`), lis `cpu_budget` et `mem_budget` avec `capacity` sous le verrou de la ligne du worker (ligne 191), lis la taille des sandboxes déjà là (mêmes statuts que le `count(*)`) et celle de la sandbox à placer, appelle `capacity.Fits` ; si non, rends `ErrWorkerFull`. La formule reste en Go : pas de copie en SQL.",
-        "Laisse le tirage pondéré du planificateur tel quel : `stepAssign` (`create_sandbox_worker.go:191`) retire déjà un worker qui répond `ErrWorkerFull` et en tire un autre. Écris dans `docs/ARCHITECTURE.md` la politique retenue : répartir (le moins chargé d'abord, comportement actuel, recommandé tant qu'il y a peu de workers) ou remplir le plus petit worker qui convient (garde les gros workers libres, à choisir si des demandes de 2 Gio sont refusées alors qu'un gros worker est vide).",
+        {
+          "fais": "Laisse le tirage pondéré du planificateur tel quel, et écris dans `docs/ARCHITECTURE.md` la politique de placement retenue.",
+          "points": [
+            "Pourquoi le laisser : `stepAssign` (`create_sandbox_worker.go:191`) retire déjà un worker qui répond `ErrWorkerFull` et en tire un autre.",
+            "Répartir : le moins chargé d'abord, comportement actuel, recommandé tant qu'il y a peu de workers.",
+            "Remplir le plus petit worker qui convient : garde les gros workers libres ; à choisir si des demandes de 2 Gio sont refusées alors qu'un gros worker est vide."
+          ]
+        },
         "Ajoute un cas de taille au test de `AssignWorker` (`internal/packages/sandbox/repository_test.go:170` utilise déjà `ErrWorkerFull`) et rejoue toute la suite de dérive une fois."
       ],
       "ou": [
@@ -1149,7 +1216,15 @@
       "but": "Une demande qui ne tiendra sur aucun worker, même vide, reçoit un `422` qui dit ce que le plus grand worker offre (option : utile quand des clients demandent des tailles que le parc ne tient pas et réessaient pour rien) ; un worker assez grand mais plein reste un `503` avec `Retry-After`.",
       "pourquoi": "Depuis 9.10, on peut demander une sandbox de 2 Gio à un parc de workers de 1 Gio : la demande entre dans la file, `stepAssign` écarte chaque worker, et le client reçoit « no worker capacity available » avec `Retry-After: 30` (`http.go:236`). Le client réessaiera pour rien : sa demande ne tiendra jamais. Les deux cas appellent deux réponses.",
       "pas": [
-        "Écris les tests rouges dans `internal/app/create_sandbox_integration_test.go` : ajoute `TestCreateSandbox_TooLargeForEveryWorker_422` (le worker de 2 vCPU et 952 Mio est déjà dans `TestCreateSandbox_OutOfBounds_400` ; la demande est de 2 vCPU et 2048 Mio, dans la borne de 9.10 ; attend un 422 et aucune ligne en base ; logue le corps lu, `t.Logf(\"refus: %s\", strings.TrimSpace(string(body)))`, et vérifie avec `strings.Contains` qu'il contient `largest worker offers 2 vCPU / 504 MiB`) et `TestCreateSandbox_FullWorkerIsNotTooSmall_503` (un worker de 4 Gio dont les sandboxes déjà là remplissent le budget : le 503 garde son `Retry-After`). Le test 400 de 9.10 reste.",
+        {
+          "fais": "Écris les tests rouges dans `internal/app/create_sandbox_integration_test.go` : `TestCreateSandbox_TooLargeForEveryWorker_422` et `TestCreateSandbox_FullWorkerIsNotTooSmall_503`.",
+          "points": [
+            "422 : le worker de 2 vCPU et 952 Mio est déjà dans `TestCreateSandbox_OutOfBounds_400` ; la demande est de 2 vCPU et 2048 Mio, dans la borne de 9.10. Attends un 422 et aucune ligne en base.",
+            "Journal du 422 : `t.Logf(\"refus: %s\", strings.TrimSpace(string(body)))`, puis `strings.Contains` sur `largest worker offers 2 vCPU / 504 MiB`.",
+            "503 : un worker de 4 Gio dont les sandboxes déjà là remplissent le budget ; le 503 garde son `Retry-After`.",
+            "Le test 400 de 9.10 reste."
+          ]
+        },
         "Ajoute `capacity.Largest(cpuBudget, memBudgetMiB) Size` (la plus grande taille qu'un worker vide héberge : sa mémoire moins la réserve et la marge), avec `TestLargest` dans le paquet `capacity`.",
         "Dans `createSandbox` (`http.go:141`, juste après la liste des workers), garde les workers qui ne sont pas `inactive` : si `capacity.Fits(w.Budget.Cpu_budget, w.Budget.Mem_budget, nil, demande)` est faux pour tous, réponds `422` avec `no worker is large enough: asked 2 vCPU / 2048 MiB, largest worker offers 2 vCPU / 504 MiB` (504 = 952 moins 384 moins 64, si 9.9 garde 64 Mio de marge).",
         "Décide du cas où seul un worker `inactive` serait assez grand : recommandé, un 503, parce qu'il peut revenir ; écris-le dans le test.",
@@ -1237,7 +1312,15 @@
       "but": "Dans une sandbox neuve de 2 vCPU et 1 Gio sur l'image dev, `git clone` d'Express v5.3.0, `npm install` et `npm test` passent, aucun processus n'est tué par le cgroup, et après `f2 clean` rien ne reste sur l'hôte.",
       "pourquoi": "C'est le scénario d'acceptation de la recherche (60 §7.2), sans le push : il ne passe que si l'image, la taille, le budget du worker et le réseau tiennent ensemble. L'énoncé de l'étape parle de `npm ci` ; Express v5.3.0 n'a pas de `package-lock.json` (son `.npmrc` pose `package-lock=false`), donc `npm ci` y échoue et la démo utilise `npm install`.",
       "pas": [
-        "Prépare le worker d'essai : réseau de l'étape 7, image dev importée, budget d'au moins 2 vCPU et 1472 Mio de mémoire (1024 plus 64 de marge plus 384 de réserve). Le budget est celui de la machine (`MemTotal` et nombre de cœurs), ou `WORKER_CPU_BUDGET` et `WORKER_MEM_BUDGET` de `worker.env` ; retire `WORKER_MAX_SANDBOXES` s'il y est, il plafonne le nombre de sandboxes. `export F2_DELAI=230` pour que `f2 run` attende une commande longue (plafond d'exec de 4 minutes, `client.go:82`).",
+        {
+          "fais": "Prépare le worker d'essai : réseau de l'étape 7, image dev importée, budget d'au moins 2 vCPU et 1472 Mio de mémoire.",
+          "points": [
+            "1472 Mio = 1024 plus 64 de marge plus 384 de réserve.",
+            "Budget : celui de la machine (`MemTotal` et nombre de cœurs), ou `WORKER_CPU_BUDGET` et `WORKER_MEM_BUDGET` de `worker.env`.",
+            "Retire `WORKER_MAX_SANDBOXES` de `worker.env` s'il y est : il plafonne le nombre de sandboxes.",
+            "Fais `export F2_DELAI=230` pour que `f2 run` attende une commande longue (plafond d'exec de 4 minutes, `client.go:82`)."
+          ]
+        },
         "Lance les commandes de la preuve ; si `npm install` finit par `Killed`, lis `memory.events` et `memory.peak` du cgroup côté hôte avant de toucher aux tailles.",
         "Écris `docs/mesures/etape9-express.md` : durée du clone, de `npm install` (la mesure ci-dessous) et de `npm test`, `memory.peak` du cgroup, version de npm (le `.npmrc` d'Express pose `min-release-age=7`, un réglage de npm récent ; non vérifié ici : un npm plus ancien le signale sans échouer).",
         "Rejoue deux fois et compare les durées : une seule exécution ne donne aucune variance.",

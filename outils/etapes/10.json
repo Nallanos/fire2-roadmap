@@ -16,7 +16,14 @@
    "pourquoi": "Aujourd'hui un agent ne lit un fichier que par `exec`, dont la sortie est du texte : les octets qui ne sont pas de l'UTF-8 reviennent en U+FFFD. Un binaire n'arrive donc jamais intact. Cette tâche pose la brique la plus basse, dans la VM, sans toucher à l'hôte.",
    "pas": [
     "Dans `proto/agent/v1/agent.proto`, ajoute à `AgentService` une méthode `ReadFile`. La requête porte le chemin en `bytes` (un nom de fichier Linux n'est pas forcément de l'UTF-8, et un champ `string` le refuserait) et un `offset` ; la réponse est un flux de messages `bytes data`. Lance `make proto`.",
-    "Écris trois tests d'abord, dans `internal/packages/agent/grpc_server_test.go`, avec `newTestClient`. `TestGRPCReadFileStreamsIn32KiBChunks` lit un fichier de 100 000 octets : 4 messages (trois de 32 768 octets, un de 1 696), le même sha256 que l'original, et une seconde lecture avec `offset` 32 768 qui rend le reste ; il journalise `t.Logf(\"chunks=%d last=%d\", n, dernier)`. `TestGRPCReadFileReportsMissingFileAndDirectory` attend `NotFound` pour un chemin absent et `InvalidArgument` pour un dossier. `TestGRPCReadFileReadsAProcFileWhoseSizeIsZero` lit `/proc/self/status` et attend du contenu.",
+    {
+     "fais": "Écris trois tests d'abord, dans `internal/packages/agent/grpc_server_test.go`, avec `newTestClient`.",
+     "points": [
+      "`TestGRPCReadFileStreamsIn32KiBChunks` : un fichier de 100 000 octets donne 4 messages (trois de 32 768 octets, un de 1 696) et le même sha256 que l'original. Une seconde lecture avec `offset` 32 768 rend le reste. Le test journalise `t.Logf(\"chunks=%d last=%d\", n, dernier)`.",
+      "`TestGRPCReadFileReportsMissingFileAndDirectory` : attend `NotFound` pour un chemin absent et `InvalidArgument` pour un dossier.",
+      "`TestGRPCReadFileReadsAProcFileWhoseSizeIsZero` : lit `/proc/self/status` et attend du contenu."
+     ]
+    },
     "Lance les trois : ils échouent. Ajoute ensuite `ReadFile` dans `grpc_server.go`, avec l'ouverture et la lecture dans `service.go`, sur le modèle de `Exec`.",
     "Lis jusqu'à `io.EOF`, jamais jusqu'à la taille donnée par `Stat`. Envoie un message par lecture non vide, dans une copie du tampon : un message ne doit pas être modifié après `Send`, et c'est pour cela que `streamWriter.Write` clone déjà ses octets.",
     "Refuse un chemin vide ou relatif avec `InvalidArgument`. `toStatus` range aujourd'hui `fs.ErrNotExist` sous `InvalidArgument` (juste pour un `cwd`) : pour un fichier absent, rends `NotFound`, que l'hôte saura traduire en 404. Ajoute `file.read` à `GetInfo` (8.1) : un agent plus ancien ne l'annonce pas, et la couche du dessus s'en sert pour le refuser (10.3)."
@@ -108,10 +115,37 @@
    "pourquoi": "L'envoi de fichiers d'E2B ouvre le chemin final en `O_TRUNC` et le remplit sur place : une coupure laisse un fichier tronqué. Sans écriture atomique, un envoi interrompu par une connexion qui tombe remplace un `package.json` par sa moitié.",
    "pas": [
     "Dans `agent.proto`, ajoute `WriteFile`, un appel dont la requête est un flux : un premier message avec le chemin (`bytes`) et le mode, puis des morceaux de données, puis un message de fin qui porte la taille totale annoncée. La réponse donne la taille écrite et son sha256. Lance `make proto`.",
-    "Écris six tests d'abord, dans `grpc_server_test.go`. `TestGRPCWriteFileCommitsOnlyWhenComplete` envoie la moitié d'un fichier de 100 000 octets sur un chemin qui existe déjà, relit le chemin pendant l'envoi (il garde l'ancien contenu : journalise `pendant_envoi=ancien`), puis termine et relit le nouveau. `TestGRPCWriteFileCutStreamLeavesTheTargetAndNoTempFile` annule le contexte du client après 40 000 octets, attend avec une boucle (1 s au plus, pas de 10 ms) que le dossier ne contienne plus que la cible, car le nettoyage du temporaire est asynchrone, et journalise `apres_coupure=ancien temp=0` quand le dossier ne contient que la cible. `TestGRPCWriteFileRefusesWhatExceedsTheCap` abaisse le plafond à 50 000 octets, attend `ResourceExhausted` et journalise `apres_plafond=absent temp=0`. `TestGRPCWriteFileRefusesACommitWithTheWrongSize` attend `InvalidArgument` et la cible intacte. `TestGRPCWriteFileKeepsTheModeOfAnExistingFile` écrit avec le mode 0 sur un fichier existant en 0755 et journalise `mode_garde=0755` ; `TestGRPCWriteFileDefaultsTo0644` écrit un fichier neuf avec le mode 0 et journalise `mode_defaut=0644`.",
-    "Implémente dans `service.go` : crée le dossier parent s'il manque, ouvre un fichier temporaire dans le même dossier que la cible (nom `.<nom>.fire2-part-<aléa>`, `O_EXCL`, mode 0600), écris les morceaux en comptant les octets, puis au message de fin compare la taille, `Sync`, applique le mode demandé (mode absent ou 0 : celui du fichier existant, sinon 0644, jamais 000 : l'API HTTP et l'outil MCP ne portent pas de mode), et `Rename`. Tout autre chemin de sortie (erreur, contexte annulé, flux fermé sans message de fin) ferme et supprime le temporaire.",
+    {
+     "fais": "Écris six tests d'abord, dans `grpc_server_test.go`.",
+     "points": [
+      "`TestGRPCWriteFileCommitsOnlyWhenComplete` : envoie la moitié d'un fichier de 100 000 octets sur un chemin qui existe déjà, relit le chemin pendant l'envoi (il garde l'ancien contenu : journalise `pendant_envoi=ancien`), puis termine et relit le nouveau.",
+      "`TestGRPCWriteFileCutStreamLeavesTheTargetAndNoTempFile` : annule le contexte du client après 40 000 octets. Le nettoyage du temporaire est asynchrone : attends avec une boucle (1 s au plus, pas de 10 ms) que le dossier ne contienne plus que la cible, puis journalise `apres_coupure=ancien temp=0`.",
+      "`TestGRPCWriteFileRefusesWhatExceedsTheCap` : abaisse le plafond à 50 000 octets, attend `ResourceExhausted` et journalise `apres_plafond=absent temp=0`.",
+      "`TestGRPCWriteFileRefusesACommitWithTheWrongSize` : attend `InvalidArgument` et la cible intacte.",
+      "`TestGRPCWriteFileKeepsTheModeOfAnExistingFile` : écrit avec le mode 0 sur un fichier existant en 0755 et journalise `mode_garde=0755`.",
+      "`TestGRPCWriteFileDefaultsTo0644` : écrit un fichier neuf avec le mode 0 et journalise `mode_defaut=0644`."
+     ]
+    },
+    {
+     "fais": "Implémente `WriteFile` dans `service.go` : écris dans un fichier temporaire du dossier de la cible, puis renomme-le sur la cible une fois tout vérifié.",
+     "points": [
+      "Dossier parent : crée-le s'il manque.",
+      "Temporaire : dans le même dossier que la cible, nom `.<nom>.fire2-part-<aléa>`, ouvert avec `O_EXCL` et le mode 0600. Écris les morceaux en comptant les octets.",
+      "Message de fin : compare la taille (différente : `InvalidArgument`, cible intacte), fais `Sync`, applique le mode demandé, puis `Rename`.",
+      "Mode : s'il est absent ou 0, garde celui du fichier existant, sinon 0644, jamais 000 (l'API HTTP et l'outil MCP ne portent pas de mode).",
+      "Toute autre sortie (erreur, contexte annulé, flux fermé sans message de fin) : ferme et supprime le temporaire."
+     ]
+    },
     "Pose le plafond dans une variable de paquet `maxFileBytes` (256 Mio par défaut) pour que le test puisse l'abaisser. Dépasse-le : `ResourceExhausted`, temporaire supprimé, cible intacte. Ajoute `file.write` à `GetInfo`.",
-    "Donne au fichier l'uid et le gid du fichier qu'il remplace, sinon ceux du dossier parent existant (`os.Stat` puis `Chown` avant le `Rename`, en ignorant `EPERM` dans les tests qui ne tournent pas en root). Les commandes de `exec` tournent en root et celles de fond sous un autre utilisateur depuis l'étape 8 : un fichier à l'uid du parent reste écrivable par les deux."
+    {
+     "fais": "Donne au fichier l'uid et le gid du fichier qu'il remplace, sinon ceux du dossier parent existant.",
+     "points": [
+      "Comment : `os.Stat`, puis `Chown` avant le `Rename`. Dans les tests qui ne tournent pas en root, ignore `EPERM`.",
+      "Pourquoi : les commandes de `exec` tournent en root et celles de fond sous un autre utilisateur depuis l'étape 8. Un fichier à l'uid du parent reste écrivable par les deux.",
+      "Piège : un dépôt cloné par l'un n'est pas utilisable par `git` de l'autre sans `-c safe.directory=<dépôt>` ou `runuser -l user -c`.",
+      "Dossier créé par `exec` : il demande `chown -R user:user` avant qu'un processus de fond y écrive (8.12)."
+     ]
+    }
    ],
    "ou": [
     {
@@ -204,10 +238,27 @@
    "pourquoi": "Les octets d'un fichier ne passent aujourd'hui que par `exec`, qui les rend en texte, et le protocole du worker est unaire : le flux de l'agent s'arrête à la frontière de l'hôte. Cette tâche ouvre le trajet agent, worker pour la lecture (proto, runtime, gestionnaire, trois doublures de test, codes d'erreur) ; la route HTTP vient en 10.4, l'écriture et la liste reprennent ce trajet ensuite.",
    "pas": [
     "Dans `proto/worker/v1/worker.proto`, ajoute `ReadFile` (réponse en flux). Réutilise pour les morceaux le même type de message que l'agent, pour n'écrire la conversion qu'une fois. `make proto`.",
-    "Dans `internal/packages/runtime/client.go`, ajoute `ReadFile` à côté de `Exec` et sors de `Exec` l'ouverture du client gRPC sur `exec.sock`. Garde `execTimeout` (4 minutes) pour `Exec`. Avant d'ouvrir le flux, fais le contrôle de 8.7 (`GetInfo`, même cache) : sans `file.read`, rends `FailedPrecondition` avec un texte du genre `sandbox agent api_level 1 has no file.read: rebuild the rootfs`. Écris `TestFileCallsRefuseAnAgentWithoutTheCapability` avec un faux agent qui ne l'annonce pas. 10.5, 10.6 et 10.12 refont le même contrôle pour `file.write`, `file.list` et `exec.secrets`. Pour `ReadFile`, pose un délai d'inactivité de 30 s remis à zéro à chaque morceau. La connexion doit vivre jusqu'à la fin du flux : le `defer conn.Close()` de `Exec` ne convient pas, rends un lecteur qui la ferme à sa fermeture. Écris `TestReadFileThroughTheFakeSocket` dans `exec_test.go` avec `newFakeExecSocket`, qui sert le vrai agent sans VM.",
+    {
+     "fais": "Dans `internal/packages/runtime/client.go`, ajoute `ReadFile` à côté de `Exec` et sors de `Exec` l'ouverture du client gRPC sur `exec.sock`.",
+     "points": [
+      "`execTimeout` : garde les 4 minutes pour `Exec`. Pour `ReadFile`, pose un délai d'inactivité de 30 s remis à zéro à chaque morceau.",
+      "Connexion : elle doit vivre jusqu'à la fin du flux. Le `defer conn.Close()` de `Exec` ne convient pas : rends un lecteur qui ferme la connexion à sa fermeture.",
+      "Capacité : avant d'ouvrir le flux, fais le contrôle de 8.7 (`GetInfo`, même cache). Sans `file.read`, rends `FailedPrecondition` avec un texte du genre `sandbox agent api_level 1 has no file.read: rebuild the rootfs`.",
+      "`TestFileCallsRefuseAnAgentWithoutTheCapability` : écris-le avec un faux agent qui ne l'annonce pas. 10.5, 10.6 et 10.12 refont le même contrôle pour `file.write`, `file.list` et `exec.secrets`.",
+      "`TestReadFileThroughTheFakeSocket` : écris-le dans `exec_test.go` avec `newFakeExecSocket`, qui sert le vrai agent sans VM."
+     ]
+    },
     "Dans `sandboxmgr`, ajoute `Manager.ReadFile` avec les contrôles de `Manager.Exec` (sandbox connue et `RUNNING`), puis la méthode sur l'interface `vm`, sur `firecrackerVM` et sur `SandboxManager`. Trois doublures de test ne compilent plus : `fakeVM` (interface `vm`), `FakeVMs` et `sandboxManagerStub` (`SandboxManager`) ; `execManager` hérite de `sandboxManagerStub`. Donne-leur une version qui rend `errors.ErrUnsupported` : le banc de divergence n'a pas besoin de simuler des fichiers.",
     "Dans `worker/grpc_client.go`, ajoute le handler à côté de `ExecInSandbox`, avec `checkSandboxID`, puis l'appel correspondant dans `orchestrator/grpc_client.go`, comme `Exec`.",
-    "Pour les erreurs, ne reprends pas `sandboxError` seul : écris `fileError` sur le modèle de `execError`, qui ne laisse passer de l'agent que `InvalidArgument`, `Unavailable`, `DeadlineExceeded` et `Canceled` et range tout le reste, `NotFound` compris, en `Internal`. `fileError` laisse passer aussi `NotFound`, `AlreadyExists` et `ResourceExhausted` avec le message de l'agent, garde le message d'un `FailedPrecondition` (un agent sans la capacité), et renvoie à `sandboxError` pour une sandbox inconnue ou arrêtée. Écris `TestFileErrorKeepsTheFileCodes` dans `grpc_client_test.go` : une table, un code par ligne. Les tâches suivantes réutilisent `fileError`."
+    {
+     "fais": "Écris `fileError` sur le modèle de `execError`, pour les erreurs de fichiers. Ne reprends pas `sandboxError` seul.",
+     "points": [
+      "`execError` : ne laisse passer de l'agent que `InvalidArgument`, `Unavailable`, `DeadlineExceeded` et `Canceled`, et range tout le reste, `NotFound` compris, en `Internal`.",
+      "`fileError` : laisse passer aussi `NotFound`, `AlreadyExists` et `ResourceExhausted` avec le message de l'agent, et garde le message d'un `FailedPrecondition` (un agent sans la capacité).",
+      "Sandbox inconnue ou arrêtée : renvoie à `sandboxError`.",
+      "`TestFileErrorKeepsTheFileCodes` dans `grpc_client_test.go` : une table, un code par ligne. Les tâches suivantes réutilisent `fileError`."
+     ]
+    }
    ],
    "ou": [
     {
@@ -289,7 +340,15 @@
    "pourquoi": "Le worker sait lire un fichier depuis 10.3, mais l'API HTTP n'a aucune route qui le rende, et `execHTTPError` ne sait pas dire 404 ni 413. Cette tâche ouvre la route et sa table de codes HTTP ; l'écriture et la liste les reprennent ensuite (la suppression et l'archive aussi, si tu fais les tâches en option 10.7 à 10.9).",
    "pas": [
     "Écris les tests d'abord avec `FakeWorkerServer` : ajoute `ReadFileFunc` comme `ExecFunc` (`internal/testutil/fakeworker.go`). `TestFilesGetAnswers404BeforeAnyByte`, `TestFilesGetOfAnEmptyFileAnswers200` et `TestFilesMapsGRPCCodesToHTTP` (une table : chaque code gRPC de `filesHTTPError` donne son code HTTP). Ils ne compilent pas encore.",
-    "Dans `http.go`, écris une fonction `filesHTTPError` séparée de `execHTTPError` et ne touche pas à celle-ci : elle rend 400 pour `FailedPrecondition`, qui veut dire `sandbox not running` depuis `sandboxError`. Table : `InvalidArgument` 400 avec le message du worker, `NotFound` 404, `AlreadyExists` 409, `ResourceExhausted` 413, `FailedPrecondition` 400 avec le message du worker (sandbox arrêtée, ou agent sans la capacité : le texte dit de reconstruire le rootfs), `Unavailable` 503, `DeadlineExceeded` 504, le reste 500. Les tâches suivantes la réutilisent.",
+    {
+     "fais": "Dans `http.go`, écris une fonction `filesHTTPError` séparée de `execHTTPError`, sans toucher à celle-ci.",
+     "points": [
+      "Pourquoi séparée : `execHTTPError` rend 400 pour `FailedPrecondition`, qui veut dire `sandbox not running` depuis `sandboxError`.",
+      "Table : `InvalidArgument` 400 avec le message du worker, `NotFound` 404, `AlreadyExists` 409, `ResourceExhausted` 413.",
+      "`FailedPrecondition` : 400 avec le message du worker (sandbox arrêtée, ou agent sans la capacité : le texte dit de reconstruire le rootfs).",
+      "`Unavailable` 503, `DeadlineExceeded` 504, le reste 500. Les tâches suivantes réutilisent cette fonction."
+     ]
+    },
     "Sors les contrôles de `exec` (auth, propriétaire sinon 404, sandbox `running`) dans une fonction commune, que `exec` appelle aussi ; ses tests existants doivent rester verts. `path` doit être absolu, sinon 400.",
     "Ajoute `GET /{id}/files` à `Routes`. Lis le premier message du flux avant d'écrire l'en-tête : une erreur donne alors un vrai code, et un `io.EOF` au premier `Recv` (fichier vide : l'agent n'envoie aucun message) donne un 200 vide. Rends `application/octet-stream`, copié par `io.CopyBuffer` avec un tampon de 32 Kio.",
     "Lance les trois tests, puis la preuve contre le worker d'essai."
@@ -324,7 +383,12 @@
    ],
    "apres": "Un fichier de 200 Ko qui n'est pas de l'UTF-8 sort de la VM par l'API avec le même sha256, un fichier vide donne un 200 vide, et chaque code gRPC de fichier a son code HTTP.",
    "preuve": {
-    "avant": "Prépare le worker d'essai : reconstruis l'image `dev` avec l'agent de ton arbre (`make image NAME=dev`, tâche 9.3), copie `dist/images/dev.ext4` sur la machine du worker dans `/opt/fire2/firecracker/images/dev.ext4`, puis importe-la avec `fire2-thinpool-import-base dev /opt/fire2/firecracker/images/dev.ext4` (tâche 9.6). Sans cet import le worker lance l'ancien agent sans le savoir. Relance ensuite le worker et l'orchestrateur d'essai avec le code de cette tâche. Non vérifié ici : que `make image` embarque bien l'agent de ton arbre, et que le script remplace une base de même nom (il doit répondre `imported`, pas `unchanged`).",
+    "avant": [
+     "Reconstruis l'image `dev` avec l'agent de ton arbre : `make image NAME=dev` (tâche 9.3).",
+     "Copie `dist/images/dev.ext4` sur la machine du worker dans `/opt/fire2/firecracker/images/dev.ext4`, puis importe-la avec `fire2-thinpool-import-base dev /opt/fire2/firecracker/images/dev.ext4` (tâche 9.6). Sans cet import, le worker lance l'ancien agent sans le savoir.",
+     "Relance le worker et l'orchestrateur d'essai avec le code de cette tâche.",
+     "Non vérifié ici : que `make image` embarque bien l'agent de ton arbre, et que le script remplace une base de même nom (il doit répondre `imported`, pas `unchanged`)."
+    ],
     "commandes": "echo \"== tests Go\"\ngo test -count=1 -v -run '^(TestFilesGetAnswers404BeforeAnyByte|TestFilesGetOfAnEmptyFileAnswers200|TestFilesMapsGRPCCodesToHTTP)$' ./internal/packages/orchestrator/ 2>&1 | grep -E '^(--- |FAIL|panic)'\nID=$(f2 new)\necho \"== lecture d'un fichier d'environ 200 Ko qui n'est pas de l'UTF-8\"\nSHA=$(f2 run $ID \"head -c 200000 /dev/urandom | tr -d '\\000\\n\\r' > /home/user/bin.dat; sha256sum < /home/user/bin.dat\" | head -n 1 | cut -d' ' -f1)\nf2 api GET \"/api/sandboxes/$ID/files?path=/home/user/bin.dat\" > /tmp/f2-sortie\ntail -n 1 /tmp/f2-sortie | sed 's/^/get /'\n[ \"$(head -n -1 /tmp/f2-sortie | head -c -1 | sha256sum | cut -d' ' -f1)\" = \"$SHA\" ] && echo lecture_identique=oui\necho \"== cas limites\"\nf2 run $ID ': > /home/user/vide' > /dev/null\nf2 api GET \"/api/sandboxes/$ID/files?path=/home/user/vide\" | tail -n 1 | sed 's/^/vide /'\nf2 api GET \"/api/sandboxes/$ID/files?path=/home/user/absent\" | tail -n 1 | sed 's/^/absent /'\nf2 api GET \"/api/sandboxes/$ID/files?path=relatif\" | tail -n 1 | sed 's/^/relatif /'\nf2 clean",
     "attendu": "Le fichier relu a le même sha256 que l'original, un fichier vide donne 200, un fichier absent 404, un chemin relatif 400, et les trois tests passent.",
     "controles": [
@@ -378,7 +442,16 @@
     "Dans `worker.proto`, ajoute `WriteFile` (requête en flux : début avec chemin et mode, morceaux, fin avec la taille). `make proto`.",
     "Ajoute `WriteFile` à `runtime.Client` (même délai d'inactivité de 30 s qu'en 10.3 ; `TestWriteFileThroughTheFakeSocket` dans `exec_test.go`), à `Manager`, à l'interface `vm`, à `firecrackerVM` et à `SandboxManager`, avec la même version `errors.ErrUnsupported` pour les trois faux.",
     "Ajoute le handler du worker, avec `fileError` de 10.3 (taille fausse en `InvalidArgument`, trop gros en `ResourceExhausted`) et le contrôle de la capacité `file.write` de 10.3 et l'appel de `orchestrator/grpc_client.go`.",
-    "Dans `http.go`, ajoute `PUT /{id}/files`, par la fonction de contrôles de 10.4 (et `filesHTTPError`) ; `path` absolu, sinon 400. Refuse en 413 si `Content-Length` dépasse le plafond (constante `maxPutBytes` de l'orchestrateur, égale à 256 Mio comme `maxFileBytes` de l'agent : les deux paquets ne s'importent pas, la valeur est écrite des deux côtés avec un commentaire qui renvoie à l'autre ; le test de 413 envoie un `Content-Length` supérieur sans corps réel), pose `http.MaxBytesReader` pour un corps sans longueur, ne regarde pas `Content-Type`, copie le corps par morceaux de 32 Kio et rend `{\"path\",\"size\",\"sha256\"}`."
+    {
+     "fais": "Dans `http.go`, ajoute `PUT /{id}/files` par la fonction de contrôles de 10.4, avec `filesHTTPError`. `path` doit être absolu, sinon 400.",
+     "points": [
+      "413 : refuse si `Content-Length` dépasse le plafond, la constante `maxPutBytes` de l'orchestrateur, égale à 256 Mio comme `maxFileBytes` de l'agent.",
+      "Deux constantes : les deux paquets ne s'importent pas. Écris la valeur des deux côtés, avec un commentaire qui renvoie à l'autre.",
+      "Test du 413 : envoie un `Content-Length` supérieur, sans corps réel.",
+      "Corps sans longueur : pose `http.MaxBytesReader`. Ne regarde pas `Content-Type`.",
+      "Copie : le corps par morceaux de 32 Kio, puis rends `{\"path\",\"size\",\"sha256\"}`."
+     ]
+    }
    ],
    "ou": [
     {
@@ -480,7 +553,15 @@
    "pas": [
     "Écris d'abord les tests de l'agent dans `grpc_server_test.go`. `TestGRPCListDirCapsEntriesAndSaysSo` : 1200 entrées, 1000 rendues et `truncated` à vrai. `TestGRPCListDirSkipsNamesThatAreNotUTF8` : un nom invalide n'est pas rendu mais compté dans `skipped_invalid_names` (un JSON ne porte pas d'octets invalides).",
     "Dans `agent.proto` et `worker.proto`, ajoute `ListDir` (un message, une réponse) : le chemin en entrée, des entrées `name`, `type`, `size` en sortie (pas de `mode` ni de `mtime` : un agent qui en a besoin passe par `exec`). `make proto`.",
-    "Implémente-le dans l'agent. Ouvre le dossier avec `os.Open` et appelle `f.ReadDir(1001)` une seule fois : `os.ReadDir` lit et trie tout le dossier avant de rendre, et un dossier de 100 000 fichiers remplirait la mémoire d'une VM de 256 Mio. Si tu reçois 1001 entrées, rends les 1000 premières et mets `truncated`. Trie seulement les entrées rendues, par nom. Refuse un chemin vide ou relatif ; un dossier absent donne `NotFound`. Ajoute `file.list` à `GetInfo`.",
+    {
+     "fais": "Implémente `ListDir` dans l'agent : ouvre le dossier avec `os.Open` et appelle `f.ReadDir(1001)` une seule fois.",
+     "points": [
+      "Pourquoi pas `os.ReadDir` : il lit et trie tout le dossier avant de rendre, et un dossier de 100 000 fichiers remplirait la mémoire d'une VM de 256 Mio.",
+      "Plafond : si tu reçois 1001 entrées, rends les 1000 premières et mets `truncated`. Trie seulement les entrées rendues, par nom.",
+      "Chemin : refuse un chemin vide ou relatif ; un dossier absent donne `NotFound`.",
+      "Capacité : ajoute `file.list` à `GetInfo`."
+     ]
+    },
     "Fais suivre l'appel comme en 10.3, contrôle de `file.list` compris : `runtime.Client`, `sandboxmgr`, les interfaces et leurs faux (même `ErrUnsupported`), le handler du worker, `orchestrator/grpc_client.go`.",
     "Dans `http.go`, ajoute `GET /{id}/files/list`, avec `filesHTTPError`. Réponse : `{\"path\",\"entries\":[{\"name\",\"type\",\"size\"}],\"truncated\",\"skipped_invalid_names\"}`. Écris `TestFilesListReturnsTheAgentEntries` avec le faux worker."
    ],
@@ -644,8 +725,26 @@
    "pourquoi": "Envoyer un projet de 800 fichiers par fichier demande 800 appels. Un tar le passe en un flux, mais une archive est une entrée qu'un client écrit : `../x`, un chemin absolu, ou un lien symbolique vers `/etc` suivi d'un fichier qui le traverse. Sans contrôle, l'extraction écrit où l'archive veut.",
    "pas": [
     "Dans `agent.proto`, ajoute `PackDir` (réponse en flux d'octets tar) et `UnpackDir` (requête en flux : chemin de destination, puis octets tar). Réutilise le même type de morceau que pour les fichiers. `make proto`.",
-    "Écris les tests d'abord, dans `internal/packages/agent/archive_test.go` (nouveau). `TestUnpackDirRefusesEntriesThatLeaveTheDestination` est une table de six cas : `../x`, `/abs`, `a/../../x`, un lien symbolique absolu puis un fichier qui le traverse, un lien dur vers l'extérieur, un fichier de périphérique. Chaque cas attend `InvalidArgument`, aucun fichier créé à côté de la destination, ni destination, ni temporaire ; le test journalise `refuses=6/6`. `TestUnpackThenPackDirRoundTrip` fait l'aller-retour d'un arbre (fichier vide, dossier vide, lien relatif, bit exécutable, contenu qui n'est pas de l'UTF-8) et journalise `aller_retour=oui` s'il est identique. `TestUnpackDirStopsAtTheByteCap` journalise `plafond=ResourceExhausted`. `TestUnpackDirAcceptsTheRootEntry` : l'entrée `./` en tête, que `tar -cf - .` écrit, est ignorée sans erreur.",
-    "Implémente `UnpackDir` avec `archive/tar` et `os.OpenRoot` : extrais dans un dossier temporaire frère de la destination (`<dest>.fire2-part-<aléa>`), toutes les écritures passant par le `Root` pour que `..` et les liens qui sortent soient refusés par la bibliothèque. Toute erreur de `Root`, de `archive/tar` ou d'un type d'entrée refusé pendant l'extraction se range en `InvalidArgument` par une erreur à toi (par exemple `ErrBadArchive`) que `toStatus` reconnaît : le paquet `os` n'exporte pas l'erreur d'évasion, ne la compare pas. Au succès, `Rename` vers la destination ; si elle existe et n'est pas un dossier vide, refuse avec `AlreadyExists` (409 côté HTTP). Retire les bits setuid, setgid et sticky, ignore uid et gid de l'archive (donne ceux du dossier parent de la destination, comme en 10.2), ignore l'entrée `.` ou `./`, refuse tout type d'entrée hors fichier, dossier et lien.",
+    {
+     "fais": "Écris les tests d'abord, dans `internal/packages/agent/archive_test.go` (nouveau).",
+     "points": [
+      "`TestUnpackDirRefusesEntriesThatLeaveTheDestination` : une table de six cas : `../x`, `/abs`, `a/../../x`, un lien symbolique absolu puis un fichier qui le traverse, un lien dur vers l'extérieur, un fichier de périphérique.",
+      "Attendu de cette table : chaque cas donne `InvalidArgument`, aucun fichier créé à côté de la destination, ni destination, ni temporaire. Le test journalise `refuses=6/6`.",
+      "`TestUnpackThenPackDirRoundTrip` : fait l'aller-retour d'un arbre (fichier vide, dossier vide, lien relatif, bit exécutable, contenu qui n'est pas de l'UTF-8) et journalise `aller_retour=oui` s'il est identique.",
+      "`TestUnpackDirStopsAtTheByteCap` : journalise `plafond=ResourceExhausted`.",
+      "`TestUnpackDirAcceptsTheRootEntry` : l'entrée `./` en tête, que `tar -cf - .` écrit, est ignorée sans erreur."
+     ]
+    },
+    {
+     "fais": "Implémente `UnpackDir` avec `archive/tar` et `os.OpenRoot` : extrais dans un dossier temporaire frère de la destination, puis renomme-le.",
+     "points": [
+      "Temporaire : `<dest>.fire2-part-<aléa>`. Toutes les écritures passent par le `Root`, pour que la bibliothèque refuse `..` et les liens qui sortent.",
+      "Erreurs : toute erreur de `Root`, de `archive/tar` ou d'un type d'entrée refusé se range en `InvalidArgument`, par une erreur à toi (par exemple `ErrBadArchive`) que `toStatus` reconnaît. Le paquet `os` n'exporte pas l'erreur d'évasion : ne la compare pas.",
+      "Succès : `Rename` vers la destination. Si elle existe et n'est pas un dossier vide, refuse avec `AlreadyExists` (409 côté HTTP).",
+      "Droits : retire les bits setuid, setgid et sticky. Ignore uid et gid de l'archive et donne ceux du dossier parent de la destination, comme en 10.2.",
+      "Entrées : ignore l'entrée `.` ou `./`, et refuse tout type d'entrée hors fichier, dossier et lien."
+     ]
+    },
     "Pose deux plafonds dans des variables de paquet : octets totaux (1 Gio) et nombre d'entrées (100 000). Au dépassement : `ResourceExhausted`, temporaire supprimé.",
     "Implémente `PackDir` : le contenu du dossier, chemins relatifs sans dossier racine, en morceaux de 32 Kio ; un dossier absent donne `NotFound` ; un lien symbolique est archivé comme lien, jamais suivi."
    ],
@@ -812,10 +911,23 @@
    "pourquoi": "Aujourd'hui un agent écrit un fichier par un heredoc dans `sh -c`, qui ne porte pas les octets binaires, et ne lit que du texte. Le serveur MCP n'a que cinq outils, dont un seul touche la VM. Les outils de fichiers sont ce qu'un agent de dev appelle après `exec` : 11 % des appels d'outils des traces citées par la recherche sont des éditions de fichiers (`recherche/60-besoins-agents-dev.md`, « En bref » ; traces d'un seul laboratoire, en local).",
    "pas": [
     "Dans `cmd/mcp/main_test.go`, apprends au faux serveur `fakeAPI` les routes `files` et `files/list`, avec une table de fichiers en mémoire. Écris les tests d'abord : `TestFileToolsRoundTrip` (écrire, lister, lire), `TestReadFileToolSendsNonUTF8AsBase64` (journalise `encoding=base64`), `TestReadFileToolTruncatesAndSaysSo` (fichier de 5000 octets, `max_bytes` 1024, journalise `truncated=true bytes=1024`), `TestFileToolsReloginOn401` (le faux serveur répond 401 au premier `PUT` ; journalise `relogin=1`) et `TestWriteFileToolRefusesMoreThan1MiB` (journalise `ecriture_refusee=oui`).",
-    "Dans `client.go`, `do` ne sait que le JSON. Sépare « envoyer avec le jeton et rejouer sur 401 » de « décoder le JSON » : les routes de fichiers ont un corps brut et doivent garder la reconnexion. Pour la lecture, ne passe pas par `io.ReadAll` limité à 32 Mio, qui coupe sans le dire : lis au plus `max_bytes` + 1 octets, puis ferme le corps, ce qui annule le flux.",
+    {
+     "fais": "Dans `client.go`, sépare « envoyer avec le jeton et rejouer sur 401 » de « décoder le JSON ».",
+     "points": [
+      "`do` ne sait que le JSON. Les routes de fichiers ont un corps brut et doivent garder la reconnexion.",
+      "Lecture : n'utilise pas `io.ReadAll` limité à 32 Mio, qui coupe sans le dire. Lis au plus `max_bytes` + 1 octets, puis ferme le corps, ce qui annule le flux."
+     ]
+    },
     "Dans `tools.go`, ajoute les trois outils avec leurs annotations (`ReadOnlyHint`, `DestructiveHint`, `IdempotentHint`) et des descriptions en anglais comme les cinq existants. `read_file` rend `content`, `encoding` (`utf-8` ou `base64`) et `truncated` ; `max_bytes` vaut 256 Kio par défaut, 1 Mio au plus.",
     "`write_file` prend `content` et `encoding`, et refuse plus de 1 Mio avec une erreur qui dit quoi faire (`git clone`, ou un `exec` qui télécharge) : un fichier plus gros ne doit pas passer par le contexte du modèle.",
-    "`TestTools` (`main_test.go`, ligne 124) compte les outils : depuis 8.13 il en attend 8 (les cinq d'origine et trois de processus). Remplace l'égalité par la présence de chaque outil par son nom (les huit, plus `read_file`, `write_file` et `list_files`) et fais-le journaliser `tools=N`, soit 11 ici. 10.14 ajoutera `git_push_branch` à cette liste, et toute tâche suivante qui ajoute un outil n'a qu'à y ajouter son nom. Mets à jour `Instructions` du serveur pour recommander `read_file` et `write_file` à la place de `cat` et des heredocs, et `rm` par `exec` pour supprimer."
+    {
+     "fais": "Dans `TestTools` (`main_test.go`, ligne 124), remplace l'égalité sur le nombre d'outils par la présence de chaque outil, cherché par son nom.",
+     "points": [
+      "Depuis 8.13 le test attend 8 outils : les cinq d'origine et trois de processus. Liste ces huit plus `read_file`, `write_file` et `list_files`, et journalise `tools=N` (11 ici).",
+      "10.14 ajoutera `git_push_branch` à cette liste ; toute tâche suivante qui ajoute un outil n'a qu'à y ajouter son nom.",
+      "Mets à jour `Instructions` du serveur : recommande `read_file` et `write_file` à la place de `cat` et des heredocs, et `rm` par `exec` pour supprimer."
+     ]
+    }
    ],
    "ou": [
     {
@@ -913,9 +1025,23 @@
    "but": "L'agent accepte un champ `secrets` dans `ExecStart` et le met dans l'environnement de la seule commande lancée. L'environnement de l'agent et la commande suivante ne le contiennent pas.",
    "pourquoi": "Aujourd'hui le seul moyen de donner un jeton à une commande est le champ `env`, qui se mélange aux variables ordinaires. Un champ distinct laisse les couches du dessus le traiter à part (nom au lieu de valeur, masque). Et l'agent ne doit jamais poser la valeur dans son propre environnement, qui dure aussi longtemps que la VM.",
    "pas": [
-    "Écris le test d'abord, dans `internal/packages/agent/service_test.go`. `TestExecSecretsReachOnlyTheChild` : la commande voit la variable, `os.Environ()` de l'agent ne la contient pas, une seconde commande sans secret ne la voit pas. Il journalise `enfant=voit agent=propre suivante=propre`. Écris aussi `TestGRPCExecSecretsReachOnlyTheChild` dans `grpc_server_test.go` : avec `newTestClient` et `execOver`, un `start` dont `Secrets` vaut `{\"FIRE_TEST_SECRET\":\"s3cr3t\"}` lance `sh -c 'echo $FIRE_TEST_SECRET'` ; le test attend `s3cr3t`, puis une seconde commande sans secret qui n'affiche rien, et journalise `grpc_enfant=voit grpc_suivante=propre`.",
+    {
+     "fais": "Écris les deux tests d'abord : `TestExecSecretsReachOnlyTheChild` dans `internal/packages/agent/service_test.go`, `TestGRPCExecSecretsReachOnlyTheChild` dans `grpc_server_test.go`.",
+     "points": [
+      "`TestExecSecretsReachOnlyTheChild` : la commande voit la variable, `os.Environ()` de l'agent ne la contient pas, une seconde commande sans secret ne la voit pas. Il journalise `enfant=voit agent=propre suivante=propre`.",
+      "`TestGRPCExecSecretsReachOnlyTheChild` : avec `newTestClient` et `execOver`, un `start` dont `Secrets` vaut `{\"FIRE_TEST_SECRET\":\"s3cr3t\"}` lance `sh -c 'echo $FIRE_TEST_SECRET'`. Le test attend `s3cr3t`, puis une seconde commande sans secret qui n'affiche rien. Il journalise `grpc_enfant=voit grpc_suivante=propre`."
+     ]
+    },
     "Dans `agent.proto`, ajoute `map<string,string> secrets` à `ExecStart`, avec un numéro neuf (le 5 au commit épinglé ; l'étape 8 en a peut-être pris). `make proto`.",
-    "Dans `agent/service.go`, ajoute les secrets au `cmd.Env` de l'enfant seulement, après `os.Environ()`. N'appelle jamais `os.Setenv` : la fonction du démarrage de l'agent qui l'utilise (`setupMachine`) ne doit pas être imitée. Refuse un nom qui n'est pas de la forme `[A-Z_][A-Z0-9_]*` (`InvalidArgument`). Ajoute un champ `Secrets` à `commandContext`, et dans `grpc_server.go` (`Exec`) lis `start.GetSecrets()` à côté de `toEnv(start.GetEnv())` pour le passer dans le `commandContext` construit pour `ExecStart` : sans ce maillon, le test du service passe et la valeur n'arrive jamais. Valide les noms à cet endroit aussi (`InvalidArgument`). Ajoute `exec.secrets` à `GetInfo` : proto3 jette en silence un champ qu'un agent ancien ne connaît pas, et la commande partirait sans le secret (10.12 refuse alors la demande).",
+    {
+     "fais": "Dans `agent/service.go`, ajoute les secrets au `cmd.Env` de l'enfant seulement, après `os.Environ()`.",
+     "points": [
+      "N'appelle jamais `os.Setenv` : n'imite pas la fonction du démarrage de l'agent qui l'utilise (`setupMachine`).",
+      "Refuse avec `InvalidArgument` un nom qui n'est pas de la forme `[A-Z_][A-Z0-9_]*`, dans le service et aussi dans `grpc_server.go`.",
+      "Ajoute un champ `Secrets` à `commandContext`. Dans `grpc_server.go` (`Exec`), lis `start.GetSecrets()` à côté de `toEnv(start.GetEnv())` et passe-le au `commandContext` construit pour `ExecStart`. Sans ce maillon, le test du service passe et la valeur n'arrive jamais.",
+      "Ajoute `exec.secrets` à `GetInfo` : proto3 jette en silence un champ qu'un agent ancien ne connaît pas, et la commande partirait sans le secret (10.12 refuse alors la demande)."
+     ]
+    },
     "Écris en commentaire de `createCommandContext` ce qui reste. La valeur a traversé la mémoire de l'agent (le message `ExecStart`, `cmdCtx.Env`, les tampons gRPC) et reste dans la RAM libérée tant qu'elle n'est pas réécrite : aucun balayage de fichiers ne la voit. Un snapshot d'une VM qui a reçu un secret peut donc la contenir. Non vérifié ici : si redémarrer l'agent suffit à l'effacer."
    ],
    "ou": [
@@ -987,10 +1113,32 @@
    "but": "Un client écrit `\"secrets\":[\"CANARY\"]` dans un exec. L'orchestrateur met la valeur dans l'environnement de cette seule commande et la masque dans la sortie. Le client ne connaît que le nom, et un secret réservé à l'hôte ne peut pas être demandé.",
    "pourquoi": "Le champ `env` du corps d'exec fait passer la valeur par le client, et pour un agent MCP par le contexte du modèle. Le coffre est un espace de noms que tout client peut interroger : un secret que seul l'hôte doit utiliser (le jeton de poussée, 10.14) doit vivre ailleurs, sinon un exec peut le demander et le renvoyer en base64.",
    "pas": [
-    "Écris les tests d'abord, dans `internal/packages/orchestrator/http_exec_test.go`, avec `newExecEnv`. `TestExecResolvesSecretNamesAndMasksValues` : un nom connu donne la valeur au faux worker dans `secrets`, un nom inconnu donne 400 `unknown secret` sans appel au worker, la valeur est remplacée par `***` dans `stdout` et `stderr`. `TestExecRefusesAHostOnlySecret` : avec `FIRE2_PUSH_TOKEN` posé dans l'environnement du test, `\"secrets\":[\"PUSH_TOKEN\"]` et `[\"GIT_PUSH\"]` donnent 400 `unknown secret`. Ce second test passe dès que la table du coffre est écrite : la garde est le préfixe `FIRE2_SECRET_`, il sert à la verrouiller contre un changement futur, pas à guider du code.",
+    {
+     "fais": "Écris les deux tests d'abord, dans `internal/packages/orchestrator/http_exec_test.go`, avec `newExecEnv`.",
+     "points": [
+      "`TestExecResolvesSecretNamesAndMasksValues` : un nom connu donne la valeur au faux worker dans `secrets`. Un nom inconnu donne 400 `unknown secret` sans appel au worker. La valeur est remplacée par `***` dans `stdout` et `stderr`.",
+      "`TestExecRefusesAHostOnlySecret` : avec `FIRE2_PUSH_TOKEN` posé dans l'environnement du test, `\"secrets\":[\"PUSH_TOKEN\"]` et `[\"GIT_PUSH\"]` donnent 400 `unknown secret`.",
+      "Ce second test passe dès que la table du coffre est écrite, car la garde est le préfixe `FIRE2_SECRET_`. Il sert à la verrouiller contre un changement futur, pas à guider du code."
+     ]
+    },
     "Ajoute un champ `map<string,string> secrets` à `ExecInSandboxRequest` (`worker.proto`), avec un numéro neuf (le 5 au commit épinglé ; l'étape 8 en a peut-être pris). `make proto`. Dans `runtime`, refuse une demande qui porte `secrets` si l'agent n'annonce pas `exec.secrets` (`FailedPrecondition`, même texte qu'en 10.3). Fais suivre le champ : corps HTTP, `ExecInSandboxRequest`, `sandboxmgr.Command`, `runtime.ExecRequest`, `ExecStart` (10.11).",
-    "Le coffre : au démarrage, l'orchestrateur lit les variables `FIRE2_SECRET_<NOM>` de son environnement (`NOM` en majuscules, chiffres et `_`, 32 caractères au plus) dans une table en mémoire, sans jamais les journaliser. Seules ces variables peuvent aller dans un exec. Le jeton de poussée (`FIRE2_PUSH_TOKEN`, 10.14) n'entre jamais dans cette table. Le handler `exec` accepte `\"secrets\":[noms]` ; un nom inconnu rend 400 `unknown secret`. Le test construit `HTTPHandlers` en littéral : ajoute un champ, pas un paramètre de constructeur.",
-    "Masque chaque valeur injectée dans `stdout` et `stderr` avant de répondre. Écris en commentaire ce que le masque ne couvre pas : une valeur encodée en base64, coupée en deux, écrite dans un fichier. Écris aussi que les processus laissés derrière la commande (`cmd &`) gardent le secret dans leur environnement tant qu'ils vivent, et reprends-le dans la description de l'outil `exec_command` (`cmd/mcp/tools.go`). Écris encore que la valeur voyage en clair entre l'orchestrateur et le worker (gRPC sans chiffrement) : la protection est la règle de 3.1, une adresse privée ou Tailscale.",
+    {
+     "fais": "Écris le coffre : au démarrage, l'orchestrateur lit ses variables `FIRE2_SECRET_<NOM>` dans une table en mémoire.",
+     "points": [
+      "`NOM` : majuscules, chiffres et `_`, 32 caractères au plus. Aucune valeur n'est jamais journalisée.",
+      "Seules ces variables peuvent aller dans un exec. Le jeton de poussée (`FIRE2_PUSH_TOKEN`, 10.14) n'entre jamais dans cette table.",
+      "Le handler `exec` accepte `\"secrets\":[noms]` ; un nom inconnu rend 400 `unknown secret`.",
+      "Le test construit `HTTPHandlers` en littéral : ajoute un champ, pas un paramètre de constructeur."
+     ]
+    },
+    {
+     "fais": "Masque chaque valeur injectée dans `stdout` et `stderr` avant de répondre, et écris en commentaire ce que le masque ne couvre pas.",
+     "points": [
+      "Valeur transformée : une valeur encodée en base64, coupée en deux ou écrite dans un fichier n'est pas masquée.",
+      "Processus de fond : ceux laissés derrière la commande (`cmd &`) gardent le secret dans leur environnement tant qu'ils vivent. Reprends-le dans la description de l'outil `exec_command` (`cmd/mcp/tools.go`).",
+      "Transport : la valeur voyage en clair entre l'orchestrateur et le worker (gRPC sans chiffrement). La protection est la règle de 3.1 : une adresse privée ou Tailscale."
+     ]
+    },
     "Ajoute `secrets` (liste de noms) à `execInput` de l'outil `exec_command` de `cmd/mcp/tools.go`. Si l'étape 8 a ajouté `POST …/processes`, n'y accepte pas `secrets` : un processus de fond garderait la valeur dans `/proc/<pid>/environ` aussi longtemps qu'il vit."
    ],
    "ou": [
@@ -1079,9 +1227,25 @@
    "but": "Une fonction de l'orchestrateur prend un patch, une URL, une branche de base et une branche de travail, et pousse le patch depuis un clone neuf fait par l'hôte. Elle refuse une URL hors liste, une branche hors préfixe ou égale à la base, et un patch qui touche `.git/` ou `.github/workflows/`. Elle ne laisse aucun dossier temporaire.",
    "pourquoi": "Un `git push` depuis la VM demande un jeton dans la VM, donc dans un snapshot et dans le contexte de l'agent. Si l'hôte pousse, il traite un patch venu d'un code qui peut être hostile. Cette tâche écrit cette partie sans HTTP ni jeton, contre un dépôt nu local, pour la tester à fond avant d'y brancher un secret.",
    "pas": [
-    "Écris les tests d'abord, dans `internal/packages/orchestrator/git_push_test.go`, avec le vrai `git` et un dépôt nu dans `t.TempDir()`. `TestGitPushPushesAWorkingBranchToABareRepo` (journalise `branche_poussee=oui`). `TestGitPushRefusesWhatIsNotAllowed` : une table de six cas (URL hors liste, branche égale à la base, branche hors préfixe, patch vers `.github/workflows/`, patch vers `.git/`, patch vers `.github/workflows/` écrit en diff simple, sans ligne `diff --git`) qui journalise `refus=6/6`. `TestGitPushRefusesAnExistingBranchOfAnotherHistory`. `TestGitPushIgnoresHostGitConfig` : un faux `git` dans le `PATH` note son environnement et on y lit `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1` et un `HOME` dans le dossier temporaire. `TestGitPushCleansItsTempDir` : journalise `temp_restants=0` après un succès et après un `git am` qui échoue.",
+    {
+     "fais": "Écris les tests d'abord, dans `internal/packages/orchestrator/git_push_test.go`, avec le vrai `git` et un dépôt nu dans `t.TempDir()`.",
+     "points": [
+      "`TestGitPushPushesAWorkingBranchToABareRepo` : journalise `branche_poussee=oui`.",
+      "`TestGitPushRefusesWhatIsNotAllowed` : une table de six cas qui journalise `refus=6/6`. Les cas : URL hors liste, branche égale à la base, branche hors préfixe, patch vers `.github/workflows/`, patch vers `.git/`, et patch vers `.github/workflows/` écrit en diff simple, sans ligne `diff --git`.",
+      "`TestGitPushRefusesAnExistingBranchOfAnotherHistory`.",
+      "`TestGitPushIgnoresHostGitConfig` : un faux `git` dans le `PATH` note son environnement, où l'on lit `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1` et un `HOME` dans le dossier temporaire.",
+      "`TestGitPushCleansItsTempDir` : journalise `temp_restants=0` après un succès et après un `git am` qui échoue."
+     ]
+    },
     "Écris `git_push.go` : `GitPush(ctx, cfg, req) (commit string, err error)`, avec `cfg` (URL permises, préfixe de branche) et des erreurs distinctes (`ErrRemoteNotAllowed`, `ErrBadBranch`, `ErrBadPatch`, `ErrBranchExists`). Compare les URL sans `/` ni `.git` final. Valide la branche avec `git check-ref-format --branch`.",
-    "Vérifie le patch comme une donnée non fiable, en deux temps. Avant `git am`, lis ses lignes `diff --git a/X b/Y` et refuse un chemin sous `.git/` ou `.github/workflows/`, ou qui contient `..` (un jeton qui pousse un workflow fait tourner du code sur les secrets du dépôt). Cette lecture ne suffit pas : `git am` accepte aussi un diff simple, sans ligne `diff --git`. Après `git am` et avant le push, compare donc l'arbre à son état d'avant avec `git diff --name-only -z <commit d'avant>..HEAD` et refuse les mêmes chemins (`ErrBadPatch`, rien n'est poussé).",
+    {
+     "fais": "Vérifie le patch comme une donnée non fiable, en deux temps : avant `git am`, puis avant le push.",
+     "points": [
+      "Avant `git am` : lis ses lignes `diff --git a/X b/Y` et refuse un chemin sous `.git/` ou `.github/workflows/`, ou qui contient `..`. Un jeton qui pousse un workflow fait tourner du code sur les secrets du dépôt.",
+      "Cette lecture ne suffit pas : `git am` accepte aussi un diff simple, sans ligne `diff --git`.",
+      "Après `git am` et avant le push : compare l'arbre à son état d'avant avec `git diff --name-only -z <commit d'avant>..HEAD` et refuse les mêmes chemins (`ErrBadPatch`, rien n'est poussé)."
+     ]
+    },
     "Sur l'hôte, dans `os.MkdirTemp(\"\", \"fire2-push-\")` (0700) supprimé par `defer` : `git clone --depth 1 --branch <base>` avec `-c core.hooksPath=/dev/null`, `git am` avec une identité fixée, `git push origin HEAD:refs/heads/<branche>`, jamais `--force` (un refus de poussée donne `ErrBranchExists`). Chaque `git` reçoit `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, `HOME=<dossier temporaire>` et `GIT_TERMINAL_PROMPT=0` : la configuration de l'hôte (`credential.helper`, `url.insteadOf`, `core.hooksPath`) ne s'applique pas. Délai global de 2 minutes par le contexte."
    ],
    "deps": [
@@ -1141,13 +1305,38 @@
    "titre": "Brancher la poussée sur l'API et le jeton",
    "minutes": 105,
    "piece": "n.coffre",
-   "but": "`POST …/git/push` lit le patch dans la VM, le donne à la fonction de 10.13 avec le jeton de l'hôte, et rend `{\"branch\",\"commit\",\"pr_url\"}`, où `pr_url` est l'adresse qui ouvre la pull request de la branche (`https://github.com/PROPRIÉTAIRE/DÉPÔT/compare/BRANCHE?expand=1` pour un dépôt GitHub, chaîne vide ailleurs). L'hôte n'ouvre rien : la personne garde la main. Le jeton n'arrive à `git` que par un script `GIT_ASKPASS` : il n'est ni dans la VM, ni dans un argument, ni dans `.git/config`, et aucun exec ne peut le demander.",
+   "but": "`POST …/git/push` lit le patch dans la VM, le pousse avec le jeton de l'hôte par la fonction de 10.13 et rend `{\"branch\",\"commit\",\"pr_url\"}`. `pr_url` ouvre la pull request : `https://github.com/PROPRIÉTAIRE/DÉPÔT/compare/BRANCHE?expand=1` sur GitHub, vide ailleurs. L'hôte n'ouvre rien. Le jeton n'arrive à `git` que par `GIT_ASKPASS` : jamais dans la VM, un argument ou `.git/config`, et aucun exec ne peut le demander.",
    "pourquoi": "Si l'hôte pousse mais laisse le client choisir l'URL, il envoie le jeton où le client veut : le jeton doit être lié à ses destinations, comme un secret par hôte dans les proxys de secrets que la recherche a lus. Et il vit hors du coffre des exec (10.12), sinon un client écrit `\"secrets\":[…]` et le reçoit dans la VM.",
    "pas": [
-    "Écris les tests d'abord, dans `git_push_test.go`. `TestGitPushPassesTheTokenOnlyThroughAskpass` : un faux `git` dans le `PATH` note ses arguments, son environnement et le `.git/config` du clone ; la valeur du jeton n'est ni dans les arguments, ni dans le config, ni dans le script askpass, seulement dans l'environnement du processus. `TestGitPushPullRequestURL` : une URL `https://github.com/p/d` ou `https://github.com/p/d.git` donne `https://github.com/p/d/compare/BRANCHE?expand=1`, une URL `file://` ou d'un autre hébergeur donne une chaîne vide. `TestGitPushRouteMapsErrors` : 403 pour une URL hors liste, 400 `invalid branch`, 422 pour un patch refusé, 409 pour une branche existante, 502 `remote authentication failed` pour `ErrRemoteAuth`.",
+    {
+     "fais": "Écris les trois tests d'abord, dans `git_push_test.go`.",
+     "points": [
+      "`TestGitPushPassesTheTokenOnlyThroughAskpass` : un faux `git` dans le `PATH` note ses arguments, son environnement et le `.git/config` du clone. Le jeton n'est ni dans les arguments, ni dans le config, ni dans le script askpass, seulement dans l'environnement du processus.",
+      "`TestGitPushPullRequestURL` : `https://github.com/p/d` ou `https://github.com/p/d.git` donne `https://github.com/p/d/compare/BRANCHE?expand=1` ; une URL `file://` ou d'un autre hébergeur donne une chaîne vide.",
+      "`TestGitPushRouteMapsErrors` : 403 pour une URL hors liste, 400 `invalid branch`, 422 pour un patch refusé, 409 pour une branche existante, 502 `remote authentication failed` pour `ErrRemoteAuth`."
+     ]
+    },
     "Ajoute la configuration de l'orchestrateur : `FIRE2_PUSH_REMOTES` (URL exactes séparées par des virgules), `FIRE2_PUSH_BRANCH_PREFIX` (`fire2/` par défaut) et `FIRE2_PUSH_TOKEN`. Ce dernier n'est jamais dans la table du coffre de 10.12, ni journalisé. Ajoute un champ à `HTTPHandlers`.",
-    "Étends `GitPush` : l'orchestrateur lit `FIRE2_PUSH_TOKEN` et le recopie dans `FIRE2_GIT_TOKEN`, posé dans l'environnement des seuls processus `git` qui parlent au réseau : le clone de 10.13 (un dépôt de base privé ne se clone pas sans jeton) et la poussée. Ajoute `ErrRemoteAuth` : quand la sortie d'erreur de `git` dit `Authentication failed`, `terminal prompts disabled` ou `Repository not found`, rends-la avant `ErrBranchExists` (non vérifié ici : le texte exact dépend de la version de git). Écris dans le dossier temporaire un script `GIT_ASKPASS` qui ne contient pas le jeton : il répond `x-access-token` à `Username` et le contenu de `FIRE2_GIT_TOKEN` au reste.",
-    "Ajoute `POST /{id}/git/push`, corps `{\"path\",\"remote\",\"base_branch\",\"branch\"}`. D'abord les contrôles de `exec` (la fonction commune de 10.4), puis les refus de 10.13 traduits : 403 `remote not allowed`, 400 `invalid branch`, 422, 409, 502 `remote authentication failed`. Dans la réponse, ajoute `pr_url`, calculé depuis `remote` par une petite fonction que teste `TestGitPushPullRequestURL`. Dans la VM, un `exec` écrit le patch dans `/tmp/fire2-push.patch` avec `git format-patch --binary --stdout <merge-base de HEAD et origin/base_branch>..HEAD` ; passe `path` et `base_branch` en arguments du `sh -c`, jamais collés dans la chaîne. Lis ensuite le fichier par `Manager.ReadFile` (10.3), plafond de 8 Mio, et supprime-le dans la VM.",
+    {
+     "fais": "Étends `GitPush` pour que le jeton n'arrive à `git` que par `FIRE2_GIT_TOKEN` et un script `GIT_ASKPASS`.",
+     "points": [
+      "L'orchestrateur recopie `FIRE2_PUSH_TOKEN` dans `FIRE2_GIT_TOKEN`, posé dans l'environnement des seuls processus `git` qui parlent au réseau : le clone de 10.13 (un dépôt de base privé ne se clone pas sans jeton) et la poussée.",
+      "Écris dans le dossier temporaire un script `GIT_ASKPASS` sans le jeton : il répond `x-access-token` à `Username` et le contenu de `FIRE2_GIT_TOKEN` au reste.",
+      "Ajoute `ErrRemoteAuth` : quand la sortie d'erreur de `git` dit `Authentication failed`, `terminal prompts disabled` ou `Repository not found`, rends-la avant `ErrBranchExists`. Non vérifié ici : le texte exact dépend de la version de git."
+     ]
+    },
+    {
+     "fais": "Ajoute `POST /{id}/git/push`, corps `{\"path\",\"remote\",\"base_branch\",\"branch\"}`.",
+     "points": [
+      "Contrôles : d'abord ceux de `exec` (la fonction commune de 10.4), puis les refus de 10.13 traduits : 403 `remote not allowed`, 400 `invalid branch`, 422, 409, 502 `remote authentication failed`.",
+      "Réponse : ajoute `pr_url`, calculé depuis `remote` par une petite fonction que teste `TestGitPushPullRequestURL`.",
+      "Patch dans la VM : un `exec` l'écrit dans `/tmp/fire2-push.patch` avec `git -c safe.directory=<path> format-patch --binary --stdout <merge-base de HEAD et origin/base_branch>..HEAD`.",
+      "`safe.directory` : `exec` tourne en root et le dépôt appartient peut-être à `user` (8.12), alors Git refuse avec `detected dubious ownership` (code 128). Git 2.43, celui d'Ubuntu 24.04, accepte `-c safe.directory` en ligne de commande (non vérifié ici).",
+      "Ajoute la même option à tout autre `git` lancé par `exec` dans cette tâche, comme le calcul du merge-base.",
+      "Passe `path` et `base_branch` en arguments du `sh -c`, jamais collés dans la chaîne.",
+      "Lis ensuite le fichier par `Manager.ReadFile` (10.3), plafond de 8 Mio, et supprime-le dans la VM."
+     ]
+    },
     "Ajoute l'outil MCP `git_push_branch` (id, path, remote, base_branch, branch), traduis 403, 409 et 422 en messages qui disent quoi changer, et ajoute son nom à la liste de `TestTools` (10.10)."
    ],
    "ou": [
@@ -1185,9 +1374,14 @@
    ],
    "apres": "Un agent pousse une branche de travail sans qu'un jeton existe dans la VM, et une destination, une branche ou un patch hors règle est refusé.",
    "preuve": {
-    "avant": "Même préparation qu'en 10.4, avec le code de cette tâche. L'orchestrateur d'essai tourne sur cette machine, avec TMPDIR vide ou `/tmp`, lancé avec FIRE2_PUSH_TOKEN=F2CANARY_9f8e7d6c5b4a3921 et FIRE2_PUSH_REMOTES=file:///tmp/f2-depot.git dans son environnement. L'image `dev` de l'étape 9 fournit git dans la VM. Non vérifié par cette preuve : une poussée vers un dépôt `file://` n'appelle jamais `GIT_ASKPASS` (essayé à blanc : le script n'est pas lancé). Seul `TestGitPushPassesTheTokenOnlyThroughAskpass` couvre le jeton ici ; la recette de 10.16 le fait passer par un vrai dépôt https. Mets-y le faux jeton `F2CANARY_…` tel quel : ne mets jamais un jeton réel ici (la recette de 10.16 est la seule qui en prend un).",
+    "avant": [
+     "Même préparation qu'en 10.4, avec le code de cette tâche. L'image `dev` de l'étape 9 fournit git dans la VM.",
+     "L'orchestrateur d'essai tourne sur cette machine, avec TMPDIR vide ou `/tmp`, lancé avec FIRE2_PUSH_TOKEN=F2CANARY_9f8e7d6c5b4a3921 et FIRE2_PUSH_REMOTES=file:///tmp/f2-depot.git dans son environnement.",
+     "Mets-y le faux jeton `F2CANARY_…` tel quel, jamais un jeton réel : seule la recette de 10.16 en prend un.",
+     "Non vérifié par cette preuve : une poussée vers un dépôt `file://` n'appelle jamais `GIT_ASKPASS` (essayé à blanc). Seul `TestGitPushPassesTheTokenOnlyThroughAskpass` couvre le jeton ici ; la recette de 10.16 le fait passer par un vrai dépôt https."
+    ],
     "commandes": "echo \"== tests Go\"\ngo test -count=1 -v -run '^(TestGitPushPassesTheTokenOnlyThroughAskpass|TestGitPushPullRequestURL|TestGitPushRouteMapsErrors)$' ./internal/packages/orchestrator/ 2>&1 | grep -E '^(--- |FAIL|panic)'\nrm -rf /tmp/f2-depot.git /tmp/f2-semis\ngit init -q --bare -b main /tmp/f2-depot.git\ngit clone -q /tmp/f2-depot.git /tmp/f2-semis 2> /dev/null\nprintf 'a\\n' > /tmp/f2-semis/a\ngit -C /tmp/f2-semis add a\ngit -C /tmp/f2-semis -c user.name=t -c user.email=t@t.invalid commit -q -m base\ngit -C /tmp/f2-semis push -q origin HEAD:main\nID=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":600}')\nf2 run $ID 'set -e; git init -q -b main /home/user/d; cd /home/user/d; printf \"a\\n\" > a; git add a; git -c user.name=t -c user.email=t@t.invalid commit -q -m base; git update-ref refs/remotes/origin/main HEAD; git switch -q -c travail; printf \"b\\n\" >> a; git -c user.name=agent -c user.email=agent@sandbox.invalid commit -q -am change' > /dev/null\nAVANT=$(ls -d /tmp/fire2-push-* 2>/dev/null | wc -l)\necho \"== poussée d'une branche par l'hôte\"\nR=$(f2 api POST \"/api/sandboxes/$ID/git/push\" '{\"path\":\"/home/user/d\",\"remote\":\"file:///tmp/f2-depot.git\",\"base_branch\":\"main\",\"branch\":\"fire2/essai\"}')\necho \"$R\" | tail -n 1 | sed 's/^/push /'\necho \"$R\" | head -n 1 | jq -e 'has(\"pr_url\") and .pr_url == \"\"' > /dev/null && echo pr_url_vide_hors_github=oui\n[ \"$(git -C /tmp/f2-depot.git show fire2/essai:a | tail -n 1)\" = b ] && echo branche_poussee=oui\necho \"== ce qui doit être refusé\"\nf2 api POST \"/api/sandboxes/$ID/git/push\" '{\"path\":\"/home/user/d\",\"remote\":\"file:///tmp/f2-autre.git\",\"base_branch\":\"main\",\"branch\":\"fire2/x\"}' | tail -n 1 | sed 's/^/remote_inconnu /'\nf2 api POST \"/api/sandboxes/$ID/git/push\" '{\"path\":\"/home/user/d\",\"remote\":\"file:///tmp/f2-depot.git\",\"base_branch\":\"main\",\"branch\":\"main\"}' | tail -n 1 | sed 's/^/branche_main /'\nf2 api POST \"/api/sandboxes/$ID/exec\" '{\"command\":[\"true\"],\"secrets\":[\"PUSH_TOKEN\"]}' | tail -n 1 | sed 's/^/exec_secret_hote /'\necho \"== le jeton n'est pas dans la VM, et l'hôte a nettoyé\"\nR=$(f2 run $ID 'grep -rIl F2CANAR[Y] /home /tmp /etc 2>/dev/null | wc -l; grep -l F2CANAR[Y] /proc/[0-9]*/environ 2>/dev/null | wc -l; echo balaye=oui' | head -n 3)\n[ \"$(echo \"$R\" | grep -c '^balaye=oui$')\" = 1 ] && [ \"$(echo \"$R\" | head -n 2 | awk '{s+=$1} END {print s}')\" = 0 ] && echo jeton_dans_vm=non\n[ \"$(ls -d /tmp/fire2-push-* 2>/dev/null | wc -l)\" = \"$AVANT\" ] && echo temp_nettoye=oui\nf2 clean",
-    "attendu": "La branche existe dans le dépôt nu avec le commit de la VM, la réponse porte un `pr_url` vide (le dépôt n'est pas sur GitHub), une destination hors liste donne 403, la branche `main` 400 et un exec qui demande le jeton 400, le jeton n'est ni dans les fichiers ni dans les environnements de la VM, et l'hôte ne laisse aucun dossier temporaire de plus.",
+    "attendu": "La branche existe dans le dépôt nu avec le commit de la VM, et `pr_url` est vide (dépôt hors GitHub). Une destination hors liste donne 403, la branche `main` 400, un exec qui demande le jeton 400. Le jeton est absent des fichiers et des environnements de la VM, et l'hôte ne laisse aucun dossier temporaire.",
     "controles": [
      {
       "libelle": "La poussée répond 200, la branche contient la modification de la VM, et `pr_url` est vide hors GitHub",
@@ -1240,11 +1434,46 @@
    "but": "Un script `test/secrets/sweep.sh` cherche un canari et les formes de jetons connues dans l'environnement et la ligne de commande de tous les processus, et dans les fichiers de tous les systèmes de fichiers montés en écriture, tmpfs compris. Il voit un canari planté, dit `propre` après nettoyage, et dit `INCOMPLET` s'il n'a pas fini à temps.",
    "pourquoi": "Dire qu'un secret n'est pas dans la VM ne vaut rien sans un moyen de le chercher, et un balayage qui n'a jamais rien trouvé ne prouve pas qu'il sait trouver. Dans la VM, `/tmp`, `/run` et `/dev/shm` sont des tmpfs en RAM : un secret écrit là finirait dans un snapshot mémoire sans toucher le disque.",
    "pas": [
-    "Écris le script `test/secrets/sweep.sh` en `sh` sans extension bash. Entrée : un motif facultatif en `$1`, une expression régulière étendue au sens de `grep -E` (ERE). Par défaut : `F2CANAR[Y]_[0-9a-f]{16}`, `gh[pousr]_[A-Za-z0-9]{20,}` et `github_pat_[A-Za-z0-9_]{20,}`. Écris `F2CANAR[Y]` et non le mot entier : le texte du motif ne se reconnaît pas lui-même, sinon le balayage trouve sa propre ligne de commande. Pose en tête du script une liste d'exclusions de préfixes, vide au départ. Un canari passé en argument d'un processus de fond (étape 8) serait écrit sur le disque dans le `meta.json` de l'agent (tâche 8.5, en option) : le balayage le trouverait, c'est voulu. Non vérifié ici : le canari de cette preuve passe par `exec` et l'environnement, pas par un processus de fond.",
-    "Zones : `/proc/[0-9]*/environ` et `/proc/[0-9]*/cmdline` de tous les processus sauf le sien, puis les fichiers de chaque montage `ext4` ou `tmpfs` lu dans `/proc/mounts`, par `find <montage> -xdev -type f -size -64M`. Teste chaque fichier par `tr '\\0' '\\n' < fichier | grep -q -E`, pas par `grep -a -l` : un fichier de zéros n'a pas de fin de ligne, `grep -a` le garde en entier en mémoire (mesuré à deux fois sa taille avec le `grep` de cette machine) et la VM a 256 Mio par défaut. Un délai global de 100 s (la trousse coupe `curl` à 120 s) : au-delà, la dernière ligne dit `balayage=INCOMPLET`. Si tu armes ce délai par un minuteur en tâche de fond, redirige sa sortie : `( sleep 100; kill $B 2>/dev/null ) > /dev/null 2>&1 &`. L'agent attend que tous les processus nés de la commande ferment leur sortie standard : un `sleep` resté en vie fait attendre 100 s même si le balayage a fini en 2 s, et fausse la durée mesurée ci-dessous. Tue aussi le minuteur à la fin. Mesure la durée du balayage sur une sandbox vierge de l'image `dev` : elle a des dizaines de milliers de fichiers sous `/usr` et le script lance deux processus par fichier. Non vérifié ici : qu'il tienne en 100 s. S'il dépasse 60 s, ajoute `/usr/share` et `/usr/lib` aux exclusions (un client n'y écrit pas par défaut) et note-le dans `docs/secrets.md`.",
+    {
+     "fais": "Écris le script `test/secrets/sweep.sh` en `sh`, sans extension bash.",
+     "points": [
+      "Entrée : un motif facultatif en `$1`, une expression régulière étendue au sens de `grep -E`. Motifs par défaut : `F2CANAR[Y]_[0-9a-f]{16}`, `gh[pousr]_[A-Za-z0-9]{20,}` et `github_pat_[A-Za-z0-9_]{20,}`.",
+      "Écris `F2CANAR[Y]` et non le mot entier : le motif ne se reconnaît pas lui-même, sinon le balayage trouve sa propre ligne de commande.",
+      "Pose en tête du script une liste d'exclusions de préfixes, vide au départ.",
+      "Un canari passé en argument d'un processus de fond (étape 8) est écrit dans le `meta.json` de l'agent (8.5, en option) : le balayage le trouve, c'est voulu. Non vérifié ici : le canari de cette preuve passe par `exec` et l'environnement."
+     ]
+    },
+    {
+     "fais": "Dans le script, balaie les processus, puis les fichiers des montages `ext4` et `tmpfs`, avec un délai global de 100 s.",
+     "points": [
+      "Processus : `/proc/[0-9]*/environ` et `/proc/[0-9]*/cmdline` de tous les processus sauf le sien.",
+      "Fichiers : ceux de chaque montage `ext4` ou `tmpfs` lu dans `/proc/mounts`, par `find <montage> -xdev -type f -size -64M`.",
+      "Test d'un fichier : `tr '\\0' '\\n' < fichier | grep -q -E`, pas `grep -a -l`. Un fichier de zéros n'a pas de fin de ligne : `grep -a` le garde entier en mémoire (deux fois sa taille mesurée), et la VM a 256 Mio.",
+      "Délai : 100 s, car la trousse coupe `curl` à 120 s. Au-delà, la dernière ligne dit `balayage=INCOMPLET`. Tue le minuteur à la fin.",
+      "Minuteur en tâche de fond : redirige sa sortie, `( sleep 100; kill $B 2>/dev/null ) > /dev/null 2>&1 &`. L'agent attend la fermeture de la sortie de tous les processus nés de la commande : un `sleep` resté en vie ferait attendre 100 s et fausserait la durée mesurée.",
+      "Mesure la durée sur une sandbox vierge de l'image `dev` : elle a des dizaines de milliers de fichiers sous `/usr` et le script lance deux processus par fichier. Non vérifié ici : qu'il tienne en 100 s.",
+      "Si la durée dépasse 60 s, ajoute `/usr/share` et `/usr/lib` aux exclusions (un client n'y écrit pas par défaut) et note-le dans `docs/secrets.md`."
+     ]
+    },
     "Sortie : `proc_environ=N`, `proc_cmdline=N`, `fichiers=N`, les chemins touchés (jamais leur contenu, pour ne pas recopier le secret), puis une dernière ligne `balayage=propre`, `balayage=TROUVE` ou `balayage=INCOMPLET`. Le code de sortie vaut 0 dans les trois cas : trouver est un résultat, pas une erreur.",
-    "Lance d'abord le script sur une sandbox vierge : il doit dire `propre`. Si un fichier de l'image elle-même (sous `/usr`) correspond à un motif, ajoute son préfixe aux exclusions avec un commentaire qui dit pourquoi. Fais ensuite la contre-épreuve : plante un canari dans un fichier de `/tmp` (tmpfs), un fichier de `/home/user` (disque) et l'environnement d'un processus de fond. Le balayage doit dire `TROUVE`, puis `propre` une fois le tout retiré.",
-    "Regarde ensuite le volume depuis l'hôte : écris le canari avec `printf` dans `/home/user/c2`, fais `sync`, supprime le fichier, refais `sync`, puis compte les occurrences avec `f2h` par `dd if=/dev/mapper/fire2-sb-<id> bs=1M status=none | tr '\\0' '\\n' | grep -a -c`, jamais par `grep -a` direct sur le volume : ses blocs vides sont des zéros, sans fin de ligne, et l'image fait 8 Gio. Écris le résultat dans `docs/secrets.md` (ce fichier n'est pas vérifié par la preuve), avec ce que le balayage ne voit pas : la RAM libre, les blocs libérés, la mémoire des processus et de l'agent. Écris-y aussi que la seule protection contre un snapshot est de ne pas snapshotter une VM qui a reçu un secret (même sans processus de fond déclaré : ce qu'un `exec` laisse derrière lui, `cmd &`, garde le secret dans son environnement), et que la valeur voyage en clair entre l'orchestrateur et le worker : la protection est l'adresse privée ou Tailscale de 3.1."
+    {
+     "fais": "Lance le script sur une sandbox vierge : il doit dire `propre`. Fais ensuite la contre-épreuve avec un canari planté.",
+     "points": [
+      "Si un fichier de l'image elle-même (sous `/usr`) correspond à un motif, ajoute son préfixe aux exclusions avec un commentaire qui dit pourquoi.",
+      "Contre-épreuve : plante un canari dans un fichier de `/tmp` (tmpfs), un fichier de `/home/user` (disque) et l'environnement d'un processus de fond.",
+      "Le balayage doit alors dire `TROUVE`, puis `propre` une fois le tout retiré."
+     ]
+    },
+    {
+     "fais": "Regarde le volume depuis l'hôte : écris le canari dans `/home/user/c2`, supprime le fichier, puis compte les occurrences sur le volume brut.",
+     "points": [
+      "Séquence : `printf` du canari dans `/home/user/c2`, `sync`, suppression du fichier, `sync`.",
+      "Comptage avec `f2h` : `dd if=/dev/mapper/fire2-sb-<id> bs=1M status=none | tr '\\0' '\\n' | grep -a -c`. Jamais `grep -a` direct sur le volume : ses blocs vides sont des zéros sans fin de ligne, et l'image fait 8 Gio.",
+      "Écris le résultat dans `docs/secrets.md` (la preuve ne vérifie pas ce fichier), avec ce que le balayage ne voit pas : la RAM libre, les blocs libérés, la mémoire des processus et de l'agent.",
+      "Écris-y aussi que la seule protection contre un snapshot est de ne pas snapshotter une VM qui a reçu un secret. Même sans processus de fond déclaré, ce qu'un `exec` laisse derrière lui (`cmd &`) garde le secret dans son environnement.",
+      "Écris-y enfin que la valeur voyage en clair entre l'orchestrateur et le worker : la protection est l'adresse privée ou Tailscale de 3.1."
+     ]
+    }
    ],
    "ou": [
     {
@@ -1335,10 +1564,29 @@
    "but": "Un test `recette` pilote fire2 uniquement par les outils MCP : il clone un fork d'Express v5.3.0, installe, lance les tests, démarre un serveur et l'appelle, modifie un fichier, pousse une branche, puis balaie la VM sans y trouver le canari.",
    "pourquoi": "Chaque brique de l'étape marche seule. Ce qui compte pour un agent, c'est qu'elles s'enchaînent sans qu'il touche un secret. Sans cette recette, la première régression (un jeton dans `env`, un `rename` qui échoue sur un tmpfs) se découvre en production. Le scénario est celui de la recherche (`recherche/60-besoins-agents-dev.md` §7.2, étapes 1 à 10 et 12), sans l'ouverture de la pull request : l'hôte rend l'adresse qui l'ouvre, et la personne garde la main.",
    "pas": [
-    "Fork d'essai : crée chez toi un fork public d'`expressjs/express` et renomme-le `f2-essai-express`. Dans ce fork, crée la branche `essai-v5.3.0` au commit `cf6722bf89a86905281d9160b6482e08166b5ef0` (le tag `v5.3.0`, lu par la recherche le 23/12/2026). Crée un jeton fine-grained limité à ce seul fork, avec le droit d'écrire le contenu, qui expire sous 90 jours (24 h suffisent pour un seul essai, mais la recette hebdomadaire de 17.4 s'en ressert). Jamais un jeton personnel : il vit dans l'environnement de l'orchestrateur d'essai sur ta machine, et nulle part ailleurs.",
-    "`createInput` (`tools.go`) a déjà `image`, `vcpu_count` et `mem_size_mib`, mais pas `network` : l'étape 7 (tâche 7.2) l'a ajouté à `createInput` : vérifie qu'il y est. La recette crée la sandbox avec la plus petite taille qui a passé en 9.14 (`docs/mesures/etape9-express.md`).",
+    {
+     "fais": "Crée chez toi un fork public d'`expressjs/express`, renomme-le `f2-essai-express`, puis ajoute-y une branche et un jeton limité à ce fork.",
+     "points": [
+      "Branche : crée `essai-v5.3.0` au commit `cf6722bf89a86905281d9160b6482e08166b5ef0` (le tag `v5.3.0`, lu par la recherche le 23/12/2026).",
+      "Jeton : fine-grained, limité à ce seul fork, avec le droit d'écrire le contenu, qui expire sous 90 jours. 24 h suffisent pour un seul essai, mais la recette hebdomadaire de 17.4 le réutilise.",
+      "Jamais un jeton personnel. Le jeton vit dans l'environnement de l'orchestrateur d'essai sur ta machine, et nulle part ailleurs."
+     ]
+    },
+    "`createInput` (`tools.go`) n'avait pas `network` : l'étape 7 (tâche 7.2) l'a ajouté, vérifie qu'il y est. Il a déjà `image`, `vcpu_count` et `mem_size_mib`. La recette crée la sandbox avec la plus petite taille qui a passé en 9.14 (`docs/mesures/etape9-express.md`).",
     "Dans `cmd/mcp`, écris `recette_test.go` avec `//go:build recette` : `TestRecetteDevAgent` monte le serveur en mémoire comme `connect` dans `main_test.go`, mais avec un vrai `apiClient` vers `FIRE2_API_URL`. Il n'appelle que des outils MCP.",
-    "Étapes, chacune journalisée `etape=<nom> ok` seulement après avoir vérifié son résultat : `clone` (créer avec l'image `dev` et `network` `internet`, `git clone --depth 1 --branch essai-v5.3.0` du fork, `git rev-parse HEAD` vaut `cf6722bf…`), `installation` (`npm install` sort avec 0 : le `.npmrc` d'Express pose `package-lock=false`), `tests_verts` (`npm test`, sortie qui finit par `passing`, avec `secrets` à `CANARY`), `serveur_appele` (`start_process` lance `node examples/hello-world/index.js`, `curl -fsS localhost:3000` rend `Hello World`, `kill_process`, puis le même `curl` échoue), `commit` (`read_file` puis `write_file` de `Readme.md` avec une ligne de plus, `git switch -c`, puis `git -c user.name=agent -c user.email=agent@sandbox.invalid commit -am …` : l'image `dev` n'a pas d'identité git globale), `push` (outil `git_push_branch` avec `base_branch` `essai-v5.3.0`, puis `git ls-remote` sur l'hôte doit lister la branche : `etape=push ok branche=<nom> pr=<adresse>`, où l'adresse est le `pr_url` de la réponse et finit par `/compare/<nom>?expand=1`), `balayage` (exec de `../../test/secrets/sweep.sh`, lu sur l'hôte : le test s'exécute dans `cmd/mcp` ; il doit finir par `balayage=propre` : `etape=balayage ok propre`). Mesure la durée du balayage après `npm install` : si elle dépasse 80 s, ajoute aux exclusions du script le `node_modules` du clone et le cache npm (`.npm` dans le dossier personnel de l'utilisateur qui lance `npm` : lis son chemin avec `npm config get cache`), et note dans `docs/secrets.md` que ces dossiers ne sont plus balayés.",
+    {
+     "fais": "Écris les neuf étapes du test, chacune journalisée `etape=<nom> ok` seulement après avoir vérifié son résultat.",
+     "points": [
+      "`clone` : crée la sandbox (image `dev`, `network` `internet`), puis `git clone --depth 1 --branch essai-v5.3.0`. `git rev-parse HEAD` vaut `cf6722bf…`. Fais ensuite `chown -R user:user <dépôt>` : un processus de fond (`user`, 8.12) ne peut pas écrire dans ce que `exec` (root) a créé, par exemple `node_modules/.cache`.",
+      "`installation` : `npm install` sort avec 0 (le `.npmrc` d'Express pose `package-lock=false`). `ecriture_fond` : `start_process` lance `sh -c 'touch .cache-q10 && echo ok'` dans le dépôt, et la sortie lue vaut `ok`.",
+      "`git_apres_fond` : un `start_process` fait `git init` dans un dossier neuf de `/home/user`. Puis `git -C <dossier> status` par `exec_command` réussit, grâce à `-c safe.directory=<dossier>` ou à `runuser -l user -c '…'`, et non `fatal: detected dubious ownership`.",
+      "`tests_verts` : `npm test`, sortie qui finit par `passing`, avec `secrets` à `CANARY`. `serveur_appele` : `start_process` lance `node examples/hello-world/index.js`, `curl -fsS localhost:3000` rend `Hello World`, `kill_process`, puis le même `curl` échoue.",
+      "`commit` : `read_file` puis `write_file` de `Readme.md` avec une ligne de plus, `git switch -c`, puis `git -c safe.directory=<dépôt> -c user.name=agent -c user.email=agent@sandbox.invalid commit -am …`. L'image `dev` n'a pas d'identité git globale.",
+      "`push` : outil `git_push_branch` avec `base_branch` `essai-v5.3.0`, puis `git ls-remote` sur l'hôte doit lister la branche. Journal : `etape=push ok branche=<nom> pr=<adresse>`, où l'adresse est le `pr_url` de la réponse et finit par `/compare/<nom>?expand=1`.",
+      "`balayage` : exec de `../../test/secrets/sweep.sh`, lu sur l'hôte (le test s'exécute dans `cmd/mcp`). Il doit finir par `balayage=propre` ; journal `etape=balayage ok propre`.",
+      "Durée du balayage : mesure-la après `npm install`. Si elle dépasse 80 s, ajoute aux exclusions du script le `node_modules` du clone et le cache npm (`npm config get cache`, un `.npm` du dossier personnel), et note dans `docs/secrets.md` que ces dossiers ne sont plus balayés."
+     ]
+    },
     "Termine par `delete_sandbox` dans un `t.Cleanup`, même si une étape a échoué, pour que `f2 inv apres` compte juste. La branche poussée reste sur le fork d'essai : supprime-la à la main de temps en temps, le jeton ne sert qu'à en créer. Ouvrir la pull request n'est pas dans cette recette : tu l'ouvres toi-même avec l'adresse rendue."
    ],
    "ou": [
@@ -1370,9 +1618,13 @@
    "demo": "L'agent clone Express v5.3.0, installe, lance les tests, démarre le serveur d'exemple et l'appelle, modifie le `Readme.md` et pousse une branche sur un fork d'essai, en n'appelant que des outils MCP. On montre la sortie des tests, le `Hello World` du serveur, la branche sur la page du fork, l'adresse qui ouvre la pull request, et la ligne `balayage=propre` : le canari est introuvable dans la VM.",
    "apres": "Un agent de dev fait le travail du scénario d'Express de bout en bout par MCP, en rendant l'adresse de la pull request sans l'ouvrir, et aucun secret n'a besoin d'entrer dans la VM pour cela.",
    "preuve": {
-    "avant": "Exporte F2_DEPOT_URL, l'URL https du fork d'essai sur GitHub (`https://github.com/…/f2-essai-express`), sans `.git` final : la commande refuse toute autre URL. L'orchestrateur d'essai tourne avec FIRE2_PUSH_TOKEN (le jeton fine-grained du pas 1, limité à ce fork et de 90 jours au plus, jamais un jeton personnel), FIRE2_PUSH_REMOTES (la même URL) et FIRE2_SECRET_CANARY=F2CANARY_0123456789abcdef dans son environnement. La VM atteint Internet (étape 7), son image est celle de l'étape 9 et son agent celui de cette étape.",
+    "avant": [
+     "Exporte F2_DEPOT_URL, l'URL https du fork d'essai sur GitHub (`https://github.com/…/f2-essai-express`), sans `.git` final : la commande refuse toute autre URL.",
+     "L'orchestrateur d'essai tourne avec FIRE2_PUSH_TOKEN (le jeton fine-grained du pas 1, jamais un jeton personnel), FIRE2_PUSH_REMOTES (la même URL) et FIRE2_SECRET_CANARY=F2CANARY_0123456789abcdef dans son environnement.",
+     "La VM atteint Internet (étape 7), son image est celle de l'étape 9 et son agent celui de cette étape."
+    ],
     "commandes": "f2 inv avant > /dev/null\ncase \"$F2_DEPOT_URL\" in\n  https://github.com/*/f2-essai-*)\n    echo depot_essai=oui\n    FIRE2_API_URL=\"http://$API_HOST\" FIRE2_TOKEN=\"${FIRE2_TOKEN:-$(cat .sandbox/token-local)}\" F2_DEPOT_URL=\"$F2_DEPOT_URL\" \\\n      go test -tags recette -timeout 20m -count=1 -v -run '^TestRecetteDevAgent$' ./cmd/mcp/ 2>&1 | grep -E 'recette_test.go|^(--- |ok|FAIL|panic)'\n    echo \"== branche vue depuis l'hôte\"\n    git ls-remote --heads \"$F2_DEPOT_URL\" 'refs/heads/fire2/*' | wc -l | sed 's/^/branches_fire2=/' ;;\n  *) echo depot_essai=non ;;\nesac\nf2 clean\nf2 inv apres | grep -E '^residu='",
-    "attendu": "Sept étapes `ok` dont le push (avec le nom de la branche et l'adresse de la pull request) et le balayage propre, le test passe, la branche est visible sur le fork, et rien ne reste sur la machine du worker (`residu=0`).",
+    "attendu": "Neuf étapes `ok` dont le push (avec le nom de la branche et l'adresse de la pull request) et le balayage propre, le test passe, la branche est visible sur le fork, et rien ne reste sur la machine du worker (`residu=0`).",
     "controles": [
      {
       "libelle": "Le dépôt visé est un dépôt d'essai `f2-essai-…`",
@@ -1385,9 +1637,9 @@
       "aide": "Une étape a échoué : relis la dernière ligne `etape=` avant l'échec."
      },
      {
-      "libelle": "Les sept étapes sont validées (clone, installation, tests, serveur, commit, push, balayage)",
+      "libelle": "Les neuf étapes sont validées (clone, installation, écriture de fond, git après un processus de fond, tests, serveur, commit, push, balayage)",
       "compte": "etape=\\w+ ok",
-      "min": 7
+      "min": 9
      },
      {
       "libelle": "La branche poussée est dans le préfixe autorisé, et l'adresse de la pull request la nomme",
@@ -1417,7 +1669,7 @@
     "Notion : une recette est un test d'enchaînement ; chaque `etape=… ok` n'est écrit qu'après avoir vérifié un fait (code de sortie, sha, branche listée), pas après un appel qui n'a pas échoué.",
     "Question : si le test échoue à l'étape 3, que reste-t-il dans la VM, sur l'hôte et sur le dépôt distant ? Que nettoie `t.Cleanup` et que ne nettoie-t-il pas ?"
    ],
-   "exemple_sortie": "depot_essai=oui\n    recette_test.go:61: etape=clone ok\n    recette_test.go:88: etape=installation ok\n    recette_test.go:97: etape=tests_verts ok\n    recette_test.go:121: etape=serveur_appele ok\n    recette_test.go:140: etape=commit ok\n    recette_test.go:163: etape=push ok branche=fire2/demo-3fa9c1d2 pr=https://github.com/exemple/f2-essai-express/compare/fire2/demo-3fa9c1d2?expand=1\n    recette_test.go:191: etape=balayage ok propre\n--- PASS: TestRecetteDevAgent (212.31s)\nok  \tgithub/nallanos/fire2/cmd/mcp\t212.402s\n== branche vue depuis l'hôte\nbranches_fire2=1\nresidu=0",
+   "exemple_sortie": "depot_essai=oui\n    recette_test.go:61: etape=clone ok\n    recette_test.go:88: etape=installation ok\n    recette_test.go:93: etape=ecriture_fond ok\n    recette_test.go:97: etape=git_apres_fond ok\n    recette_test.go:104: etape=tests_verts ok\n    recette_test.go:121: etape=serveur_appele ok\n    recette_test.go:140: etape=commit ok\n    recette_test.go:163: etape=push ok branche=fire2/demo-3fa9c1d2 pr=https://github.com/exemple/f2-essai-express/compare/fire2/demo-3fa9c1d2?expand=1\n    recette_test.go:191: etape=balayage ok propre\n--- PASS: TestRecetteDevAgent (212.31s)\nok  \tgithub/nallanos/fire2/cmd/mcp\t212.402s\n== branche vue depuis l'hôte\nbranches_fire2=1\nresidu=0",
    "exemple_rate": "depot_essai=oui\n    recette_test.go:61: etape=clone ok\n    recette_test.go:88: etape=installation ok\n    recette_test.go:97: etape=tests_verts ok\n    recette_test.go:163: push refusé : 403 remote not allowed\n--- FAIL: TestRecetteDevAgent (131.20s)\nFAIL\nFAIL\tgithub/nallanos/fire2/cmd/mcp\t131.310s\n== branche vue depuis l'hôte\nbranches_fire2=0\nresidu=0"
   }
  ],

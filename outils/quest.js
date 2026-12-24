@@ -493,6 +493,8 @@ function blocCode(texte, cle) {
   return `<div class="code"><pre tabindex="0">${echap(texte)}</pre><button type="button" class="copier" data-act="copier" data-cle="${cle}">${icone('copier')}<span>Copier</span></button></div>`;
 }
 
+const unPas = x => (typeof x === 'string' ? `<li>${riche(x)}</li>` : `<li>${riche(x.fais)}<ul>${x.points.map(y => `<li>${riche(y)}</li>`).join('')}</ul></li>`);
+
 function fiche(t) {
   const s = statut(t), p = etat.preuves[t.id], e = etapeDe(t.id), attend = manquants(t), n = etat.indices[t.id] || 0;
   const fait = Boolean(p);
@@ -506,7 +508,7 @@ function fiche(t) {
     ${t.pourquoi ? `<p>${riche(t.pourquoi)}</p>` : ''}
     ${t.seul ? `<p class="seul-note">Tu codes celle-ci toi-même. Ni les étapes ni les indices ne donnent la solution. Demande à l’IA des explications et des questions, pas du code.</p>` : ''}
     ${t.prediction ? prediction(t) : ''}
-    <h3>Le travail</h3><ol class="pas">${t.pas.map(x => `<li>${riche(x)}</li>`).join('')}</ol>
+    <h3>Le travail</h3><ol class="pas">${t.pas.map(unPas).join('')}</ol>
     ${t.ou?.length ? `<h3>Où regarder</h3><ul class="ou">${t.ou.map(o => `<li><a href="${echap(o.url)}" target="_blank" rel="noreferrer"><code>${echap(o.nom)}</code></a> ${riche(o.note || '')}</li>`).join('')}</ul>` : ''}
     ${t.notions?.length ? `<p class="notions-liens">Notions : ${t.notions.filter(k => D.notions[k]).map(k => `<button type="button" class="lien" data-act="notion" data-id="${k}">${riche(D.notions[k].titre)}</button>`).join(', ')}</p>` : ''}
     ${t.indices?.length ? `<h3>Si tu bloques</h3>${n ? `<ol class="indices">${t.indices.slice(0, n).map(x => `<li>${riche(x)}</li>`).join('')}</ol>` : ''}
@@ -537,7 +539,7 @@ function preuve(t, fait) {
     ${t.demo ? `<p>${riche(t.demo)}</p>` : ''}
     <p>${riche(t.preuve.attendu)}</p>
     ${blocCode(commande(t), 'preuve')}
-    ${t.preuve.avant ? `<p class="note">${riche(t.preuve.avant)}</p>` : ''}
+    ${Array.isArray(t.preuve.avant) ? `<ul class="note avant">${t.preuve.avant.map(x => `<li>${riche(x)}</li>`).join('')}</ul>` : t.preuve.avant ? `<p class="note">${riche(t.preuve.avant)}</p>` : ''}
     ${/(^|[\s(`])f2h?\s/m.test(t.preuve.commandes) ? remise('<code>f2</code> est introuvable ? Préparer le terminal') : ''}
     <label for="collage">Colle toute la sortie ici</label>
     <textarea id="collage" data-id="${t.id}" rows="4" spellcheck="false" autocomplete="off">${echap(ui.collage)}</textarea>

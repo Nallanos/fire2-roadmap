@@ -98,11 +98,35 @@
    "but": "Le worker lit l'occupation du pool et refuse de créer un volume quand il reste moins de blocs libres que le seuil bas, ou quand le pool n'est plus en mode lecture-écriture.",
    "pourquoi": "Sur un pool plein, `create_snap` réussit encore parce que les métadonnées ont leur propre espace, les sandboxes démarrent, puis leurs écritures échouent dans l'invité (déduction, non éprouvée ici). Rien ne s'y oppose : la capacité du worker ne regarde que le CPU et la mémoire.",
    "pas": [
-    "Écris d'abord, rouges, dans `internal/packages/thin/pool_test.go` : `TestParsePoolStatus` (lit une ligne de statut du pool : blocs de métadonnées, blocs de données, mode, options), `TestPoolRoomRefuses` (assez de place, juste au seuil, sous le seuil, mode `out_of_data_space`, mode `ro`, `needs_check`) et `TestCreateVolumeRefusesUnderLowWater` (la lecture du statut est injectée : donne à `CreateVolume` une ligne fabriquée sous le seuil, attends `errors.Is(err, ErrPoolLow)`, sans pool réel : le test écrit un `base.env` dans un dossier temporaire, comme `TestLoadPoolAndBase`).",
+    {
+     "fais": "Écris d'abord, rouges, trois tests dans `internal/packages/thin/pool_test.go`.",
+     "points": [
+      "`TestParsePoolStatus` : lit une ligne de statut du pool (blocs de métadonnées, blocs de données, mode, options).",
+      "`TestPoolRoomRefuses` : assez de place, juste au seuil, sous le seuil, mode `out_of_data_space`, mode `ro`, `needs_check`.",
+      "`TestCreateVolumeRefusesUnderLowWater` : la lecture du statut est injectée. Donne à `CreateVolume` une ligne fabriquée sous le seuil et attends `errors.Is(err, ErrPoolLow)`.",
+      "Sans pool réel : ce dernier test écrit un `base.env` dans un dossier temporaire, comme `TestLoadPoolAndBase`."
+     ]
+    },
     "Ajoute à `dm.go` la lecture du statut d'un périphérique (le même appel que `table`, sans le drapeau qui demande la table), et une fonction pure qui découpe la chaîne obtenue.",
     "Lis `LOW_WATER_MARK` dans `LoadPool` : la clé est déjà écrite par `thinpool.conf.j2`. Un seul seuil, celui que device-mapper utilise.",
-    "Fais refuser `CreateVolume` avec `ErrPoolLow` quand le seuil est franchi, avant tout `create_snap`, et avant `openControl` : `CreateVolume` charge la base puis ouvre `/dev/mapper/control`, et le test ne doit pas en avoir besoin (sinon il échoue sans root). Pour cela le contrôle du seuil reçoit son statut d'une fonction injectée, qui garde son propre accès au contrôleur. Recommandé : le code gRPC `ResourceExhausted`, comme `ErrAtCapacity`. Ajoute pour cela un `case errors.Is(err, thin.ErrPoolLow)` à `sandboxError` (`ErrAtCapacity` vient de `sandboxmgr`, `ErrPoolLow` de `thin` : sans ce cas l'erreur sort brute), et vérifie que `firecrackerVM.Create` et `Manager.Create` la renvoient enveloppée avec `%w`.",
-    "Écris `TestParsePoolStatusReal` : il lit la variable `FIRE2_TEST_POOL_STATUS` (la ligne que `dmsetup status` imprime sur ton worker d'essai) et journalise `usage: used=N total=M mode=rw`. Sans la variable il se saute (`t.Skip`), comme `TestPoolCreateRemove` : la CI de 1.5 n'a pas de worker et ne doit pas rougir. La preuve exige quand même le `PASS` et refuse tout `SKIP`.",
+    {
+     "fais": "Fais refuser `CreateVolume` avec `ErrPoolLow` quand le seuil est franchi, avant tout `create_snap` et avant `openControl`.",
+     "points": [
+      "Avant `openControl` : `CreateVolume` charge la base puis ouvre `/dev/mapper/control`, et le test ne doit pas en avoir besoin, sinon il échoue sans root.",
+      "Injection : le contrôle du seuil reçoit son statut d'une fonction injectée, qui garde son propre accès au contrôleur.",
+      "Code gRPC recommandé : `ResourceExhausted`, comme `ErrAtCapacity`.",
+      "`sandboxError` : ajoute `case errors.Is(err, thin.ErrPoolLow)`. `ErrAtCapacity` vient de `sandboxmgr` et `ErrPoolLow` de `thin` : sans ce cas, l'erreur sort brute.",
+      "Enveloppe : vérifie que `firecrackerVM.Create` et `Manager.Create` renvoient l'erreur enveloppée avec `%w`."
+     ]
+    },
+    {
+     "fais": "Écris `TestParsePoolStatusReal`, qui lit la vraie ligne de statut de ton pool.",
+     "points": [
+      "Entrée : la variable `FIRE2_TEST_POOL_STATUS`, c'est-à-dire la ligne que `dmsetup status` imprime sur ton worker d'essai. Le test journalise `usage: used=N total=M mode=rw`.",
+      "Sans la variable, il se saute (`t.Skip`), comme `TestPoolCreateRemove` : la CI de 1.5 n'a pas de worker et ne doit pas rougir.",
+      "La preuve exige le `PASS` et refuse tout `SKIP`."
+     ]
+    },
     "Lis `stepStartSandbox` et écris en une ligne dans `internal/packages/thin/CLAUDE.md` si l'orchestrateur réessaie une création refusée par le worker. Ne change rien à l'orchestrateur ici."
    ],
    "ou": [
@@ -282,7 +306,15 @@
    "but": "Le package `thin` fige le volume d'une sandbox sous un identifiant de checkpoint, rouvre ce checkpoint dans un nouveau volume de sandbox, et le supprime.",
    "pourquoi": "`thin` ne sait aujourd'hui que créer un volume depuis une base (`CreateVolume`) et le supprimer (`RemoveVolume`) : rien ne fige un volume qui reçoit encore des écritures. Un checkpoint pris sans précaution ne contient pas ce que l'invité croit avoir écrit.",
    "pas": [
-    "Écris d'abord, rouge, `TestPoolCheckpointRoundTrip` dans `pool_test.go`, sous la même condition que `TestPoolCreateRemove` (root, pool réel). Il écrit un motif connu dans un volume jetable par un descripteur ordinaire, sans `fsync`, et garde ce descripteur ouvert pendant tout le gel (le fermer avant peut faire vider le cache de pages par le noyau et rendre le test vert pour rien), fige ce volume, écrit un autre motif dans l'origine, rouvre le checkpoint dans un second volume et relit : le premier motif. Il supprime ensuite l'origine : le checkpoint doit rester ouvrable. Il journalise `checkpoint: relu=oui apres_origine_supprimee=oui`.",
+    {
+     "fais": "Écris d'abord, rouge, `TestPoolCheckpointRoundTrip` dans `pool_test.go`, sous la même condition que `TestPoolCreateRemove` (root, pool réel).",
+     "points": [
+      "Écriture : le test écrit un motif connu dans un volume jetable, par un descripteur ordinaire, sans `fsync`. Garde ce descripteur ouvert pendant tout le gel : le fermer avant peut faire vider le cache de pages par le noyau et rendre le test vert pour rien.",
+      "Déroulé : il fige ce volume, écrit un autre motif dans l'origine, rouvre le checkpoint dans un second volume et relit. Il doit lire le premier motif.",
+      "Suppression : il supprime ensuite l'origine. Le checkpoint doit rester ouvrable.",
+      "Journal : il journalise `checkpoint: relu=oui apres_origine_supprimee=oui`."
+     ]
+    },
     "Écris l'opération qui fige, dans une plage de checkpoints de 12.3 et avec son fichier de lien. Les contraintes sont dans la doc du noyau (indices) : liste d'abord les appels que `dm.go` sait faire. Lance le test rouge avant d'écrire l'opération : il doit montrer ce qui manque quand le checkpoint est pris à la légère. Remets en état ce que ton opération a modifié, même en cas d'échec.",
     "Écris l'opération qui rouvre : un volume de sandbox (`fire2-sb-<id>`) dont le contenu est celui du checkpoint, que `RemoveVolume` supprime tel quel (vérifie `sandboxThinID`).",
     "Écris la suppression d'un checkpoint (identifiant thin, puis fichier de lien), rejouable sans erreur : un checkpoint déjà parti n'est pas une erreur."
@@ -372,7 +404,15 @@
    "but": "Le gestionnaire du worker prend le checkpoint du disque d'une sandbox qui tourne, sans la laisser gelée ni à moitié figée. Un test sur une vraie VM montre que le système de fichiers du checkpoint est propre et qu'un fichier écrit avant y est.",
    "pourquoi": "Firecracker n'écrit pas le disque avec `O_DIRECT` (non vérifié ici : ton test rouge le montrera) : ses écritures passent par le cache de pages de l'hôte, que le pool ne voit pas. Le cache de pages de l'invité n'est dans aucun fichier de disque : un checkpoint pris sans précaution manque des écritures que l'invité croit finies.",
    "pas": [
-    "Écris d'abord, rouge, `TestJailerCheckpointConsistent` (étiquette `jailer_e2e`, près de `TestJailerCreateExecDeleteLoop`, pendant que `fire2-worker` est arrêté sur le worker d'essai : son audit de 30 s détruit toute sandbox du dossier qu'il ne suit pas) : crée une sandbox, écris un fichier de contenu connu dans l'invité, prends le checkpoint, rouvre-le dans un volume temporaire, lance `e2fsck -fn` dessus, relis le fichier avec `debugfs -R cat`, puis vérifie que la sandbox répond encore à un `exec`. Il journalise `checkpoint: fsck_gelee=0 fichier=ok sandbox_repond=oui`.",
+    {
+     "fais": "Écris d'abord, rouge, `TestJailerCheckpointConsistent` (étiquette `jailer_e2e`), près de `TestJailerCreateExecDeleteLoop`.",
+     "points": [
+      "Worker : `fire2-worker` doit être arrêté sur le worker d'essai, car son audit de 30 s détruit toute sandbox du dossier qu'il ne suit pas.",
+      "Déroulé : le test crée une sandbox, écrit dans l'invité un fichier de contenu connu, prend le checkpoint et le rouvre dans un volume temporaire.",
+      "Vérifications : il lance `e2fsck -fn` sur ce volume, relit le fichier avec `debugfs -R cat`, puis vérifie que la sandbox répond encore à un `exec`.",
+      "Journal : il journalise `checkpoint: fsck_gelee=0 fichier=ok sandbox_repond=oui`."
+     ]
+    },
     "Regarde ce que l'invité sait faire pour empêcher ses propres écritures pendant que l'hôte copie, et vérifie que l'outil existe dans l'image que le test démarre (`FIRECRACKER_IMAGE_DIR`, non vérifié ici). S'il manque, rebâtis l'image (`make image NAME=dev`, tâche 9.3) et réimporte-la dans le pool (tâche 9.6). `Manager.Exec` lance les commandes en root (seuls les processus de fond passent sous `user`, tâche 8.12) : aucune option d'utilisateur à ajouter.",
     "Ajoute `Manager.Checkpoint`. Décide qui l'exécute : l'acteur de la sandbox (une commande à la fois) ou l'appelant. `Manager.Exec` appelle la VM sans passer par l'acteur : regarde ce que cela implique pendant le gel.",
     "Écris la prise du checkpoint dans l'ordre que ton test rouge justifie. Borne chaque attente, et remets en état ce que tu as modifié même en cas d'échec ou d'annulation du contexte.",
@@ -423,7 +463,12 @@
     "checkpoint"
    ],
    "preuve": {
-    "avant": "Sur la machine KVM, en root, dans un clone de fire2. Dans ce terminal : `set -a; . /opt/fire2/worker.env; set +a` (`fire2_install_dir` vaut `/opt/fire2` dans `ansible/roles/fire2_worker/defaults/main.yml`), puis `export FIRE2_THINPOOL_CONF=/etc/fire2/thinpool.conf` (absent de `worker.env`). L'hôte doit avoir `e2fsck` et `debugfs`. Arrête le worker avant le test (`f2h 'systemctl stop fire2-worker'` : les VM survivent, `KillMode=process`) et relance-le après (`systemctl start fire2-worker`) : son audit de 30 s détruirait les VM du test.",
+    "avant": [
+     "Sur la machine KVM, en root, dans un clone de fire2.",
+     "Dans ce terminal : `set -a; . /opt/fire2/worker.env; set +a` (`fire2_install_dir` vaut `/opt/fire2` dans `ansible/roles/fire2_worker/defaults/main.yml`), puis `export FIRE2_THINPOOL_CONF=/etc/fire2/thinpool.conf` (absent de `worker.env`).",
+     "L'hôte doit avoir `e2fsck` et `debugfs`.",
+     "Arrête le worker avant le test (`f2h 'systemctl stop fire2-worker'` : les VM survivent, `KillMode=process`) et relance-le après (`systemctl start fire2-worker`) : son audit de 30 s détruirait les VM du test."
+    ],
     "commandes": "sudo -E env \"PATH=$PATH\" go test -count=1 -v -tags jailer_e2e -run 'TestJailerCheckpointConsistent' ./internal/packages/sandboxmgr/",
     "attendu": "Le test passe. Le système de fichiers du checkpoint est propre (`e2fsck -fn` rend 0), le fichier écrit avant le checkpoint y est, et la sandbox répond encore ensuite. Non vérifié ici : le résultat du cas « sandbox arrêtée », qui dépend de ton noyau.",
     "controles": [
@@ -476,7 +521,15 @@
    "pourquoi": "La base ne connaît aujourd'hui que `sandboxes.worker_id` : rien ne dit qu'un disque figé existe, ni sur quel worker, ni quelle image il porte. Sans cette table, l'API ne peut ni relire, ni refuser à un étranger, ni supprimer un checkpoint.",
    "pas": [
     "Écris d'abord, rouges, `TestSnapshotRepositoryRoundTrip` (étiquette `//go:build integration` en tête de fichier, comme `sandbox/repository_test.go` ; base de test de `internal/testutil/postgres.go` : insère, relit, relit avec un autre propriétaire : introuvable) et `TestGetSnapshotRoute` (sans étiquette, sur le modèle de `http_exec_test.go` : 200 pour le propriétaire, 404 pour un inconnu, 404 pour un étranger).",
-    "Ajoute la migration `NNN_snapshots.sql` (NNN : le plus grand numéro de `internal/db/migrations/` plus un). Une table neuve ne prend aucun verrou sur l'existant. Colonnes : identifiant, propriétaire (`users.id`), worker, sandbox d'origine (sans clé étrangère : la ligne doit survivre à sa sandbox), état (`creating`, `ready`, `deleting`), `image`, `vcpu_count`, `mem_size_mib` (copiés de la sandbox d'origine), date.",
+    {
+     "fais": "Ajoute la migration `NNN_snapshots.sql` dans `internal/db/migrations/`, avec NNN le plus grand numéro existant plus un.",
+     "points": [
+      "Une table neuve ne prend aucun verrou sur l'existant.",
+      "Colonnes : identifiant, propriétaire (`users.id`), état (`creating`, `ready`, `deleting`), `image`, `vcpu_count` et `mem_size_mib` (copiés de la sandbox d'origine), date.",
+      "Worker : sans clé étrangère, contrairement à `sandboxes.worker_id`. `DELETE /api/workers/{id}` compte les lignes `snapshots` et refuse en 409 tant qu'il en reste (tâche 16.4).",
+      "Sandbox d'origine : sans clé étrangère non plus, car la ligne doit survivre à sa sandbox."
+     ]
+    },
     "Écris le dépôt `snapshot` (`internal/packages/snapshot/`) sur le modèle de `internal/packages/sandbox/repository_postgres.go` (requêtes `pgx` à la main).",
     "Écris `GET /api/snapshots/{id}` (même 404 pour un étranger) et monte-le à côté de `/sandboxes` dans `internal/app/app.go`, derrière le même `RequireAuth`. La réponse porte `id`, `status`, `image`, `vcpu_count` et `mem_size_mib` (`status` est la colonne d'état du pas 2)."
    ],
@@ -694,7 +747,7 @@
    "preuve": {
     "avant": "Docker tourne (les tests de l'orchestrateur démarrent un Postgres). Orchestrateur et worker d'essai redéployés avec ta branche (`bash ~/fire2-api-essai.sh` de 1.7, puis `~/fire2-essai.sh` de 1.8), migration de `source_snapshot_id` appliquée à la base d'essai (`make sandbox-migrate`), trousse f2 chargée. Les checkpoints créés ici restent dans le pool jusqu'à la tâche 12.9.",
     "commandes": "id=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":600}')\nf2 run $id 'echo valeur-12-8 > /home/user/marqueur && sync'\nsnap=$(f2 api POST /api/sandboxes/$id/checkpoints '{}' | grep -v '^http=' | jq -r '.snapshot_id // empty')\necho \"== depuis le checkpoint\"\nnew=$(f2 new \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":600,\\\"from\\\":\\\"$snap\\\"}\")\nf2 run $new 'cat /home/user/marqueur'\necho \"== indépendance\"\nf2 run $new 'echo seulement-ici > /home/user/autre; test -e /home/user/autre; echo ecrit=$?'\nf2 run $id 'test ! -e /home/user/autre; echo absent=$?'\necho \"== cas refusés\"\nfor b in \"{\\\"runtime\\\":\\\"node\\\",\\\"from\\\":\\\"00000000-0000-0000-0000-000000000000\\\"}\" \"{\\\"runtime\\\":\\\"node\\\",\\\"image\\\":\\\"dev\\\",\\\"from\\\":\\\"$snap\\\"}\"; do\nr=$(f2 api POST /api/sandboxes \"$b\"); echo \"$r\"\necho \"$r\" | grep -v '^http=' | jq -r '.id // empty' 2>/dev/null | while read i; do f2 rm $i; done\ndone\necho \"== tests\"\ngo test -tags integration -count=1 -v -run 'TestCreateFromCheckpoint' ./internal/packages/orchestrator/ 2>&1 | grep -E '^(--- (PASS|FAIL|SKIP)|FAIL)'\nf2 clean",
-    "attendu": "La nouvelle sandbox relit le fichier écrit dans l'original avant le checkpoint. Un fichier créé dans la copie existe dans la copie et pas dans l'original. Un checkpoint inconnu donne 404, et `from` avec `image` donne 400. Les deux tests de l'orchestrateur passent. Non vérifié ici : le choix du 400 est la recommandation de la tâche, pas une contrainte de l'API.",
+    "attendu": "La nouvelle sandbox relit le fichier écrit dans l'original avant le checkpoint. Un fichier créé dans la copie existe dans la copie et n'existe pas dans l'original. Un checkpoint inconnu donne 404, `from` avec `image` donne 400. Les deux tests de l'orchestrateur passent. Non vérifié ici : le 400 est la recommandation de la tâche, pas une contrainte de l'API.",
     "controles": [
      {
       "libelle": "la copie contient le fichier d'avant le checkpoint",
@@ -881,7 +934,7 @@
    "preuve": {
     "avant": "Orchestrateur et worker d'essai redéployés avec ta branche (script `fire2-thinpool-fsck` installé), trousse f2 chargée, réseau de sortie disponible (étape 7). Le pool du worker d'essai est au repos : d'autres sandboxes feraient bouger son compteur.",
     "commandes": "export F2_DELAI=240\npool=$(f2h '. /etc/fire2/thinpool.conf; echo $POOL_NAME')\nused() { f2h \"dmsetup status $pool\" | awk '{split($6,a,\"/\"); print a[1]}'; }\nf2 inv avant >/dev/null\np0=$(used)\nid=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"network\":\"internet\",\"ttl\":900}')\necho \"== npm ci dans la sandbox d'origine\"\nf2 run $id 'mkdir -p /home/user/app && cd /home/user/app && npm init -y >/dev/null && npm install --silent is-number && rm -rf node_modules && npm ci --silent && ls node_modules'\nsnap=$(f2 api POST /api/sandboxes/$id/checkpoints '{}' | grep -v '^http=' | jq -r '.snapshot_id // empty')\nf2 rm $id; sleep 10\necho \"== sandbox créée depuis le checkpoint, origine supprimée\"\nout=$(f2 ms f2 new \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":900,\\\"from\\\":\\\"$snap\\\"}\")\nnew=$(echo \"$out\" | sed -n 1p)\necho \"creation_depuis_checkpoint_ms=$(echo \"$out\" | sed -n 's/^ms=//p')\"\necho \"node_modules_dans_la_copie=$(f2 run $new 'ls /home/user/app/node_modules' | grep -c '^is-number$')\"\necho \"== e2fsck du checkpoint\"\nf2h \"fire2-thinpool-fsck $snap\"\necho \"== suppression\"\nf2 api DELETE /api/snapshots/$snap\nfor i in $(seq 1 15); do f2h \"fire2-thinpool-fsck $snap\" | grep -q '^checkpoint=absent$' && break; sleep 2; done\nf2h \"fire2-thinpool-fsck $snap\"\nf2 clean\np1=$(used)\necho \"pool_blocs_en_trop=$((p1-p0))\"\nf2 inv apres",
-    "attendu": "La copie a `node_modules` sans avoir relancé `npm ci`. `e2fsck` du checkpoint est propre. Après `DELETE`, le script ne retrouve plus le checkpoint, le pool a rendu ses blocs à quelques blocs près, et `f2 inv apres` conclut `residu=0`. Non vérifié ici : la durée de création (elle dépend de ta machine et du réseau de sortie) et le seuil de 64 blocs, à ajuster sur ta mesure.",
+    "attendu": "La copie a `node_modules` sans avoir relancé `npm ci`. `e2fsck` du checkpoint est propre. Après `DELETE`, le script ne retrouve plus le checkpoint, le pool a rendu ses blocs à quelques blocs près, et `f2 inv apres` conclut `residu=0`. Non vérifié ici : la durée de création et le seuil de 64 blocs, à ajuster sur ta mesure.",
     "controles": [
      {
       "libelle": "la copie a déjà `node_modules`, origine supprimée",
@@ -891,12 +944,12 @@
      {
       "libelle": "le système de fichiers du checkpoint est propre",
       "motif": "^fsck=propre$",
-      "aide": "Si la sortie dit `command not found`, le script n'est pas posé sur le worker d'essai : ajoute `fire2-thinpool-fsck` à la liste `loop` de `ansible/roles/fire2_worker/tasks/thinpool.yml` (il va dans `/usr/local/sbin`) puis relance `~/fire2-essai.sh`. Si la sortie dit `fsck=erreurs`, le checkpoint a été pris sans geler ni vider les écritures : reprends la tâche 12.5."
+      "aide": "`command not found` : le script n'est pas posé. Ajoute `fire2-thinpool-fsck` à la liste `loop` de `ansible/roles/fire2_worker/tasks/thinpool.yml` (il va dans `/usr/local/sbin`) et relance `~/fire2-essai.sh`. `fsck=erreurs` : checkpoint pris sans gel ni vidage des écritures, reprends 12.5."
      },
      {
       "libelle": "après la suppression le checkpoint n'existe plus sur le worker",
       "motif": "^checkpoint=absent$",
-      "aide": "Si la sortie dit `command not found`, le script n'est pas posé (voir le contrôle précédent). Sinon le checkpoint est encore là : le worker a-t-il reçu `RemoveCheckpoint` ? La suppression est asynchrone (202), la boucle d'attente dure 30 s."
+      "aide": "`command not found` : le script n'est pas posé (voir le contrôle précédent). Sinon le checkpoint est encore là : le worker a-t-il reçu `RemoveCheckpoint` ? La suppression est asynchrone (202), la boucle d'attente dure 30 s."
      },
      {
       "libelle": "le pool a rendu les blocs du checkpoint",

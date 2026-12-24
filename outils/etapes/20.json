@@ -16,10 +16,36 @@
       "pourquoi": "Un invité de fire2 a 256 Mio au plus (`SandboxMemMiB`, `worker/monitoring.go:47`) : un snapshot complet copie 256 Mio, et le chargement à la demande (les pages ne sont lues qu'au moment où l'invité les touche) ne fait gagner que ce que la VM ne touche pas après la reprise. Un article sur des fonctions serverless donne 9 % de mémoire touchée en moyenne (lien en Sources) : cela ne dit rien de tes sandboxes. Sans ces chiffres, les tâches suivantes s'écrivent sur une hypothèse.",
       "pas": [
         "Relis le tableau de mesures commité à l'étape 14 (clone contre démarrage à froid) pour savoir ce que la reprise coûte déjà. Ouvre `docs/decisions/snapshots-legers.md` et écris, avant de mesurer, la ligne `Prédiction : N %` : la part des 256 Mio qu'un clone touche entre sa reprise et sa première commande. Ajoute `Décision : à écrire` et `Raison : à écrire`. La décision s'écrira en ASCII : `continuer` ou `arreter`.",
-        "Cherche où l'opération de 14.2 range la mémoire et l'état d'un snapshot gardé (`docs/clones.md`, section `Dossier des snapshots gardés`) et où 12.4 range son volume (`grep -rn 'snapshot' internal/packages/sandboxmgr internal/packages/thin`), puis écris `test/snapshots/lieux.sh`. Il lit la variable `SNAP` (un `snapshot_id`) et imprime `memoire=<chemin>`, `etat=<chemin>` et `thin=<identifiant thin du checkpoint>`. Il retrouve aussi les fichiers d'une pause : ils sont dans le dossier de la sandbox (13.5), pas sous `snapshots/<id>/`, et le `snapshot_id` de la pause n'est que dans sa marque (13.3, 15.5) ; pour une pause, `thin=` désigne le volume `fire2-sb-<id>` de la sandbox suspendue (un volume vivant, pas un checkpoint). Le disque d'un snapshot n'est pas un périphérique actif : il n'a pas de nom sous `/dev/mapper` tant que personne ne l'ouvre. Le script imprime les chemins même si les fichiers n'existent pas ; la présence se contrôle à part.",
+        {
+          "fais": "Écris `test/snapshots/lieux.sh`, après avoir repéré où 14.2 range la mémoire et l'état d'un snapshot gardé (`docs/clones.md`, section `Dossier des snapshots gardés`) et où 12.4 range son volume.",
+          "points": [
+            "Recherche : `grep -rn 'snapshot' internal/packages/sandboxmgr internal/packages/thin` montre où 12.4 range le volume.",
+            "Entrée et sortie : le script lit la variable `SNAP` (un `snapshot_id`) et imprime `memoire=<chemin>`, `etat=<chemin>` et `thin=<identifiant thin du checkpoint>`.",
+            "Disque : le disque d'un snapshot n'est pas un périphérique actif, il n'a pas de nom sous `/dev/mapper` tant que personne ne l'ouvre.",
+            "Pause : le script retrouve aussi ses fichiers. Ils sont dans le dossier de la sandbox (13.5), pas sous `snapshots/<id>/`. Le `snapshot_id` de la pause n'est que dans sa marque (13.3, 15.5).",
+            "Pause, `thin=` : il désigne le volume `fire2-sb-<id>` de la sandbox suspendue, un volume vivant et non un checkpoint.",
+            "Chemins absents : le script imprime les chemins même si les fichiers n'existent pas ; la présence se contrôle à part."
+          ]
+        },
         "Lis comment le noyau compte la mémoire d'un processus : dans `/proc/<pid>/smaps`, la plage de 256 Mio d'un Firecracker restauré porte `Rss` (pages présentes) et `Anonymous` (pages devenues privées parce que l'invité les a écrites). Écris sur papier ce que `Rss` compte quand le fichier mémoire est mappé en privé, et ce que la lecture anticipée change à ce chiffre.",
-        "Lance la preuve. Elle prend un snapshot d'une sandbox qui a rempli 60 Mo de mémoire, mesure les fichiers, restaure un clone, lui fait lancer une commande ordinaire, compte les blocs de son volume `fire2-sb-<clone>` et ceux du volume d'origine (le volume d'un clone est un snapshot thin de celui du snapshot : `dmsetup status` compte aussi les blocs partagés avec lui, donc compare les deux chiffres), puis lit sa mémoire côté hôte.",
-        "Relis les chiffres et décide si tu construis le stockage distant (20.6 à 20.13). La décision porte sur la copie d'un snapshot vers un autre stockage : regarde la taille réelle de la mémoire et du disque mesurées, estime le temps de transfert à ton débit, et dis si cela vaut ce que ça coûte. Remplace `à écrire` par `continuer` ou `arreter` et par une raison d'au moins une phrase. `arreter` retire aussi 20.6 à 20.13 : l'étape se ferme ici et le dépôt reste cohérent. La part touchée (`touchee_pct`) sert à décider seule des options 20.2 à 20.5, une ligne libre `Options : …` suffit. Relance la preuve pour la faire accepter."
+        {
+          "fais": "Lance la preuve : elle prend un snapshot d'une sandbox qui a rempli 60 Mo de mémoire, restaure un clone et lui fait lancer une commande ordinaire.",
+          "points": [
+            "Fichiers : la preuve mesure ceux du snapshot avant de restaurer le clone.",
+            "Blocs du disque : compte ceux du volume `fire2-sb-<clone>` et ceux du volume d'origine.",
+            "Comparaison : le volume d'un clone est un snapshot thin de celui du snapshot, donc `dmsetup status` compte aussi les blocs partagés avec lui. Compare les deux chiffres.",
+            "Mémoire : lis celle du clone côté hôte."
+          ]
+        },
+        {
+          "fais": "Relis les chiffres, décide si tu construis le stockage distant (20.6 à 20.13), puis relance la preuve pour la faire accepter.",
+          "points": [
+            "Objet de la décision : la copie d'un snapshot vers un autre stockage. Regarde la taille réelle de la mémoire et du disque mesurées, estime le temps de transfert à ton débit, et dis si cela vaut ce que ça coûte.",
+            "À écrire : remplace `à écrire` par `continuer` ou `arreter`, et par une raison d'au moins une phrase.",
+            "`arreter` : retire aussi 20.6 à 20.13. L'étape se ferme ici et le dépôt reste cohérent.",
+            "Options 20.2 à 20.5 : la part touchée (`touchee_pct`) suffit à les décider ; une ligne libre `Options : …` suffit."
+          ]
+        }
       ],
       "ou": [
         {
@@ -56,7 +82,14 @@
       "apres": "Tu as trois chiffres sur tes propres snapshots et une décision écrite : les tâches suivantes ne reposent plus sur les 9 % d'un article.",
       "preuve": {
         "commandes": "D=docs/decisions/snapshots-legers.md\nrdy() { local i; for i in $(seq 1 60); do [ \"$(f2 api GET \"/api/snapshots/$1\" | sed -n 1p | jq -r '.status // .state // empty')\" = ready ] && return 0; sleep 2; done; return 1; }\nlieu() { f2h \"$(printf 'SNAP=%s\\n%s' \"$1\" \"$(cat test/snapshots/lieux.sh)\")\" | sed -n \"s/^$2=//p\" | head -n 1; }\nsup() { local i; for i in $(seq 1 30); do f2 api DELETE \"/api/snapshots/$1\" >/dev/null; [ \"$(f2 api GET \"/api/snapshots/$1\" | tail -n 1)\" = http=404 ] && return 0; sleep 2; done; return 1; }\necho \"== snapshot d'une sandbox qui a travaille\"\nID=$(f2 new)\nf2 run \"$ID\" 'head -c 60000000 /dev/zero | tr \"\\0\" x > /dev/shm/plein' >/dev/null\nSNAP=$(f2 api POST \"/api/sandboxes/$ID/checkpoints\" '{\"memory\":true}' | sed -n 1p | jq -r '.snapshot_id // empty')\necho \"snapshot_pret=$([ -n \"$SNAP\" ] && rdy \"$SNAP\" && [ -n \"$(lieu \"$SNAP\" thin)\" ] && echo oui || echo non)\"\necho \"== fichiers du snapshot\"\nM=$(lieu \"$SNAP\" memoire)\necho \"memoire_apparente_mio=$(f2h \"stat -c %s '$M'\" | awk '{print int($1/1048576)}')\"\necho \"memoire_reelle_mio=$(f2h \"du -m '$M' | cut -f1\")\"\necho \"== part touchee apres reprise d'un clone\"\nC=$(f2 new \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":600,\\\"from\\\":\\\"$SNAP\\\"}\")\nf2 run \"$C\" 'ls /usr/bin | wc -l; git --version' >/dev/null\necho \"disque_origine_mio=$(f2h \"dmsetup status fire2-sb-$ID | awk '{print int(\\$4*512/1048576)}'\")\"\necho \"disque_mappe_mio=$(f2h \"dmsetup status fire2-sb-$C | awk '{print int(\\$4*512/1048576)}'\")\"\nf2h \"$(cat <<'EOF'\np=$(pgrep -n -x firecracker)\nawk '/^Size:/{s=$2} /^Rss:/{if(s>=200000){r+=$2;g=s}} /^Anonymous:/{if(s>=200000)a+=$2} END{if(g>0)printf \"touchee_pct=%d\\necrite_pct=%d\\n\", r*100/g, a*100/g}' /proc/$p/smaps\nEOF\n)\"\nf2 clean >/dev/null\nsup \"$SNAP\"\necho \"== decision ecrite\"\np=$(sed -n 's/^Prédiction *: *\\([0-9]*\\).*/\\1/p' \"$D\" | head -n 1)\nd=$(sed -n 's/^Décision *: *//p' \"$D\" | head -n 1)\nr=$(sed -n 's/^Raison *: *//p' \"$D\" | head -n 1)\nif printf '%s' \"$d\" | grep -qiE '^(continuer|arreter)' && [ \"${#r}\" -ge 20 ]; then dec=$(printf '%s' \"$d\" | grep -oiE '^(continuer|arreter)'); else dec=incomplete; fi\necho \"decision=$dec prediction=${p:-vide}\"",
-        "avant": "Une machine KVM de test avec le worker de l'étape 15 et un orchestrateur d'essai ; `source ../fire2-roadmap/outils/f2.sh` et `FIRE2_HOTE` réglé ; si cette machine n'a pas encore été déclarée, lance `f2 essai` une fois (il demande le mot « essai »). Les étapes de snapshot demandent `xsave` : `grep -c -w xsave /proc/cpuinfo` doit rendre 1 ou plus sur cette machine. Pendant 20.1 à 20.8, une seule machine est enrôlée : si tu en as deux, arrête le service `fire2-worker` de l'autre (le champ `worker` de 16.14 est l'autre moyen, mais cette preuve ne le passe pas). La sandbox du test lance git : l'image de l'étape 4 suffit. Dans toutes les preuves de l'étape, le checkpoint avec mémoire est `POST /api/sandboxes/<id>/checkpoints` avec le corps `{\"memory\":true}` (15.13 ; sans ce corps le checkpoint reste disque seul). Les preuves suppriment leurs snapshots ; ceux d'un essai raté sont retirés par l'expiration de 15.15.",
+        "avant": [
+          "Une machine KVM de test avec le worker de l'étape 15 et un orchestrateur d'essai ; `source ../fire2-roadmap/outils/f2.sh` et `FIRE2_HOTE` réglé. Si cette machine n'a pas encore été déclarée, lance `f2 essai` une fois (il demande le mot « essai »).",
+          "Les étapes de snapshot demandent `xsave` : `grep -c -w xsave /proc/cpuinfo` doit rendre 1 ou plus sur cette machine.",
+          "Pendant 20.1 à 20.8, une seule machine est enrôlée : si tu en as deux, arrête le service `fire2-worker` de l'autre (le champ `worker` de 16.14 est l'autre moyen, mais cette preuve ne le passe pas).",
+          "La sandbox du test lance git : l'image de l'étape 4 suffit.",
+          "Dans toutes les preuves de l'étape, le checkpoint avec mémoire est `POST /api/sandboxes/<id>/checkpoints` avec le corps `{\"memory\":true}` (15.13 ; sans ce corps le checkpoint reste disque seul).",
+          "Les preuves suppriment leurs snapshots ; ceux d'un essai raté sont retirés par l'expiration de 15.15."
+        ],
         "attendu": "Un snapshot est prêt avec un identifiant thin, le fichier mémoire a une taille réelle non nulle, le volume du clone a des blocs écrits, un clone restauré montre une part de mémoire touchée entre 1 et 100 %, et ta décision écrite est `continuer` ou `arreter` avec une raison, à côté de ta prédiction.",
         "controles": [
           {
@@ -126,10 +159,25 @@
       "pourquoi": "La recherche décrit userfaultfd (uffd, un mécanisme du noyau qui prévient un processus quand une page vide est touchée) comme le moyen de charger une mémoire de snapshot page par page, mais fire2 n'en a aucun code. Le handler d'exemple de Firecracker fait environ 600 lignes de Rust (`on_demand_handler.rs` et `uffd_utils.rs`) ; le lire sans avoir écrit le plus petit cas laisse le comportement de la panne (une VM figée) au rang d'affirmation.",
       "pas": [
         "Écris `/var/tmp/uffd-essai/prediction.md` avant tout lancement : combien de fautes le noyau envoie-t-il si tu lis une page sur huit d'une plage de 64 Mio, que devient le thread qui lit pendant qu'aucune réponse n'est donnée, et quelle durée par faute attends-tu face à un `mmap` privé de fichier.",
-        "Choisis Go (recommandé : tu y es déjà). `golang.org/x/sys/unix` ne contient que l'appel système (`SYS_USERFAULTFD`) : tu écris toi-même les numéros d'ioctl et les structures à partir de `linux/userfaultfd.h`. Prends Rust si tu veux lire l'exemple de Firecracker en parallèle (la caisse `userfaultfd` contient ces définitions ; non vérifié ici : sa version actuelle). Le handler tourne dans un processus fils de `essai` (`essai --handler`), comme dans l'exemple de Firecracker : un thread Go bloqué par une faute et un arrêt du ramasse-miettes peuvent se figer l'un l'autre (non vérifié ici). Si tu préfères un thread, désactive le ramasse-miettes (`debug.SetGCPercent(-1)`) et n'alloue rien dans le handler.",
+        {
+          "fais": "Choisis Go (recommandé : tu y es déjà) et fais tourner le handler dans un processus fils de `essai` (`essai --handler`), comme dans l'exemple de Firecracker.",
+          "points": [
+            "Appel système : `golang.org/x/sys/unix` ne contient que `SYS_USERFAULTFD`. Tu écris toi-même les numéros d'ioctl et les structures à partir de `linux/userfaultfd.h`.",
+            "Rust : prends-le si tu veux lire l'exemple de Firecracker en parallèle ; la caisse `userfaultfd` contient ces définitions (non vérifié ici : sa version actuelle).",
+            "Processus fils : un thread Go bloqué par une faute et un arrêt du ramasse-miettes peuvent se figer l'un l'autre (non vérifié ici).",
+            "Thread à la place : si tu le préfères, désactive le ramasse-miettes (`debug.SetGCPercent(-1)`) et n'alloue rien dans le handler."
+          ]
+        },
         "Programme `essai` : il prend une plage de 64 Mio et lit une page sur huit. Il imprime `pages_touchees=`, `fautes_servies=`, `contenu_correct=oui|non` (le contenu relu vient de ton handler, pas du noyau) et `us_par_faute=` (microsecondes en moyenne). Le programme tient en un seul fichier.",
         "Option `--handler-mort` : le handler s'arrête après 100 fautes, mais le processus principal garde le descripteur uffd ouvert, comme Firecracker. Le programme continue de lire et imprime `handler_arrete_apres=100` : la preuve regarde ensuite le processus de l'extérieur.",
-        "Compile sur ton poste pour Linux 64 bits (`GOOS=linux GOARCH=amd64 go build`) puis copie le binaire : `ssh \"$FIRE2_HOTE\" mkdir -p /var/tmp/uffd-essai`, puis `scp essai \"$FIRE2_HOTE\":/var/tmp/uffd-essai/` (avec `FIRE2_HOTE=local`, compile sur place). Si ton noyau refuse l'uffd à un processus sans droits (`vm.unprivileged_userfaultfd` à 0), la preuve tourne en root ; lis `userfaultfd(2)` pour l'alternative. `ps` montre l'état `S` ou `D` pour le lecteur bloqué : la preuve accepte les deux. Lance la preuve."
+        {
+          "fais": "Compile `essai` sur ton poste pour Linux 64 bits (`GOOS=linux GOARCH=amd64 go build`), copie le binaire sur la machine KVM, puis lance la preuve.",
+          "points": [
+            "Copie : `ssh \"$FIRE2_HOTE\" mkdir -p /var/tmp/uffd-essai`, puis `scp essai \"$FIRE2_HOTE\":/var/tmp/uffd-essai/`. Avec `FIRE2_HOTE=local`, compile sur place.",
+            "Droits : si `vm.unprivileged_userfaultfd` vaut 0, le noyau refuse l'uffd à un processus sans droits et la preuve tourne en root. Lis `userfaultfd(2)` pour l'alternative.",
+            "État du lecteur bloqué : `ps` montre `S` ou `D`, la preuve accepte les deux."
+          ]
+        }
       ],
       "ou": [
         {
@@ -228,7 +276,15 @@
       "pourquoi": "Un snapshot complet écrit toute la mémoire de l'invité : 256 Mio à chaque checkpoint, alors qu'une sandbox qui a écrit 20 Mio entre deux checkpoints n'a changé que ces pages. La doc de Firecracker classe ce mode en developer preview (`snapshot-support.md:123`), ce qui justifie de mesurer avant d'en dépendre.",
       "pas": [
         "Écris `docs/decisions/snapshots-diff.md` avant de coder, avec `Prédiction : N Mio` : la taille réelle (celle de `du`) d'un différentiel après 20 Mo écrits dans l'invité, et ce que `ls -l` dira du même fichier.",
-        "Lis la section « Creating diff snapshots » de `snapshot-support.md` : ce que le suivi des pages sales demande, et si Firecracker le garde dans un snapshot. Décide pour quelles VM tu le demandes. Recommandé : toutes celles du worker d'essai, puis mesure le surcoût de création avec `go run ./cmd/fire2-bench -n 15` avant et après ; ne le demande qu'aux VM qui vont probablement être checkpointées si le p50 de `create_ms` bouge de plus de 10 %. Écris ta décision dans la page. Si `diff_sous_128_mio` échoue, regarde ce que Firecracker a mis dans le fichier et ce que la doc dit de la sélection des pages.",
+        {
+          "fais": "Lis la section « Creating diff snapshots » de `snapshot-support.md`, décide pour quelles VM tu demandes le suivi des pages sales, et écris ta décision dans `docs/decisions/snapshots-diff.md`.",
+          "points": [
+            "À chercher : ce que le suivi des pages sales demande, et si Firecracker le garde dans un snapshot.",
+            "Recommandé : le demander à toutes les VM du worker d'essai, puis mesurer le surcoût de création avec `go run ./cmd/fire2-bench -n 15` avant et après.",
+            "Surcoût : si le p50 de `create_ms` bouge de plus de 10 %, ne le demande qu'aux VM qui vont probablement être checkpointées.",
+            "Si `diff_sous_128_mio` échoue : regarde ce que Firecracker a mis dans le fichier et ce que la doc dit de la sélection des pages."
+          ]
+        },
         "Donne à l'appel de checkpoint (avec `memory`) un champ de corps `base` (un `snapshot_id` en état `ready`) : sans lui, rien ne change. Refuse (409) un `base` qui n'est pas le dernier snapshot pris sur cette sandbox, car les pages sales se comptent depuis le snapshot précédent. Le message du refus contient le mot `base` : ce 409 ne se confond jamais avec le 503 « occupé » de 15.13.",
         "Le checkpoint avec `base` garde le fichier mémoire tel que Firecracker l'écrit : creux, `memoire=` de `lieux.sh` le désigne. La fusion avec le parent vient en 20.4 : en attendant, refuse (400) une création `from` d'un snapshot qui a un `base`, avec un message qui le dit. Lance la preuve."
       ],
@@ -290,7 +346,7 @@
           {
             "libelle": "Le différentiel pèse moins de la moitié de la RAM",
             "motif": "^diff_sous_128_mio=oui$",
-            "aide": "Le fichier du fils est aussi gros qu'un complet. Compare `ls -l` et `du`, puis relis ce que la doc dit des deux façons dont Firecracker choisit les pages d'un différentiel. Le complet lui-même peut être creux (non vérifié ici) : c'est pour cela que le seuil est la RAM, pas la taille du complet."
+            "aide": "Le fichier du fils est aussi gros qu'un complet. Compare `ls -l` et `du`, puis relis comment Firecracker choisit les pages d'un différentiel. Un complet peut déjà être creux (non vérifié ici) : le seuil est donc la RAM, pas la taille du complet."
           },
           {
             "libelle": "Un `base` périmé est refusé en 409",
@@ -329,7 +385,15 @@
       "pourquoi": "La doc de Firecracker dit qu'un différentiel ne se reprend pas seul et qu'il se fusionne avec son parent dans l'ordre de création (`snapshot-support.md:236`). Une fusion qui prend des zéros écrits pour un trou, ou l'inverse, garde la bonne taille et un contenu plausible, sans aucune erreur (non vérifié dans la doc : c'est ce que le test cherche). Seul un test de contenu le voit, et il doit exister avant que quelqu'un dépende des différentiels.",
       "pas": [
         "Écris `TestFusionDistingueTrouEtZeros` d'abord : un parent aux pages remplies d'une valeur connue, un fils où une page est modifiée, une page remise à zéro (des zéros écrits) et une page jamais touchée (un trou). Le test relit chacune des trois pages dans le résultat et exige la même empreinte que l'origine. Rouge d'abord.",
-        "Écris la fusion dans le worker : elle produit un fichier mémoire complet, écrit une fois, en lecture seule (mode 0444, propriétaire root), gardé avec le snapshot. Le parent n'est jamais modifié, alors que la doc fusionne sur place. Recommandé : écris-la toi-même en Go, c'est ce que le test vérifie ; `snapshot-editor` fait la même chose et sert de contre-épreuve sur le même couple (il est dans l'archive de release de Firecracker, mais `ansible/roles/fire2_worker/tasks/firecracker.yml:9` n'installe que `firecracker` et `jailer` : prends-le dans l'archive extraite, sous `/tmp/release-v…`). Fais imprimer à `lieux.sh` une ligne `fusion=<chemin>` : pour un snapshot complet elle vaut `memoire=`, pour un fils elle désigne ce fichier.",
+        {
+          "fais": "Écris la fusion dans le worker : elle produit un fichier mémoire complet, écrit une fois, en lecture seule (mode 0444, propriétaire root), gardé avec le snapshot.",
+          "points": [
+            "Parent : il n'est jamais modifié, alors que la doc fusionne sur place.",
+            "Recommandé : écris la fusion toi-même en Go, c'est ce que le test vérifie.",
+            "Contre-épreuve : `snapshot-editor` fait la même chose, sur le même couple. Il est dans l'archive de release de Firecracker, mais `ansible/roles/fire2_worker/tasks/firecracker.yml:9` n'installe que `firecracker` et `jailer` : prends-le dans l'archive extraite, sous `/tmp/release-v…`.",
+            "`lieux.sh` : fais-lui imprimer une ligne `fusion=<chemin>`. Pour un snapshot complet elle vaut `memoire=`, pour un fils elle désigne ce fichier."
+          ]
+        },
         "Retire le refus de 20.3 : `from` d'un fils fusionne (si `fusion=` n'existe pas encore) puis restaure. L'appelant ne sait pas que le snapshot a un parent.",
         "Lance la preuve : un parent, un fils après 20 Mo écrits et 20 Mo remis à zéro, un clone du fils, et une comparaison du parent avant et après."
       ],
@@ -423,9 +487,23 @@
       "pourquoi": "L'étape 14 te fait choisir le lien et les droits du fichier partagé (14.2, `docs/clones.md`). Cette tâche prouve ce qui reste : un seul inode pour quatre clones, un refus de permission quand un clone essaie d'écrire, et un checkpoint de clone qui n'écrase rien (`test_snapshot_overwrite_self` de Firecracker). Sans la preuve, quatre clones peuvent copier quatre fois 256 Mio sans que personne le voie.",
       "pas": [
         "Écris `docs/decisions/memoire-partagee.md` avec `Prédiction : N fichiers, M Mio privés` pour quatre clones qui lancent une commande : combien de fichiers mémoire distincts sur l'hôte, combien de mémoire anonyme au total, et dans le cgroup de quel clone le cache de pages du fichier est compté.",
-        "Vérifie ce que voit un clone : le fichier est celui de `fusion=` (le complet, pas le différentiel), lisible par l'uid de chaque clone et en écriture par aucun. Le mode, le propriétaire et le lien (dur, copie, reflink) sont ton choix de 14.2 : relis ta page `Fichier mémoire partagé` de `docs/clones.md`, la preuve contrôle le résultat. Les jails et les snapshots sont sur le même système de fichiers : sinon le repli par copie donne un inode par clone, et la preuve le refuse (si tu as choisi la copie en 14.2, cette tâche passe au lien dur).",
+        {
+          "fais": "Vérifie ce que voit un clone : le fichier est celui de `fusion=` (le complet, pas le différentiel), lisible par l'uid de chaque clone et en écriture par aucun.",
+          "points": [
+            "Ton choix de 14.2 : le mode, le propriétaire et le lien (dur, copie, reflink) viennent de ta page `Fichier mémoire partagé` de `docs/clones.md`. La preuve contrôle le résultat.",
+            "Même système de fichiers : jails et snapshots doivent y être tous les deux. Sinon le repli par copie donne un inode par clone, et la preuve le refuse.",
+            "Copie choisie en 14.2 : cette tâche passe au lien dur."
+          ]
+        },
         "Rends le fichier immuable dès que sa création est finie : propriétaire root, aucun droit d'écriture pour le groupe ni pour les autres. Un clone qui tente d'écrire dedans reçoit EACCES, pas une corruption. Corrige ce que la preuve montre si ce n'est pas le cas.",
-        "Un clone qui prend un checkpoint ne doit rien changer au fichier que d'autres clones mappent. Regarde où `KeepSnapshot` (15.11) écrit le fichier mémoire d'un snapshot gardé (le dossier de 14.2) et ce qui arriverait si ce chemin était celui du fichier partagé. Symptôme à éviter : les autres clones lisent une mémoire changée ou un fichier tronqué. Relis `test_snapshot_overwrite_self` pour voir pourquoi même un fichier de la bonne taille n'est pas sûr.",
+        {
+          "fais": "Fais en sorte qu'un clone qui prend un checkpoint ne change rien au fichier que d'autres clones mappent.",
+          "points": [
+            "À regarder : où `KeepSnapshot` (15.11) écrit le fichier mémoire d'un snapshot gardé (le dossier de 14.2), et ce qui arriverait si ce chemin était celui du fichier partagé.",
+            "Symptôme à éviter : les autres clones lisent une mémoire changée ou un fichier tronqué.",
+            "`test_snapshot_overwrite_self` : relis-le pour voir pourquoi même un fichier de la bonne taille n'est pas sûr."
+          ]
+        },
         "Lance la preuve : un snapshot, quatre clones, les inodes, les uid et une tentative d'écriture vus depuis l'hôte, puis un checkpoint pris par un clone et l'empreinte du fichier partagé avant et après."
       ],
       "ou": [
@@ -469,7 +547,11 @@
       "apres": "Quatre clones partagent un seul inode du fichier mémoire, aucun ne peut y écrire, et un clone qui prend un checkpoint ne change pas un octet de ce fichier.",
       "preuve": {
         "commandes": "rdy() { local i; for i in $(seq 1 60); do [ \"$(f2 api GET \"/api/snapshots/$1\" | sed -n 1p | jq -r '.status // .state // empty')\" = ready ] && return 0; sleep 2; done; return 1; }\nlieu() { f2h \"$(printf 'SNAP=%s\\n%s' \"$1\" \"$(cat test/snapshots/lieux.sh)\")\" | sed -n \"s/^$2=//p\" | head -n 1; }\nsup() { local i; for i in $(seq 1 30); do f2 api DELETE \"/api/snapshots/$1\" >/dev/null; [ \"$(f2 api GET \"/api/snapshots/$1\" | tail -n 1)\" = http=404 ] && return 0; sleep 2; done; return 1; }\necho \"== un snapshot, quatre clones\"\nID=$(f2 new)\nf2 run \"$ID\" 'head -c 30000000 /dev/zero | tr \"\\0\" x > /dev/shm/plein' >/dev/null\nSNAP=$(f2 api POST \"/api/sandboxes/$ID/checkpoints\" '{\"memory\":true}' | sed -n 1p | jq -r '.snapshot_id // empty')\nrdy \"$SNAP\"\nf2 rm \"$ID\" >/dev/null\nM=$(lieu \"$SNAP\" fusion)\nok=0; CL=\"\"\nfor i in 1 2 3 4; do c=$(f2 new \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":600,\\\"from\\\":\\\"$SNAP\\\"}\"); CL=\"$CL $c\"; [ \"$(f2 run \"$c\" 'echo ok' | sed -n 1p)\" = ok ] && ok=$((ok+1)); done\necho \"clones_repondent=$ok\"\necho \"== ce que voit l'hote\"\nf2h \"M=$M\n$(cat <<'EOF'\nn=0; ino=\"\"; uid=\"\"; anon=0\nfor p in $(pgrep -x firecracker | sort -n | tail -n 4); do\n  i=$(awk '/^[0-9a-f]+-[0-9a-f]+ /{ino=$5} /^Size:/{if($2>=200000 && ino!=0){print ino; exit}}' /proc/$p/smaps)\n  [ -n \"$i\" ] && n=$((n+1)) && ino=\"$ino $i\"\n  uid=\"$uid $(ps -o uid= -p $p | tr -d ' ')\"\n  a=$(awk '/^Size:/{s=$2} /^Anonymous:/{if(s>=200000)print $2}' /proc/$p/smaps | head -n 1)\n  anon=$((anon + ${a:-0}))\ndone\nref=$(stat -c %i \"$M\")\necho \"partage_un_inode=$([ \"$n\" = 4 ] && [ \"$(printf '%s\\n' $ino | sort -u)\" = \"$ref\" ] && echo oui || echo non)\"\necho \"uid_distincts=$(printf '%s\\n' $uid | sort -u | grep -c .)\"\necho \"anonyme_total_mio=$((anon / 1024))\"\nu=$(ps -o uid= -p $(pgrep -n -x firecracker) | tr -d ' ')\necho \"droits=$(stat -c '%a %U' \"$M\")\"\necho \"ecriture_clone=$(setpriv --reuid=$u --regid=$u --clear-groups sh -c \": >> '$M'\" 2>/dev/null && echo possible || echo refusee)\"\nEOF\n)\"\necho \"== un clone prend un checkpoint\"\nA=$(f2h \"sha256sum '$M'\" | cut -c1-64)\nS3=$(f2 api POST \"/api/sandboxes/$(echo $CL | cut -d' ' -f1)/checkpoints\" '{\"memory\":true}' | sed -n 1p | jq -r '.snapshot_id // empty')\nM3=$(lieu \"$S3\" memoire)\nB=$(f2h \"sha256sum '$M'\" | cut -c1-64)\nd=$(f2h \"stat -c '%a %U' '$M'\")\necho \"checkpoint_clone_pris=$([ -n \"$S3\" ] && rdy \"$S3\" && [ -n \"$M3\" ] && [ \"$M3\" != \"$M\" ] && f2h \"[ -s '$M3' ]\" && echo oui || echo non)\"\necho \"fichier_immuable=$([ \"${d#* }\" = root ] && [ $(( 0${d%% *} & 022 )) = 0 ] && [ -n \"$A\" ] && [ \"$A\" = \"$B\" ] && f2h \"[ -s '$M3' ]\" && echo oui || echo non)\"\nf2 clean >/dev/null\nsup \"$S3\"; sup \"$SNAP\"",
-        "avant": "Le worker d'essai n'héberge pas d'autres Firecracker que ceux de la preuve : elle lit les quatre plus récents. `lieux.sh` rend `fusion=` (20.4) et `setpriv` (util-linux, présent sur la machine où la feuille de route a été écrite ; à vérifier sur la machine KVM) est installé. Un refus d'écriture sous l'uid du clone peut aussi venir d'un dossier non traversable, pas du mode 0444 : si `ecriture_clone=refusee` t'étonne, lis `namei -l` sur le chemin.",
+        "avant": [
+          "Le worker d'essai n'héberge pas d'autres Firecracker que ceux de la preuve : elle lit les quatre plus récents.",
+          "`lieux.sh` rend `fusion=` (20.4) et `setpriv` (util-linux, présent sur la machine où la feuille de route a été écrite ; à vérifier sur la machine KVM) est installé.",
+          "Un refus d'écriture sous l'uid du clone peut aussi venir d'un dossier non traversable, pas du mode 0444 : si `ecriture_clone=refusee` t'étonne, lis `namei -l` sur le chemin."
+        ],
         "attendu": "Quatre clones répondent, ils mappent un seul inode, celui du snapshot, sous quatre uid différents, avec une mémoire privée totale bien inférieure à 4 fois 256 Mio. Le fichier appartient à root sans droit d'écriture pour le groupe ni les autres, une écriture sous l'uid d'un clone est refusée, et un checkpoint de clone, écrit ailleurs, laisse l'empreinte intacte.",
         "controles": [
           {
@@ -524,12 +606,43 @@
       "but": "Après un checkpoint ou une pause, le worker envoie la mémoire et l'état vers un stockage (une version dossier d'abord) ; l'API dit `partiel` quand ces deux objets sont arrivés, et l'empreinte sha256 de chacun, relue depuis le stockage, est celle du fichier local.",
       "pourquoi": "Un snapshot de fire2 vit sur le disque du worker qui l'a produit : si la machine meurt ou se vide, la sandbox en pause meurt avec elle. Le worker n'a aucun client de stockage et `docker-compose.yml` ne lance que Postgres.",
       "pas": [
-        "Choisis le stockage. Recommandé : un bucket compatible S3 (le protocole d'Amazon, parlé par MinIO, R2 de Cloudflare ou Backblaze), qui arrive en 20.8 ; cette tâche écrit d'abord la version dossier, qui sert aux tests. Un dossier partagé par SFTP (transfert de fichiers par SSH) ou rsync est plus simple mais exige que la machine 1 soit vivante pour que la machine 2 reprenne : prends-le seulement si la perte d'une machine ne fait pas partie de ce que tu veux survivre. La mémoire et l'état sont envoyés tels quels, sans compression (seul le disque est compressé, en 20.7) : le chiffrement de 20.12 se teste sur des octets connus et le fichier se relit par blocs. Crée `internal/packages/snapshotstore/` : une interface `Store` (écrire, lire, lister, supprimer des objets par nom) et la version dossier, choisie par `FIRE2_SNAPSHOT_STORE=dir:<chemin>` dans `worker.env.j2`.",
+        {
+          "fais": "Choisis le stockage, puis crée `internal/packages/snapshotstore/` avec une interface `Store` (écrire, lire, lister, supprimer des objets par nom) et sa version dossier.",
+          "points": [
+            "Recommandé : un bucket compatible S3 (le protocole d'Amazon, parlé par MinIO, R2 de Cloudflare ou Backblaze), qui arrive en 20.8. Cette tâche écrit d'abord la version dossier, qui sert aux tests.",
+            "SFTP (transfert de fichiers par SSH) ou rsync : un dossier partagé est plus simple, mais la machine 1 doit être vivante pour que la machine 2 reprenne. Prends-le seulement si survivre à la perte d'une machine n'est pas ton but.",
+            "Sans compression : la mémoire et l'état sont envoyés tels quels (seul le disque est compressé, en 20.7). Le chiffrement de 20.12 se teste sur des octets connus et le fichier se relit par blocs.",
+            "Variable : le stockage se choisit par `FIRE2_SNAPSHOT_STORE=dir:<chemin>` dans `worker.env.j2`."
+          ]
+        },
         "Écris `TestEnvoiInterrompuNeRendPasLeSnapshotVisible` avant le code d'envoi : un `Store` factice qui échoue au milieu du fichier mémoire, et ce qu'un autre worker voit à cet instant. Le test dit à quel moment exact un snapshot devient visible.",
-        "Envoie la mémoire et l'état après un checkpoint ET après une pause : la sandbox est `paused` sans attendre l'envoi. Calcule le sha256 de chaque objet pendant l'envoi et garde-le dans la ligne `snapshots`. Donne à `GET /api/snapshots/{id}` un champ `stockage` : `local`, puis `partiel` quand les deux objets sont arrivés (`partage` viendra en 20.7, avec le disque). Écris `TestEnvoiRejoueApresPause` : un job d'envoi rejoué après la pause ne laisse ni doublon ni second calcul.",
+        {
+          "fais": "Envoie la mémoire et l'état après un checkpoint ET après une pause ; la sandbox est `paused` sans attendre la fin de l'envoi.",
+          "points": [
+            "Empreintes : calcule le sha256 de chaque objet pendant l'envoi et garde-le dans la ligne `snapshots`.",
+            "Champ `stockage` : `GET /api/snapshots/{id}` le rend. Il vaut `local`, puis `partiel` quand les deux objets sont arrivés ; `partage` viendra en 20.7, avec le disque.",
+            "Test : écris `TestEnvoiRejoueApresPause` : un job d'envoi rejoué après la pause ne laisse ni doublon ni second calcul."
+          ]
+        },
         "Vérifie que la réponse de l'appel de pause (15.10) rend `snapshot_id`, alors que 15.10 ne promet qu'un 202 : ajoute-le si besoin, la preuve s'en sert pour relire la ligne de la pause.",
-        "Écris `docs/decisions/snapshots-copie-locale.md` : le worker garde sa copie locale tant que le snapshot n'est pas `partage`. Écris aussi la question à laquelle cette règle répond : que se passe-t-il si l'envoi a échoué mais que la copie locale a disparu ? Et une seconde : que lit l'envoi si la sandbox est reprise pendant qu'il court (la reprise de 13.9 retire les fichiers de la pause, et la sandbox écrit dans le volume que 20.7 envoie) ? Choisis (refuser ou retarder la reprise tant que l'envoi court, ou figer ce qu'il lit) et écris-le dans la page.",
-        "Écris `test/snapshots/stockage.sh` avec trois verbes : `lister [SNAP]` imprime une ligne `objet=<nom> <octets>` par objet ; `sha SNAP memoire|etat` imprime le sha256 de l'objet restitué ; `brut SNAP memoire|etat` imprime les octets tels que stockés. Il lit le dossier du stockage, jamais la copie locale. Les objets restent dans le stockage jusqu'à 20.11. La preuve le lance par `bash test/snapshots/stockage.sh` : ce sous-processus ne connaît pas `f2h`. Commence-le par `. ../fire2-roadmap/outils/f2.sh` (il lit `FIRE2_HOTE` de ton terminal ; la machine est déjà déclarée) et passe par `f2h` pour lire le dossier du stockage. Lance la preuve."
+        {
+          "fais": "Écris `docs/decisions/snapshots-copie-locale.md` : le worker garde sa copie locale tant que le snapshot n'est pas `partage`.",
+          "points": [
+            "Question 1 : que se passe-t-il si l'envoi a échoué mais que la copie locale a disparu ?",
+            "Question 2 : que lit l'envoi si la sandbox est reprise pendant qu'il court ? La reprise de 13.9 retire les fichiers de la pause, et la sandbox écrit dans le volume que 20.7 envoie.",
+            "Choix à écrire dans la page : refuser la reprise, la retarder tant que l'envoi court, ou figer ce que l'envoi lit."
+          ]
+        },
+        {
+          "fais": "Écris `test/snapshots/stockage.sh` avec trois verbes, qui lisent le dossier du stockage et jamais la copie locale, puis lance la preuve.",
+          "points": [
+            "`lister [SNAP]` : imprime une ligne `objet=<nom> <octets>` par objet.",
+            "`sha SNAP memoire|etat` : imprime le sha256 de l'objet restitué.",
+            "`brut SNAP memoire|etat` : imprime les octets tels que stockés.",
+            "Objets : ils restent dans le stockage jusqu'à 20.11.",
+            "Sous-processus : la preuve lance `bash test/snapshots/stockage.sh`, qui ne connaît pas `f2h`. Commence le script par `. ../fire2-roadmap/outils/f2.sh` (il lit `FIRE2_HOTE` de ton terminal ; la machine est déjà déclarée) et lis le dossier du stockage par `f2h`."
+          ]
+        }
       ],
       "ou": [
         {
@@ -625,7 +738,14 @@
         "Écris `TestEnvoiDisqueRetireSonActivation` avant le code : une lecture qui échoue au milieu du volume ne laisse aucun périphérique actif. Le checkpoint thin n'a pas de nom sous `/dev/mapper` : active-le en lecture seule sous un nom temporaire `fire2-sb-tmp-<snapshot_id>` (le préfixe `fire2-sb-` pour que `f2 inv` le voie s'il reste) et retire-le dans tous les cas, erreur comprise.",
         "Lis le volume comme un flux. Recommandé : tout le volume, compressé (zstd ; non vérifié ici : choisis une bibliothèque Go ou l'outil en ligne de commande), avec le sha256 calculé sur le flux avant compression, pour que `stockage.sh sha` le retrouve en décompressant. Envoie seulement les blocs écrits si 20.1 a montré que le volume mappé est trop gros.",
         "Garde les trois sha256 dans la ligne `snapshots` et rends-les dans `GET /api/snapshots/{id}` sous un champ `sha256` à trois clés (`memoire`, `etat`, `disque`). Le champ `stockage` passe à `partage` seulement quand les trois objets sont arrivés.",
-        "Étends `stockage.sh` à `disque` pour `lister`, `sha` (le contenu décompressé) et `brut`. Pour une pause, le disque à envoyer est le volume `fire2-sb-<id>` de la sandbox suspendue, que `thin=` de `lieux.sh` désigne (20.1) : la VM n'existe plus, donc sa lecture est stable, mais ce volume vit tant que la pause vit, et le même flux et les mêmes trois empreintes s'appliquent. Branche-le dans le même envoi (la pause passe à `partage` comme un checkpoint). Lance la preuve."
+        {
+          "fais": "Étends `stockage.sh` à `disque` pour `lister`, `sha` (le contenu décompressé) et `brut`, envoie aussi le disque des pauses dans le même envoi que celui des checkpoints, puis lance la preuve.",
+          "points": [
+            "Pause : le disque à envoyer est le volume `fire2-sb-<id>` de la sandbox suspendue, que `thin=` de `lieux.sh` désigne (20.1).",
+            "Lecture stable : la VM n'existe plus, mais ce volume vit tant que la pause vit.",
+            "Même envoi : le même flux et les mêmes trois empreintes s'appliquent, et la pause passe à `partage` comme un checkpoint."
+          ]
+        }
       ],
       "ou": [
         {
@@ -709,10 +829,30 @@
       "pourquoi": "Un dossier local ne se partage pas entre deux machines sans dépendre de la première. Un bucket S3 reste lisible quand une machine disparaît ; c'est ce que la reprise ailleurs de 20.10 suppose.",
       "pas": [
         "Lance MinIO pour l'essai sur une machine que les deux workers atteignent par le réseau privé : avec la commande de `avant` (le `docker-compose.yml` de fire2 ne lance que Postgres : n'y ajoute rien). L'adresse et les identifiants du stockage vont dans `worker.env.j2` et dans les variables Ansible chiffrées, jamais dans le dépôt.",
-        "Écris `TestStoreS3AllerRetour` d'abord : écrire, relire, lister et supprimer un objet contre MinIO. Il lit l'adresse dans `FIRE2_TEST_S3` et les identifiants de MinIO dans `FIRE2_TEST_S3_USER` et `FIRE2_TEST_S3_PASSWORD`, et se saute sans `FIRE2_TEST_S3`, et la preuve refuse un test sauté.",
+        {
+          "fais": "Écris `TestStoreS3AllerRetour` d'abord : écrire, relire, lister et supprimer un objet contre MinIO.",
+          "points": [
+            "Variables : l'adresse est dans `FIRE2_TEST_S3`, les identifiants de MinIO dans `FIRE2_TEST_S3_USER` et `FIRE2_TEST_S3_PASSWORD`.",
+            "Saut : le test se saute quand `FIRE2_TEST_S3` est vide, et la preuve refuse un test sauté."
+          ]
+        },
         "Écris la version S3 de `Store`, choisie par `FIRE2_SNAPSHOT_STORE=s3:<bucket>`.",
-        "Écris `TestStoreS3RefuseEndpointPublic` d'abord, puis le garde-fou : tant que 20.12 n'a pas chiffré les objets, le worker refuse de démarrer avec `s3:` si l'adresse du stockage (variable de ton choix dans `worker.env.j2`) n'est pas en loopback ni dans `100.64.0.0/10` (le réseau Tailscale), ou si elle est en `http://` sur un autre réseau. L'erreur nomme la variable. Écris `TestStoreS3RefuseEndpointPublic` dans `internal/packages/snapshotstore/` (une fonction de ce paquet valide l'adresse, que le démarrage du worker appelle), pas dans le paquet du worker : la preuve ne lance que ce dossier. 20.12 retire ce refus. Sans lui, un bucket externe recevrait la mémoire des sandboxes, secrets compris, en clair.",
-        "Donne à `stockage.sh` un verbe `type` qui imprime `type=dir` ou `type=s3` d'après `FIRE2_SNAPSHOT_STORE` dans le fichier `worker.env` du service `fire2-worker` sur la machine KVM (par `f2h`). La preuve le lance par `bash test/snapshots/stockage.sh` : ce sous-processus ne connaît pas `f2h`. Commence le script par `. ../fire2-roadmap/outils/f2.sh` (il lit `FIRE2_HOTE` de ton terminal ; la machine est déjà déclarée). Fais-le lister, lire et rendre le brut avec `mc` ou `aws` quand le type est S3. Lance la preuve."
+        {
+          "fais": "Écris `TestStoreS3RefuseEndpointPublic` dans `internal/packages/snapshotstore/`, puis le garde-fou : le worker refuse de démarrer avec `s3:` si l'adresse du stockage sort du réseau privé.",
+          "points": [
+            "Adresse acceptée : loopback ou `100.64.0.0/10` (le réseau Tailscale). Refusée : toute autre adresse, et toute adresse en `http://` hors de ces réseaux. L'adresse vient d'une variable de ton choix dans `worker.env.j2`, et l'erreur nomme cette variable.",
+            "Emplacement : une fonction de `snapshotstore` valide l'adresse, et le démarrage du worker l'appelle. Le test vit dans ce paquet, pas dans celui du worker, parce que la preuve ne lance que ce dossier.",
+            "Durée : le refus vaut tant que 20.12 n'a pas chiffré les objets, puis 20.12 le retire. Sans lui, un bucket externe recevrait la mémoire des sandboxes, secrets compris, en clair."
+          ]
+        },
+        {
+          "fais": "Donne à `stockage.sh` un verbe `type` qui imprime `type=dir` ou `type=s3`, puis lance la preuve.",
+          "points": [
+            "Source : `FIRE2_SNAPSHOT_STORE` dans le fichier `worker.env` du service `fire2-worker` sur la machine KVM, lu par `f2h`.",
+            "Début du script : `. ../fire2-roadmap/outils/f2.sh`. La preuve lance `bash test/snapshots/stockage.sh` dans un sous-processus qui ne connaît pas `f2h`. Le script lit `FIRE2_HOTE` de ton terminal, et la machine est déjà déclarée.",
+            "Type S3 : les verbes `lister` et `sha` de la preuve lisent le bucket avec `mc` ou `aws`, et le verbe `brut` rend les octets stockés."
+          ]
+        }
       ],
       "ou": [
         {
@@ -796,10 +936,17 @@
       "minutes": 105,
       "piece": "x.objets",
       "but": "L'empreinte de compatibilité d'un snapshot et celle d'un worker comptent cinq champs, avec les noms de 15.3 (`cpu_model`, `fc_version`, `state_format`, `host_kernel`, `xsave`) ; un refus nomme le champ qui diffère avec les deux valeurs, un noyau d'hôte différent refuse la reprise, et `PlaceResume` accepte un `worker` explicite parmi les machines compatibles.",
-      "pourquoi": "Le filtre de compatibilité de l'étape 15 n'a jamais refusé une vraie reprise, puisque le snapshot ne quittait pas sa machine, et Firecracker ne fait qu'avertir quand le fabricant du CPU diffère (`persist.rs`, 31 §5). La doc demande une configuration logicielle et matérielle identique et ne cite qu'un cas de noyau hôte plus récent (5.10 vers 6.1), sans garantie : un noyau différent refuse, aux étapes 15 comme 20. Un hôte sans `xsave` ne restaure aucun snapshot (31 §14.4, non vérifié ici sur ta machine). `PlaceResume` (15.3) ne cherche que le détenteur, sans repli sur un autre worker : sans changement, la machine 2 ne peut pas être choisie en 20.10, même avec le champ `worker` de 16.14.",
+      "pourquoi": "Le filtre de compatibilité de l'étape 15 n'a jamais refusé une vraie reprise : le snapshot ne quittait pas sa machine. Firecracker n'avertit que si le fabricant du CPU diffère (`persist.rs`, 31 §5). La doc demande une configuration identique et ne cite qu'un cas de noyau plus récent (5.10 vers 6.1), sans garantie : un noyau différent refuse. Sans `xsave`, aucun snapshot ne se restaure (31 §14.4, non vérifié ici). `PlaceResume` (15.3) ne cherche que le détenteur : la machine 2 n'est pas choisissable en 20.10.",
       "pas": [
         "Écris `TestCompatibiliteNommeLeChamp` d'abord : un tableau d'un snapshot et d'un worker qui ne diffèrent que d'un champ à la fois, avec `t.Logf(\"refus_champ=%s\", champ)` pour chaque refus, et un cas accepté (`t.Logf(\"accepte=%s\", cas)`) : une mineure de `state_format` plus récente côté worker. Rouge d'abord, puis verte.",
-        "Étends l'empreinte que le worker publie et que le snapshot garde à sa création, avec les noms de 15.3 : `fc_version`, `state_format` et `cpu_model` y sont ; ajoute `host_kernel` (version du noyau de l'hôte) et `xsave` (le mot est-il dans la ligne `flags` de `/proc/cpuinfo`) s'ils n'y sont pas. Règle unique pour les étapes 15 et 20 : `state_format` suit celle de 15.3 (même majeure, mineure du worker au moins égale), les quatre autres champs doivent être égaux, noyau compris.",
+        {
+          "fais": "Étends l'empreinte que le worker publie et que le snapshot garde à sa création, avec les noms de 15.3.",
+          "points": [
+            "Déjà présents : `fc_version`, `state_format` et `cpu_model`. Ajoute s'ils manquent `host_kernel` (version du noyau de l'hôte) et `xsave` (le mot figure-t-il dans la ligne `flags` de `/proc/cpuinfo`).",
+            "`state_format` : règle de 15.3, même majeure et mineure du worker au moins égale.",
+            "Les quatre autres champs, noyau compris : égaux. Cette règle unique vaut pour les étapes 15 et 20."
+          ]
+        },
         "Fais écrire au refus (`ErrSnapshotIncompatible` de 15.3) le nom du champ et les deux valeurs : `cpu_model : A contre B`.",
         "Écris `TestPlaceResumeAvecWorkerExplicite` dans `scheduler_test.go` avant le code : `PlaceResume` accepte un `worker` explicite (actif, avec une place, compatible) ; `ErrSnapshotIncompatible` vient du filtre de compatibilité ci-dessus ; sans `worker`, le détenteur reste le seul candidat. Rouge d'abord.",
         "Le champ optionnel `worker` du corps de création (le `worker_id` d'une sandbox) existe depuis 16.14. Fais-le arriver jusqu'à `PlaceResume` quand `from` est présent ; l'API refuse un worker inconnu ou incompatible. Crée l'origine de tes preuves avec ce champ, pour que deux machines enrôlées ne la placent pas au hasard. Lance la preuve."
@@ -887,7 +1034,13 @@
       "but": "Une sandbox créée avec `from` et `worker` sur la machine 2 récupère son snapshot avec mémoire dans le stockage, vérifie les empreintes, recrée son volume, démarre, et son compteur continue ; la machine 1 reste le détenteur du snapshot, et une copie de cache n'est jamais retirée comme orpheline.",
       "pourquoi": "Le retrait des orphelins de 15.7 effacerait la copie téléchargée sur la machine 2, qu'aucune ligne `snapshots` ne désigne ; et sans téléchargement vérifié, la machine 2 démarrerait sur un fichier tronqué.",
       "pas": [
-        "Avant de commencer, réunis ce qu'il faut : deux machines KVM avec leur worker enrôlé (étape 16), MinIO de 20.8 joignable des deux, et `mc` ou `aws` là où tu lances la preuve. Écris `TestCopieDeCacheNEstPasOrpheline` : une copie sur la machine 2 d'un snapshot détenu par la machine 1 n'est ni retirée comme orpheline par le retrait de 15.7, ni ne change le `worker_id` du snapshot. Le heartbeat de 15.6 la liste dans un champ à part.",
+        {
+          "fais": "Écris `TestCopieDeCacheNEstPasOrpheline` : une copie sur la machine 2 d'un snapshot détenu par la machine 1 ne doit pas être traitée comme orpheline.",
+          "points": [
+            "Le retrait de 15.7 ne la retire pas, et le `worker_id` du snapshot ne change pas.",
+            "Le heartbeat de 15.6 la liste dans un champ à part."
+          ]
+        },
         "Sur la machine cible : télécharge ce qui manque dans le stockage, vérifie le sha256 de chaque fichier avant de l'utiliser, recrée un volume de la taille d'origine, range les fichiers comme ceux d'un snapshot local (même `lieux.sh`). Écris ce trajet comme une fonction que 20.13 rappellera pour reprendre une pause. Puis démarre comme n'importe quel clone.",
         "Lance la preuve avec deux machines enrôlées : un snapshot avec mémoire, repris sur la machine 2."
       ],
@@ -922,7 +1075,12 @@
       "apres": "Un snapshot pris sur la machine 1 repart sur la machine 2 depuis le stockage, avec la mémoire de l'invité intacte.",
       "preuve": {
         "commandes": "att() { local i; for i in $(seq 1 60); do [ \"$(f2 api GET \"/api/snapshots/$1\" | sed -n 1p | jq -r '.stockage // empty')\" = \"${2:-partage}\" ] && return 0; sleep 2; done; return 1; }\nsup() { local i; for i in $(seq 1 30); do f2 api DELETE \"/api/snapshots/$1\" >/dev/null; [ \"$(f2 api GET \"/api/snapshots/$1\" | tail -n 1)\" = http=404 ] && return 0; sleep 2; done; return 1; }\nlieu() { f2h \"$(printf 'SNAP=%s\\n%s' \"$1\" \"$(cat test/snapshots/lieux.sh)\")\" | sed -n \"s/^$2=//p\" | head -n 1; }\nW1=${FIRE2_ID_1:-$(f2h 'hostname')}\nW2=${FIRE2_ID_2:-$(FIRE2_HOTE=\"$FIRE2_HOTE_2\" f2h 'hostname')}\necho \"== tests de placement\"\ngo test -count=1 -v -run 'TestCopieDeCacheNEstPasOrpheline' ./internal/... 2>&1 | grep -E '^(--- (PASS|FAIL|SKIP): TestCopie|FAIL)'\necho \"== origine sur la machine 1 (worker=$W1), reprise sur la machine 2 (worker=$W2)\"\nID=$(f2 new \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":600,\\\"worker\\\":\\\"$W1\\\"}\")\necho \"origine_sur_1=$([ \"$(f2 api GET \"/api/sandboxes/$ID\" | sed -n 1p | jq -r '.worker_id // empty')\" = \"$W1\" ] && echo oui || echo non)\"\nf2 run \"$ID\" 'nohup sh -c \"i=0; while :; do i=\\$((i+1)); echo \\$i > /dev/shm/compteur; sleep 0.2; done\" >/dev/null 2>&1 &' >/dev/null\nn0=$(f2 run \"$ID\" 'sleep 5; cat /dev/shm/compteur' | sed -n 1p)\nS=$(f2 api POST \"/api/sandboxes/$ID/checkpoints\" '{\"memory\":true}' | sed -n 1p | jq -r '.snapshot_id // empty')\natt \"$S\"\necho \"== reprise sur la machine 2\"\np1=$(lieu \"$S\" memoire)\np2=$(FIRE2_HOTE=\"$FIRE2_HOTE_2\" lieu \"$S\" memoire)\navant=$(FIRE2_HOTE=\"$FIRE2_HOTE_2\" f2h \"[ -s '$p2' ] && echo oui || echo non\")\nrep=$(f2 api POST /api/sandboxes \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":60,\\\"from\\\":\\\"$S\\\",\\\"worker\\\":\\\"inconnu-x\\\"}\")\nx=$(printf '%s\\n' \"$rep\" | sed -n 1p | jq -r '.id // empty'); [ -n \"$x\" ] && f2 api DELETE \"/api/sandboxes/$x\" >/dev/null\ninconnu=$(printf '%s\\n' \"$rep\" | tail -n 1)\nC=$(f2 new \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":600,\\\"from\\\":\\\"$S\\\",\\\"worker\\\":\\\"$W2\\\"}\")\napres=$(FIRE2_HOTE=\"$FIRE2_HOTE_2\" f2h \"[ -s '$p2' ] && echo oui || echo non\")\necho \"present_avant=$avant present_apres=$apres refus_inconnu=$(case \"${inconnu#http=}\" in 4??) echo oui;; *) echo non;; esac)\"\nn1=$(f2 run \"$C\" 'cat /dev/shm/compteur' | sed -n 1p)\nsleep 2\nn2=$(f2 run \"$C\" 'cat /dev/shm/compteur' | sed -n 1p)\nw=$(f2 api GET \"/api/sandboxes/$C\" | sed -n 1p | jq -r '.worker_id // empty')\necho \"reprise_ailleurs=$([ \"$w\" = \"$W2\" ] && [ \"${n0:-0}\" -ge 10 ] && [ \"${n1:-0}\" -ge \"${n0:-0}\" ] && [ \"${n2:-0}\" -gt \"${n1:-0}\" ] && echo oui || echo non)\"\na=$(f2h \"sha256sum '$p1'\" | cut -c1-64)\nb=$(FIRE2_HOTE=\"$FIRE2_HOTE_2\" f2h \"sha256sum '$p2'\" | cut -c1-64)\necho \"sha_identique=$([ -n \"$a\" ] && [ \"$a\" = \"$b\" ] && echo oui || echo non)\"\nf2 clean >/dev/null\nsup \"$S\"",
-        "avant": "Deux machines KVM, deux workers enrôlés (étape 16), le stockage S3 de 20.8 configuré sur les deux, la compatibilité et `PlaceResume` avec `worker` de 20.9 posés, et l'appel qui garde un snapshot avec mémoire comme dans l'`avant` de 20.1. `export FIRE2_HOTE_2=<nom ssh de la machine 2>`, puis `FIRE2_HOTE=$FIRE2_HOTE_2 f2 essai` une fois : `f2h` refuse une machine non déclarée, et `W2` ne vaudrait que le message d'erreur ; si le `worker_id` d'une machine n'est pas son nom d'hôte, `export FIRE2_ID_1=<…>` ou `export FIRE2_ID_2=<…>`.",
+        "avant": [
+          "Deux machines KVM avec leur worker enrôlé (étape 16), le stockage S3 de 20.8 configuré sur les deux, la compatibilité et `PlaceResume` avec `worker` de 20.9 posés, `mc` ou `aws` là où tu lances la preuve.",
+          "L'appel qui garde un snapshot avec mémoire, comme dans l'`avant` de 20.1.",
+          "`export FIRE2_HOTE_2=<nom ssh de la machine 2>`, puis `FIRE2_HOTE=$FIRE2_HOTE_2 f2 essai` une fois : `f2h` refuse une machine non déclarée, et `W2` ne vaudrait que le message d'erreur.",
+          "Si le `worker_id` d'une machine n'est pas son nom d'hôte : `export FIRE2_ID_1=<…>` ou `export FIRE2_ID_2=<…>`."
+        ],
         "attendu": "Les deux tests passent, le fichier mémoire est absent de la machine 2 avant la création puis présent après, le clone tourne sur le worker 2 avec un compteur qui continue, le fichier a le même sha256 sur les deux machines, et le clone relève son compteur sans repartir de zéro.",
         "controles": [
           {
@@ -973,7 +1131,15 @@
       "pourquoi": "Depuis 20.6, un snapshot existe en plusieurs endroits, et un clone vivant en lit les fichiers. Une suppression naïve efface la mémoire sous un clone qui la lit, ou laisse 256 Mio dans le bucket. E2B n'a pas de compteur entre builds : la règle vit dans l'API et en base (`packages/api/internal/handlers/template_delete.go:120-160` d'e2b-infra).",
       "pas": [
         "Écris `docs/decisions/snapshots-references.md` avec `Prédiction :` la liste de ce qui peut référencer un snapshot (clones vivants, envoi en cours, copies sur une autre machine) et, pour chacun, ce que la suppression casserait.",
-        "Choisis la politique. Recommandé : refuser (409) avec, dans le corps, la liste de ce qui bloque, car un agent peut réessayer et voir pourquoi. L'autre option, une suppression logique (202 tout de suite), cache les fuites et ne passe pas cette preuve, qui attend un 409 tant qu'un clone vit : ne la choisis pas ici. Les références sont les sandboxes vivantes dont `source_snapshot_id` (12.8) vaut ce snapshot et l'envoi en cours. Symptôme à éviter : un clone créé en parallèle de la suppression référence un snapshot dont les objets partent. Décide comment la base l'empêche (verrou de ligne, clé étrangère, autre) et écris le choix dans la page.",
+        {
+          "fais": "Choisis la politique de suppression et écris-la dans la page : refuser avec un 409 qui liste ce qui bloque.",
+          "points": [
+            "Recommandé : le 409 donne dans son corps la liste de ce qui bloque, car un agent peut réessayer et voir pourquoi.",
+            "À écarter ici : une suppression logique (202 tout de suite). Elle cache les fuites et ne passe pas la preuve, qui attend un 409 tant qu'un clone vit.",
+            "Références : les sandboxes vivantes dont `source_snapshot_id` (12.8) vaut ce snapshot, et l'envoi en cours.",
+            "Course à éviter : un clone créé en parallèle de la suppression référence un snapshot dont les objets partent. Décide comment la base l'empêche (verrou de ligne, clé étrangère, autre) et écris le choix dans la page."
+          ]
+        },
         "Écris `TestSuppressionParReferences` avant le code : clone vivant, envoi en cours, snapshot libre, une création de clone concurrente de la suppression, et un job de suppression rejoué après interruption à chaque étape. Rouge d'abord.",
         "Écris la suppression comme un job River idempotent, comme ceux de l'étape 15 : il retire ce qui existe encore (objets, fichiers locaux du détenteur, volume) et demande aux workers qui listent le snapshot dans leur inventaire (15.6) de retirer leur copie de cache, sans s'arrêter sur ce qui a déjà disparu. Lance la preuve."
       ],
@@ -1075,8 +1241,24 @@
       "pourquoi": "Un snapshot copie toute la mémoire de l'invité : un jeton ou une clé en mémoire se retrouve dans le fichier mémoire (`61` §6 de la recherche), et depuis 20.6 ce fichier est sur une machine ou chez un fournisseur que le worker ne contrôle pas. Le jail protège le fichier local (0600) mais ne protège rien du stockage.",
       "pas": [
         "Écris `docs/decisions/snapshots-chiffrement.md` avec `Menace :` qui lit le stockage (le fournisseur, un autre locataire du bucket, une sauvegarde), et `Hors menace :` ce que tu laisses en clair (les fichiers locaux du worker, protégés par les droits et le jail).",
-        "Choisis un chiffrement authentifié de la bibliothèque standard de Go (AES-256-GCM est recommandé) et écris dans la page la taille de tes blocs, ce que chaque bloc doit lier, et comment tu génères les nonces. Écris `TestChiffrementRefuseOctetModifie` d'abord : un octet changé au début, au milieu et à la fin d'un objet, un bloc permuté et un bloc recopié d'un autre objet doivent faire échouer la lecture avec une erreur d'intégrité, pas rendre un contenu faux.",
-        "Une clé de données par snapshot, enveloppée par une clé maître posée par Ansible (variable chiffrée, fichier 0600 sur chaque worker). Le worker qui envoie génère la clé de données ; décide par quel chemin elle arrive au worker qui reprend, sans jamais être lisible dans le stockage. Écris `TestEnvoiRejoueGardeLaMemeCle` : un job rejoué ne génère pas une seconde clé. Dans la page, écris où vit la clé de données et qui la lit, ce qui arrive si la clé maître est perdue, et que la clé maître commune à tous les workers fait d'un worker compromis un lecteur de tous les snapshots (choix à écrire).",
+        {
+          "fais": "Choisis un chiffrement authentifié de la bibliothèque standard de Go (AES-256-GCM est recommandé), puis écris `TestChiffrementRefuseOctetModifie` d'abord.",
+          "points": [
+            "Dans la page : la taille de tes blocs, ce que chaque bloc doit lier, et comment tu génères les nonces.",
+            "Cas du test : un octet changé au début, au milieu et à la fin d'un objet ; un bloc permuté ; un bloc recopié d'un autre objet.",
+            "Résultat attendu : la lecture échoue avec une erreur d'intégrité, elle ne rend jamais un contenu faux."
+          ]
+        },
+        {
+          "fais": "Donne une clé de données à chaque snapshot, enveloppée par une clé maître, et écris `TestEnvoiRejoueGardeLaMemeCle`.",
+          "points": [
+            "Clé maître : posée par Ansible (variable chiffrée, fichier 0600 sur chaque worker). Le worker qui envoie génère la clé de données.",
+            "Transport : décide par quel chemin la clé de données arrive au worker qui reprend, sans jamais être lisible dans le stockage.",
+            "Test : un job rejoué ne génère pas une seconde clé.",
+            "Dans la page : où vit la clé de données, qui la lit, et ce qui arrive si la clé maître est perdue.",
+            "Choix à écrire : une clé maître commune à tous les workers fait d'un worker compromis un lecteur de tous les snapshots."
+          ]
+        },
         "Branche le chiffrement dans l'envoi et la lecture de `snapshotstore` (la mémoire et l'état restent non compressés) et retire le refus d'adresse de 20.8 : tout est chiffré maintenant ; `stockage.sh brut` rend les octets chiffrés. Lance la preuve."
       ],
       "ou": [
@@ -1167,7 +1349,19 @@
       "pas": [
         "Écris d'abord le scénario `TestH1_ReprendAilleursSiLeWorkerEstPerdu` dans `test/divergence/` (la lettre H est libre : `grep -rn 'func Test' test/divergence/` et les JSON des étapes 3, 12, 15, 16 prennent les autres) : une sandbox en pause sur le worker A avec un envoi fini, A tué par `KillMachine`, la reprise doit atterrir sur le worker B. Rouge d'abord, avec `gap(...)` comme les autres. Étends `FakeVMs` d'un faux stockage.",
         "Écris dans le même scénario, rouge d'abord, le cas de la perte : un snapshot `partage` ne devient jamais `lost` à la perte de son détenteur, et la sandbox `paused` n'est ni `failed` ni nettoyée ; un snapshot encore `local` ou `partiel` suit la règle de 15.7. Note la règle dans `docs/decisions/snapshots-copie-locale.md`.",
-        "Change le choix du worker pour une reprise : d'abord celui qui a la mémoire (affinité de 15.3), sinon tout worker actif, compatible (20.9), avec une place et qui atteint le stockage. L'état `resuming` couvre le transfert. Quand le worker choisi n'est pas le détenteur, il reprend par le chemin de 20.10 : télécharge mémoire et état, vérifie leur sha256, recrée un volume depuis l'objet `disque` (celui de la pause, envoyé en 20.7), range les fichiers dans le dossier de sa sandbox avec la marque de pause (13.3) écrite en dernier, puis `ResumeSandbox` (15.5, qui appelle la reprise de 13.9) crée jail, uid et netns comme pour une reprise locale ; décide ce que devient l'UID de la marque si la machine 2 l'a déjà donné. `worker_id` passe de W1 à W2 dans la même transaction que `resuming` vers `running`, et seulement alors. Deux pièges lus dans le code. (1) Le dossier de la sandbox est nommé par son UUID : le ménage disque du worker (`sandboxmgr/audit.go`, toutes les 30 s) supprime tout dossier UUID qu'il ne connaît pas, donc ne télécharge pas dans ce dossier avant que le worker connaisse la sandbox ; le chemin des clones (20.10) passe par `snapshots/` pour cette raison. (2) Tant que la base dit W1, un heartbeat de W2 qui liste la sandbox restaurée la fait voir comme orpheline (la requête de `repository_reconcile.go` exige `worker_id` = l'émetteur) et `RemoveOrphanWorker` la supprime sans relire la base : ajoute au scénario du pas 1 un heartbeat de W2 entre le téléchargement et la transaction, et dis dans la page ce qui l'empêche. Dernier point : la ligne `pause` disparaît à la reprise (15.9) avec le seul lien vers les objets du stockage, et la démo attend le stockage vide après la suppression, où `sup` rend 404 aussitôt : décide qui supprime ces objets à la reprise (le job de 20.11) et teste-le. Vérifie que l'appel de reprise accepte le champ `worker` (16.14 le pose sur la création, ajoute-le à `resume`) pour la démo.",
+        {
+          "fais": "Change le choix du worker de reprise : d'abord celui qui a la mémoire (affinité de 15.3), sinon tout worker actif, compatible (20.9), avec une place et qui atteint le stockage.",
+          "points": [
+            "Transfert : l'état `resuming` le couvre. Quand le worker choisi n'est pas le détenteur, il reprend par le chemin de 20.10 : il télécharge mémoire et état et vérifie leur sha256.",
+            "Disque et fichiers : le volume est recréé depuis l'objet `disque` (celui de la pause, envoyé en 20.7). Les fichiers vont dans le dossier de sa sandbox (piège 1), la marque de pause (13.3) en dernier. Si la machine 2 a déjà donné l'UID de la marque, décide son sort.",
+            "Reprise : `ResumeSandbox` (15.5, qui appelle la reprise de 13.9) crée jail et uid comme pour une reprise locale, puis ce que `network` et `allow_domains` demandent : netns, règles nft, ensemble de domaines, élément `resolvers` et résolveur.",
+            "`egress.json` de 19.7 : il est resté sur la machine 1. Envoie-le avec les objets, ou recalcule-le d'après `network` et `allow_domains`, qui voyagent avec le snapshot.",
+            "Base et appel : `worker_id` passe de W1 à W2 dans la même transaction que `resuming` vers `running`, et seulement alors. L'appel de reprise doit accepter le champ `worker` pour la démo : 16.14 le pose sur la création, ajoute-le à `resume`.",
+            "Piège 1 : le dossier de la sandbox est nommé par son UUID, et le ménage du worker (`sandboxmgr/audit.go`, toutes les 30 s) supprime tout dossier UUID inconnu. Ne télécharge pas là avant que le worker connaisse la sandbox ; le chemin des clones (20.10) passe par `snapshots/`.",
+            "Piège 2 : tant que la base dit W1, le heartbeat de W2 qui liste la sandbox restaurée la montre orpheline (`repository_reconcile.go` exige `worker_id` = l'émetteur), et `RemoveOrphanWorker` la supprime sans relire la base. Ajoute ce heartbeat au scénario du pas 1 ; écris dans `docs/decisions/snapshots-copie-locale.md` ce qui l'empêche.",
+            "Suppression des objets : la ligne `pause` disparaît à la reprise (15.9) avec le seul lien vers les objets du stockage, et la démo attend le stockage vide après la suppression, où `sup` rend 404 aussitôt. Décide qui supprime ces objets à la reprise (le job de 20.11) et teste-le."
+          ]
+        },
         "Lance la démo avec deux machines. Elle crée l'origine sur la machine 1 avec le champ `worker`, prend des mesures de bout en bout et vérifie ce qu'on voit côté hôte sur les deux machines."
       ],
       "ou": [
@@ -1211,7 +1405,12 @@
       "apres": "Une sandbox en pause survit à la perte de la machine qui l'a produite : le stockage chiffré et l'empreinte du worker suffisent à la reprendre ailleurs.",
       "preuve": {
         "commandes": "lieu() { f2h \"$(printf 'SNAP=%s\\n%s' \"$1\" \"$(cat test/snapshots/lieux.sh)\")\" | sed -n \"s/^$2=//p\" | head -n 1; }\natt() { local i; for i in $(seq 1 60); do [ \"$(f2 api GET \"/api/snapshots/$1\" | sed -n 1p | jq -r '.stockage // empty')\" = \"${2:-partage}\" ] && return 0; sleep 2; done; return 1; }\nsup() { local i; for i in $(seq 1 30); do f2 api DELETE \"/api/snapshots/$1\" >/dev/null; [ \"$(f2 api GET \"/api/snapshots/$1\" | tail -n 1)\" = http=404 ] && return 0; sleep 2; done; return 1; }\nW1=${FIRE2_ID_1:-$(f2h 'hostname')}\nW2=${FIRE2_ID_2:-$(FIRE2_HOTE=\"$FIRE2_HOTE_2\" f2h 'hostname')}\necho \"== scenario du banc (faux VM, sans KVM)\"\ngo test -tags integration -count=1 -v -run 'TestH1_ReprendAilleursSiLeWorkerEstPerdu$' ./test/divergence/ 2>&1 | grep -E '^(--- (PASS|FAIL|SKIP): TestH1_ReprendAilleursSiLeWorkerEstPerdu|FAIL)'\necho \"== demo sur deux machines\"\nf2 inv avant >/dev/null\ni2a=$(FIRE2_HOTE=\"$FIRE2_HOTE_2\" f2h \"$_F2_INVENTAIRE\")\nM=fire2-$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \\n')\nID=$(f2 new \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":600,\\\"worker\\\":\\\"$W1\\\"}\")\nf2 run \"$ID\" \"MARQ=$M nohup sleep 900 >/dev/null 2>&1 &\" >/dev/null\nf2 run \"$ID\" 'nohup sh -c \"i=0; while :; do i=\\$((i+1)); echo \\$i > /dev/shm/compteur; sleep 0.2; done\" >/dev/null 2>&1 &' >/dev/null\nw1=$(f2 api GET \"/api/sandboxes/$ID\" | sed -n 1p | jq -r '.worker_id // empty')\nn0=$(f2 run \"$ID\" 'sleep 5; cat /dev/shm/compteur' | sed -n 1p)\nSNAP=$(f2 api POST \"/api/sandboxes/$ID/pause\" | sed -n 1p | jq -r '.snapshot_id // empty')\nfor i in $(seq 1 60); do st=$(f2 api GET \"/api/sandboxes/$ID\" | sed -n 1p | jq -r '.status // empty'); [ \"$st\" = paused ] && break; sleep 2; done\necho \"statut_apres_pause=$st\"\nv1b=$(f2h 'pgrep -c -x firecracker')\nloc=$(lieu \"$SNAP\" memoire)\necho \"marqueur_dans_fichier_local=$(f2h \"grep -a -o -F '$M' '$loc' | wc -l\")\"\natt \"$SNAP\"\necho \"brut_octets=$(bash test/snapshots/stockage.sh brut \"$SNAP\" memoire | wc -c)\"\necho \"marqueur_dans_le_stockage=$(bash test/snapshots/stockage.sh brut \"$SNAP\" memoire | grep -a -o -F \"$M\" | wc -l)\"\nt0=$(date +%s%N)\nf2 api POST \"/api/sandboxes/$ID/resume\" \"{\\\"worker\\\":\\\"$W2\\\"}\" >/dev/null\nfor i in $(seq 1 60); do st=$(f2 api GET \"/api/sandboxes/$ID\" | sed -n 1p | jq -r '.status // empty'); [ \"$st\" = running ] && break; sleep 1; done\necho \"reprise_ailleurs_ms=$(( ($(date +%s%N) - t0) / 1000000 ))\"\nw2=$(f2 api GET \"/api/sandboxes/$ID\" | sed -n 1p | jq -r '.worker_id // empty')\nv2b=$(FIRE2_HOTE=\"$FIRE2_HOTE_2\" f2h 'pgrep -c -x firecracker')\nv2a=$(printf '%s\\n' \"$i2a\" | sed -n 's/^vm=//p')\necho \"placement=$([ -n \"$w1\" ] && [ \"$w1\" = \"$W1\" ] && [ \"$w2\" = \"$W2\" ] && [ \"$v1b\" = 0 ] && [ \"$v2b\" -gt \"${v2a:-0}\" ] && echo 1_vers_2 || echo inchange)\"\nn1=$(f2 run \"$ID\" 'cat /dev/shm/compteur' | sed -n 1p)\nsleep 2\nn2=$(f2 run \"$ID\" 'cat /dev/shm/compteur' | sed -n 1p)\necho \"compteur_continue=$([ \"${n0:-0}\" -ge 10 ] && [ \"${n1:-0}\" -ge \"${n0:-0}\" ] && [ \"${n2:-0}\" -gt \"${n1:-0}\" ] && echo oui || echo non)\"\nf2 clean >/dev/null\nsup \"$SNAP\"\nsleep 15\necho \"stockage_apres=$(bash test/snapshots/stockage.sh lister \"$SNAP\" | grep -c '^objet=')\"\ninv=$(f2 inv apres); printf '%s\\n' \"$inv\" | grep '^pas rentré'; r1=$(printf '%s\\n' \"$inv\" | tail -n 1 | sed 's/^residu=//')\ni2b=$(FIRE2_HOTE=\"$FIRE2_HOTE_2\" f2h \"$_F2_INVENTAIRE\")\nr2=$(paste -d' ' <(echo \"$i2a\") <(echo \"$i2b\") | awk '{split($1,a,\"=\"); split($2,b,\"=\"); d=b[2]-a[2]; if (d>0) n+=d} END {print n+0}')\necho \"residu=$(( ${r1:-1} + r2 ))\"",
-        "avant": "Deux machines KVM avec leurs workers, le stockage chiffré de 20.12, `FIRE2_HOTE` sur la machine 1 et `FIRE2_HOTE_2` sur la machine 2, déclarée par `FIRE2_HOTE=$FIRE2_HOTE_2 f2 essai` (et `FIRE2_ID_1` ou `FIRE2_ID_2` si un `worker_id` n'est pas le nom d'hôte). Aucun autre Firecracker ne tourne sur les deux machines pendant la preuve (elle les compte). Le banc de divergence demande la base d'essai décrite dans `test/divergence/CLAUDE.md` : lance-la comme ce fichier le dit.",
+        "avant": [
+          "Deux machines KVM avec leurs workers, et le stockage chiffré de 20.12.",
+          "`FIRE2_HOTE` sur la machine 1, `FIRE2_HOTE_2` sur la machine 2 déclarée par `FIRE2_HOTE=$FIRE2_HOTE_2 f2 essai`, et `FIRE2_ID_1` ou `FIRE2_ID_2` si un `worker_id` n'est pas le nom d'hôte.",
+          "Aucun autre Firecracker sur les deux machines pendant la preuve : elle les compte.",
+          "Banc de divergence : lance la base d'essai comme le dit `test/divergence/CLAUDE.md`."
+        ],
         "attendu": "Le scénario du banc passe, la sandbox est en pause avec sa VM arrêtée sur la machine 1, le stockage a une mémoire entière sans le secret en clair, la reprise la place sur la machine 2 sur ordre, son compteur avance depuis sa valeur d'avant la pause, et rien ne reste sur les deux machines ni dans le stockage.",
         "controles": [
           {

@@ -15,7 +15,17 @@
    "but": "Un script `tools/clones/sonde.sh` imprime six valeurs qui disent si deux VM se ressemblent : `boot_id`, `machine_id`, `hostname`, `heure`, `alea`, `ip`. Tu l'as lancé sur deux sandboxes démarrées à froid, et la sortie est dans `docs/clones.md`.",
    "pourquoi": "Un clone repart de la mémoire d'une VM déjà démarrée : tout ce qu'elle a tiré ou lu au démarrage, il l'a déjà. Sans témoin, tu ne sauras pas quelles valeurs un clone doit changer. Au commit épinglé, `cmd/agent/init_linux.go` lit `/etc/hostname` une seule fois, au démarrage, et aucun code du dépôt ne règle l'horloge ou l'aléa (recherche de `settimeofday`, `clock_settime`, `hwclock` et `ntp` : rien).",
    "pas": [
-    "Crée `tools/clones/sonde.sh` en `sh` (pas de bash). Une ligne `nom=valeur` par mesure, dans cet ordre : `boot_id` (`/proc/sys/kernel/random/boot_id`), `machine_id` (`/etc/machine-id`, ou `absent`), `hostname`, `heure` (`date +%s`), `alea` (8 octets de `/dev/urandom` en hexadécimal), `ip` (première adresse IPv4 de `eth0`, ou `aucune` ; `ip` est dans l'image depuis 4.7, sinon lis `/proc/net/fib_trie`). `od` vient de coreutils, que l'image de base (une Ubuntu, d'après `rootfs/install-agent.sh`) contient ; non vérifié ici, cette image n'est pas dans le dépôt.",
+    {
+     "fais": "Crée `tools/clones/sonde.sh` en `sh` (pas de bash) : une ligne `nom=valeur` par mesure, dans l'ordre des points.",
+     "points": [
+      "`boot_id` : le contenu de `/proc/sys/kernel/random/boot_id`.",
+      "`machine_id` : le contenu de `/etc/machine-id`, ou `absent`.",
+      "`hostname` : le nom de la machine.",
+      "`heure` : `date +%s`.",
+      "`alea` : 8 octets de `/dev/urandom` en hexadécimal, avec `od`. `od` vient de coreutils, que l'image de base (une Ubuntu, d'après `rootfs/install-agent.sh`) contient ; non vérifié ici, cette image n'est pas dans le dépôt.",
+      "`ip` : première adresse IPv4 de `eth0`, ou `aucune`. La commande `ip` est dans l'image depuis 4.7 ; sinon lis `/proc/net/fib_trie`."
+     ]
+    },
     "Avant de lancer quoi que ce soit, écris ta prédiction dans `docs/clones.md`, section `Témoin à froid` : parmi les six lignes, lesquelles seront égales entre deux sandboxes créées l'une après l'autre.",
     "Crée deux sandboxes, lance la sonde dans chacune avec `f2 run`, et copie les deux sorties sous ta prédiction. Souligne les écarts avec ce que tu avais écrit.",
     "Compare `heure` à l'heure de l'hôte et note l'écart d'une sandbox neuve dans le même fichier. Cette valeur te sert de point de comparaison pour l'heure d'un clone en 14.3.",
@@ -108,9 +118,35 @@
    "pas": [
     "Relis `Resume` écrit en 13.9 et l'assistant de 13.5 qui place les fichiers de pause. Note où ils vivent, qui les possède, et ce qui les supprime.",
     "Écris `TestCloneDroits` d'abord, dans `internal/packages/sandboxmgr/clone_e2e_test.go` (nouveau fichier, première ligne `//go:build jailer_e2e`) : il met une VM en pause, en fait un snapshot gardé par une opération que tu écris (nom libre), supprime la sandbox d'origine, puis relit le snapshot. Il est rouge tant que la suppression emporte les fichiers (`removeJail` fait un `RemoveAll`).",
-    "Avant d'écrire le chargement d'un clone, réponds par écrit dans `docs/clones.md`, section `Fichier mémoire partagé`, aux huit questions de `recherche/31-firecracker-snapshots.md`, section `13.3 Question pour l'auteur` seulement (de ce titre jusqu'au titre `## 14`) : n'ouvre pas le reste de ce fichier, qui contient des réponses que tu dois trouver toi-même. Les questions portent sur : droits sur un fichier lu par plusieurs uid, lien dur, copie ou reflink, système de fichiers de la base des jails (`firecracker_jailer_chroot_base` dans Ansible ; `findmnt -T <ce dossier> -o FSTYPE,OPTIONS`), pages en cache partagées, qui supprime l'origine, backend Uffd. Cette page est la trace de la tâche, et le choix est le tien. Écris-y aussi, section `Dossier des snapshots gardés`, le chemin exact où ils vivent. Recommandation : `<FIRECRACKER_SANDBOX_DIR>/snapshots/<id du snapshot>/`, car `ListSandboxDirs` (`runtime/reconcile.go:44`) ne retient que les dossiers dont le nom est un UUID : ni `Recover` ni `reconcileDisk` ne prennent `snapshots` pour une sandbox à supprimer. Choisis un autre dossier seulement si tu peux dire pourquoi, et écris-le alors en entier : la preuve de 15.17 compte les fichiers de `FIRECRACKER_SANDBOX_DIR` et de `FIRE2_JAILER_CHROOT_BASE` : s'il est ailleurs, ajoute ton dossier à sa variable `DIR`.",
-    "Pour chaque fichier du snapshot (état, mémoire, volume figé de 12.4, et la marque de pause de 13.3 : sans elle, le clone n'a plus les faits de 14.3 à comparer à ceux de l'hôte), écris dans `docs/clones.md`, section `Droits d'un snapshot` : qui le possède aujourd'hui, et qui devrait le posséder si l'origine est supprimée puis son uid réutilisé par une autre VM. L'opération qui garde le snapshot garde aussi le volume figé de 12.4 (`Manager.Checkpoint`, 12.5) : écris dans la section `Volume du snapshot` à quel moment il doit être figé par rapport à la mémoire, et ce que lirait un clone si le disque avait bougé depuis. Le test relit que ce volume figé et la marque existent encore après la suppression de l'origine.",
-    "Fais lire au test les propriétaires et les modes avec `stat`, puis fais-lui tenter une écriture dans la mémoire du snapshot depuis un processus lancé sous l'uid de l'origine. Il imprime ensuite, par `t.Logf`, les lignes de la preuve, chacune calculée ; `snapshot_survit_a_origine=oui` n'est imprimée que si les fichiers existent encore, sous le dossier écrit dans `docs/clones.md`, après la suppression de l'origine."
+    {
+     "fais": "Avant d'écrire le chargement d'un clone, réponds par écrit dans `docs/clones.md`, section `Fichier mémoire partagé`, aux huit questions de `recherche/31-firecracker-snapshots.md`.",
+     "points": [
+      "Lecture : ne lis que la section `13.3 Question pour l'auteur`, de ce titre jusqu'au titre `## 14`. Le reste du fichier contient des réponses que tu dois trouver toi-même.",
+      "Sujets : droits sur un fichier lu par plusieurs uid, lien dur, copie ou reflink, système de fichiers de la base des jails, pages en cache partagées, qui supprime l'origine, backend Uffd.",
+      "Système de fichiers : la base des jails est `firecracker_jailer_chroot_base` dans Ansible ; lis son type avec `findmnt -T <ce dossier> -o FSTYPE,OPTIONS`.",
+      "Trace : cette page est la trace de la tâche, et le choix est le tien.",
+      "Dossier : écris aussi, section `Dossier des snapshots gardés`, le chemin exact où ils vivent. Recommandation : `<FIRECRACKER_SANDBOX_DIR>/snapshots/<id du snapshot>/`, car `ListSandboxDirs` (`runtime/reconcile.go:44`) ne retient que les dossiers dont le nom est un UUID : ni `Recover` ni `reconcileDisk` ne prennent `snapshots` pour une sandbox à supprimer.",
+      "Autre dossier : choisis-en un seulement si tu peux dire pourquoi, et écris-le alors en entier. La preuve de 15.17 compte les fichiers de `FIRECRACKER_SANDBOX_DIR` et de `FIRE2_JAILER_CHROOT_BASE` : s'il est ailleurs, ajoute ton dossier à sa variable `DIR`."
+     ]
+    },
+    {
+     "fais": "Pour chaque fichier du snapshot, écris dans `docs/clones.md`, section `Droits d'un snapshot`, qui le possède aujourd'hui, et qui devrait le posséder si l'origine est supprimée puis son uid réutilisé par une autre VM.",
+     "points": [
+      "Fichiers : état, mémoire, volume figé de 12.4, et marque de pause de 13.3. Sans la marque, le clone n'a plus les faits de 14.3 à comparer à ceux de l'hôte.",
+      "Volume : l'opération qui garde le snapshot garde aussi le volume figé de 12.4 (`Manager.Checkpoint`, 12.5). Écris dans la section `Volume du snapshot` à quel moment il doit être figé par rapport à la mémoire.",
+      "Disque qui a bougé : écris aussi ce que lirait un clone si le disque avait changé depuis la garde du snapshot.",
+      "Test : il relit que le volume figé et la marque existent encore après la suppression de l'origine."
+     ]
+    },
+    "Fais lire au test les propriétaires et les modes avec `stat`, puis fais-lui tenter une écriture dans la mémoire du snapshot depuis un processus lancé sous l'uid de l'origine. Il imprime ensuite, par `t.Logf`, les lignes de la preuve, chacune calculée ; `snapshot_survit_a_origine=oui` n'est imprimée que si les fichiers existent encore, sous le dossier écrit dans `docs/clones.md`, après la suppression de l'origine.",
+    {
+     "fais": "Ajoute au test le cas du lien dur de 13.5 : pause, `Resume`, nouvelle pause, puis clone du premier snapshot gardé.",
+     "points": [
+      "Noms : chaque capture s'écrit sous un nom neuf, jamais sur un fichier lié par un lien dur, car Firecracker tronque un fichier de capture qui existe déjà.",
+      "Relecture : relis le fichier mémoire du premier snapshot, avec sa taille et sa somme de contrôle comparées à celles prises à sa garde.",
+      "Sortie : imprime `premier_snapshot_intact=oui` une seule fois, après le clone."
+     ]
+    }
    ],
    "ou": [
     {
@@ -139,8 +175,13 @@
    "apres": "Un snapshot gardé survit à son origine, et aucune VM ne peut le réécrire.",
    "preuve": {
     "commandes": "cl() { f2h \"set -a; . /opt/fire2/worker.env; set +a; export PATH=\\$PATH:/usr/local/go/bin; cd '$PWD' && go test -tags jailer_e2e -count=1 -v -run '^$1\\$' ./internal/packages/sandboxmgr\" 2>&1 | grep -E '^(--- |ok |FAIL|panic)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneDroits",
-    "avant": "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`. La commande suppose que ton clone de fire2 a le même chemin sur cette machine (ou que `FIRE2_HOTE=local`) et que `go` est dans `/usr/local/go/bin`. Les lignes de la preuve sortent par `t.Logf`, une ligne par appel, depuis `clone_e2e_test.go` même (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes. Arrête le worker d'essai pendant les tests (`f2h 'systemctl stop fire2-worker'` ; ses VM survivent, `KillMode=process`) et relance-le après (`f2h 'systemctl start fire2-worker'`) : les tests partagent son dossier de sandboxes, et son audit de 30 s détruirait leurs VM.",
-    "attendu": "L'uid de l'origine, `snapshot_survit_a_origine=oui`, `proprietaires_alignes=oui`, `ecriture_uid_reutilise=refusee` et `--- PASS: TestCloneDroits`.",
+    "avant": [
+     "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`.",
+     "La commande suppose que ton clone de fire2 a le même chemin sur cette machine (ou que `FIRE2_HOTE=local`) et que `go` est dans `/usr/local/go/bin`.",
+     "Les lignes de la preuve sortent par `t.Logf`, une ligne par appel, depuis `clone_e2e_test.go` même (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes.",
+     "Arrête le worker d'essai pendant les tests (`f2h 'systemctl stop fire2-worker'` ; ses VM survivent, `KillMode=process`) et relance-le après (`f2h 'systemctl start fire2-worker'`) : les tests partagent son dossier de sandboxes, et son audit de 30 s détruirait leurs VM."
+    ],
+    "attendu": "L'uid de l'origine, `snapshot_survit_a_origine=oui`, `proprietaires_alignes=oui`, `ecriture_uid_reutilise=refusee`, `premier_snapshot_intact=oui` et `--- PASS: TestCloneDroits`.",
     "controles": [
      {
       "libelle": "Le test passe",
@@ -163,6 +204,11 @@
       "aide": "L'écriture a réussi (`permise`) : un uid libéré puis réattribué à une autre VM modifierait ce snapshot."
      },
      {
+      "libelle": "Après pause, reprise, nouvelle pause et clone, le premier snapshot est resté identique",
+      "motif": "^premier_snapshot_intact=oui[ \\t]*$",
+      "aide": "La seconde pause a écrit sur un fichier lié par un lien dur au premier snapshot : une capture doit s'écrire sous un nom neuf."
+     },
+     {
       "libelle": "Aucun échec",
       "absent": "--- FAIL|^FAIL|panic:",
       "aide": "Un test ou le processus a échoué : lis le message au-dessus."
@@ -182,8 +228,8 @@
     "La notion : un processus ouvre un fichier selon son uid, le mode et le propriétaire ; le jailer lâche les droits de root avant de lancer Firecracker.",
     "Une question : si tu supprimes l'origine puis relances `stat`, à quel uid appartient chaque fichier, et que devient cet uid ?"
    ],
-   "exemple_sortie": "uid_origine=700000000\nsnapshot_survit_a_origine=oui\nproprietaires_alignes=oui\necriture_uid_reutilise=refusee\n--- PASS: TestCloneDroits (7.12s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t7.210s",
-   "exemple_rate": "uid_origine=700000000\nsnapshot_survit_a_origine=oui\nproprietaires_alignes=oui\necriture_uid_reutilise=permise\n--- FAIL: TestCloneDroits (7.02s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t7.1s"
+   "exemple_sortie": "uid_origine=700000000\nsnapshot_survit_a_origine=oui\nproprietaires_alignes=oui\necriture_uid_reutilise=refusee\npremier_snapshot_intact=oui\n--- PASS: TestCloneDroits (7.12s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t7.210s",
+   "exemple_rate": "uid_origine=700000000\nsnapshot_survit_a_origine=oui\nproprietaires_alignes=oui\necriture_uid_reutilise=permise\npremier_snapshot_intact=non\n--- FAIL: TestCloneDroits (7.02s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t7.1s"
   },
   {
    "id": "14.3",
@@ -191,14 +237,22 @@
    "minutes": 105,
    "piece": "m.clone",
    "seul": true,
-   "but": "À la fin, un snapshot gardé donne une sandbox neuve, avec son propre jail, son propre uid (le numéro d'utilisateur Linux sous lequel tourne la VM), un volume rouvert depuis le volume figé du snapshot (12.4), et son propre netns et son propre tap. Le clone répond à un `exec` et son heure diffère de celle de l'hôte de moins de 3 secondes, même si le snapshot a plus de 15 secondes.",
+   "but": "À la fin, un snapshot gardé donne une sandbox neuve : son jail, son uid (le numéro d'utilisateur Linux de la VM), son netns et son tap sont les siens, et son volume est rouvert depuis le volume figé du snapshot (12.4). Le clone répond à un `exec` et son heure diffère de celle de l'hôte de moins de 3 secondes, même si le snapshot a plus de 15 secondes.",
    "pourquoi": "`UIDPool.Acquire` donne à chaque sandbox le plus petit uid libre, et un clone est une sandbox : son uid n'est pas celui de l'origine. La reprise de 13.9 garde l'uid, le volume et le réseau d'avant, et 13.12 remet l'heure après elle ; un clone change les trois premiers et doit passer par la même remise à l'heure. Le nœud `rootfs`, le tap et la racine du jail appartiennent à l'uid de la VM tant que tu ne les traites pas.",
    "pas": [
     "Relis `Resume` de 13.9 et l'appel de 13.12 qui remet l'heure. Liste dans `docs/clones.md` ce que `Resume` suppose gardé de l'origine (uid, volume, réseau) et ce qu'il appelle pour l'heure.",
     "Écris `TestCloneUid` d'abord, dans `clone_e2e_test.go` (créé en 14.2) : il garde un snapshot par l'opération de 14.2, attend 20 secondes (un snapshot trop frais ne prouve rien sur l'heure), demande un clone sous un nouvel identifiant de sandbox, affiche l'uid de l'origine et celui du clone, lance un `exec` dans le clone et compare son `date +%s` à l'heure de l'hôte. Il est rouge.",
     "Lance-le tel quel et relève chaque refus dans l'ordre où il apparaît, avec l'objet en cause, son propriétaire et son mode. Colle la liste dans `docs/clones.md`, section `Refus d'un clone`, avec pour chacun la raison du refus.",
     "Corrige un refus à la fois et relance. Le réseau du clone vient du chemin d'une création normale (étape 6) ; lis le propriétaire du tap dans le netns, avec `ip netns exec fire2-<slot> cat /sys/class/net/tap0/owner` (un `/sys` lu depuis l'hôte montre le netns de l'hôte).",
-    "Fais passer le clone par ce que `Resume` fait déjà, sans le copier : le client de 13.7 avec ses délais (un Firecracker qui ne répond pas se tue et se recrée, il ne se réessaie pas), la comparaison de 13.9 entre les faits de la marque de 13.3 (dont la version de Firecracker) et ceux de l'hôte (un écart refuse le clone avant tout démarrage) et l'appel de remise à l'heure de 13.12. Pas de fichier de métriques dans le jail du clone : le défaut 6416 de Firecracker, encore ouvert, bloque le processus quand ce fichier atteint `RLIMIT_FSIZE`.",
+    {
+     "fais": "Fais passer le clone par ce que `Resume` fait déjà, sans le copier.",
+     "points": [
+      "Client : celui de 13.7, avec ses délais. Un Firecracker qui ne répond pas se tue et se recrée, il ne se réessaie pas.",
+      "Comparaison : celle de 13.9 entre les faits de la marque de 13.3 (dont la version de Firecracker) et ceux de l'hôte. Un écart refuse le clone avant tout démarrage.",
+      "Heure : l'appel de remise à l'heure de 13.12.",
+      "Métriques : pas de fichier de métriques dans le jail du clone. Le défaut 6416 de Firecracker, encore ouvert, bloque le processus quand ce fichier atteint `RLIMIT_FSIZE`."
+     ]
+    },
     "Fais répondre un `exec` au clone, note dans `docs/clones.md`, dans l'ordre, ce qui lui manquait, et fais imprimer au test les lignes de la preuve : `uid_origine=` et `uid_clone=`, `uids_differents=oui`, `proprietaires_alignes=oui` (lus avec `stat` et dans le netns), `exec_clone=ok`, et l'écart d'heure en une seule ligne, dans cet ordre : `horloge_clone_ecart_s=N age_snapshot_s=M` (N en secondes, signé : heure du clone moins heure de l'hôte ; M : âge du snapshot)."
    ],
    "ou": [
@@ -245,7 +299,12 @@
    "apres": "Un snapshot devient une sandbox qui répond, sous un uid à elle.",
    "preuve": {
     "commandes": "cl() { f2h \"set -a; . /opt/fire2/worker.env; set +a; export PATH=\\$PATH:/usr/local/go/bin; cd '$PWD' && go test -tags jailer_e2e -count=1 -v -run '^$1\\$' ./internal/packages/sandboxmgr\" 2>&1 | grep -E '^(--- |ok |FAIL|panic)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneUid",
-    "avant": "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`. La commande suppose que ton clone de fire2 a le même chemin sur cette machine (ou que `FIRE2_HOTE=local`) et que `go` est dans `/usr/local/go/bin`. Les lignes de la preuve sortent par `t.Logf`, une ligne par appel, depuis `clone_e2e_test.go` même (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes. Arrête le worker d'essai pendant les tests (`f2h 'systemctl stop fire2-worker'` ; ses VM survivent, `KillMode=process`) et relance-le après (`f2h 'systemctl start fire2-worker'`) : les tests partagent son dossier de sandboxes, et son audit de 30 s détruirait leurs VM.",
+    "avant": [
+     "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`.",
+     "La commande suppose que ton clone de fire2 a le même chemin sur cette machine (ou que `FIRE2_HOTE=local`) et que `go` est dans `/usr/local/go/bin`.",
+     "Les lignes de la preuve sortent par `t.Logf`, une ligne par appel, depuis `clone_e2e_test.go` même (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes.",
+     "Arrête le worker d'essai pendant les tests (`f2h 'systemctl stop fire2-worker'` ; ses VM survivent, `KillMode=process`) et relance-le après (`f2h 'systemctl start fire2-worker'`) : les tests partagent son dossier de sandboxes, et son audit de 30 s détruirait leurs VM."
+    ],
     "attendu": "Les uid de l'origine et du clone, puis `uids_differents=oui`, `proprietaires_alignes=oui`, `exec_clone=ok`, l'écart d'heure du clone avec l'hôte (3 secondes au plus) pour un snapshot d'au moins 15 secondes, et `--- PASS: TestCloneUid`.",
     "controles": [
      {
@@ -300,14 +359,15 @@
    "piece": "m.clone",
    "seul": true,
    "but": "Deux clones du même snapshot tournent en même temps, avec la même adresse IP, la même MAC (l'adresse de la carte réseau virtuelle) et le même nom de tap, chacun dans son netns et sur son propre volume. Une connexion sortante de chacun arrive à l'hôte avec une adresse source différente, et un fichier écrit dans un clone n'apparaît pas dans l'autre.",
-   "pourquoi": "Un snapshot garde le nom du tap, la MAC (adresse matérielle de la carte) et, dans la mémoire du noyau invité, l'adresse IP. Le schéma de l'étape 6 (même IP, même MAC, même nom de tap partout, un netns par VM) a été choisi pour ce cas, et 7.4 pose dans chaque netns `internet` une traduction d'adresse vers `vpeer`. Rien n'a encore fait sortir deux VM nées du même état : si le chemin du clone (14.3) saute ces règles, l'hôte ne voit aucune source, ou la même pour les deux. Au commit épinglé le netns est créé par le shim (`internal/packages/shim/server.go:198`). 12.4 rouvre un checkpoint, mais personne n'a encore écrit dans deux copies vivantes en même temps.",
+   "pourquoi": "Un snapshot garde le nom du tap, la MAC et, dans la mémoire du noyau, l'adresse IP. Le schéma de l'étape 6 (même IP, même MAC, même nom de tap partout, un netns par VM) vise ce cas, et 7.4 pose dans chaque netns `internet` une traduction d'adresse vers `vpeer`. Si le chemin du clone (14.3) saute ces règles, l'hôte ne voit aucune source, ou la même pour les deux. Le shim crée le netns (`internal/packages/shim/server.go:198`). 12.4 rouvre un checkpoint, jamais en deux copies à la fois.",
    "pas": [
     "Écris `TestCloneDeux` d'abord : deux clones du même snapshot, l'un derrière l'autre sans attendre. Il lit dans chacun l'adresse de `eth0`, sa MAC et le nom de l'interface, écrit un fichier marqueur au nom du clone (avec un `sync`) et cherche celui de l'autre, qui doit être absent. Il ouvre aussi depuis chacun une connexion TCP vers `FIRE2_E2E_SORTIE` (`1.1.1.1:80` par défaut) : une seule, que le serveur réponde ou non.",
     "Provoque d'abord un cas qui doit échouer : donne volontairement le même netns à deux clones (par exemple en réutilisant l'identifiant du premier). Note le premier message d'erreur et le composant qui le produit.",
     "Donne ensuite à chaque clone son netns par le chemin de l'étape 6, et vérifie que `readlink /proc/<pid>/ns/net` diffère pour deux processus de ces VM.",
     "Sur l'hôte, lis `/proc/net/nf_conntrack` (ou `conntrack -L` si le procfs manque) et compte les adresses sources d'origine distinctes des deux connexions vers `FIRE2_E2E_SORTIE`. Si le chemin du clone de 14.3 ne passe pas par la même mise en place réseau qu'une création `internet` (6.7, 7.4), tu lis 0 ou 1 : garde ce résultat rouge d'abord.",
-    "Fais passer chaque clone par la même mise en place réseau qu'une création normale en mode `internet`, puis relance : 2. Écris dans `docs/clones.md` ce que le chemin du clone n'appelait pas.",
-    "Ajoute le contre-cas : depuis chaque clone, une connexion vers `169.254.169.254` est refusée (règles de l'étape 6). Chacune des lignes `meme_ip_deux_netns=oui` et `marqueurs_isoles=oui` est imprimée une seule fois, après avoir vérifié les deux clones."
+    "Fais passer chaque clone par la même mise en place réseau qu'une création normale, avec le mode `network` de la sandbox d'origine lu dans la marque de pause (13.3), jamais `internet` par défaut : ici l'origine est en `internet`. Relance : `sources_vues_hote` doit valoir 2. Écris dans `docs/clones.md` ce que le chemin du clone n'appelait pas.",
+    "Ajoute le contre-cas : depuis chaque clone, une connexion vers `169.254.169.254` est refusée (règles de l'étape 6). Chacune des lignes `meme_ip_deux_netns=oui` et `marqueurs_isoles=oui` est imprimée une seule fois, après avoir vérifié les deux clones.",
+    "Ajoute la contre-épreuve du mode : garde un snapshot d'une sandbox en mode `off`, clone-le, et lance depuis le clone un `curl` vers `FIRE2_E2E_SORTIE` avec un délai court. Il doit échouer : un clone d'une sandbox `off` reste fermé. Imprime `clone_off_ferme=oui` une seule fois, après ce `curl`."
    ],
    "ou": [
     {
@@ -349,8 +409,15 @@
    "apres": "Deux VM de même IP, MAC et nom de tap sortent en même temps sans se gêner, et l'hôte sait les distinguer.",
    "preuve": {
     "commandes": "cl() { f2h \"set -a; . /opt/fire2/worker.env; set +a; export PATH=\\$PATH:/usr/local/go/bin; cd '$PWD' && go test -tags jailer_e2e -count=1 -v -run '^$1\\$' ./internal/packages/sandboxmgr\" 2>&1 | grep -E '^(--- |ok |FAIL|panic)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneDeux",
-    "avant": "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`. La commande suppose que ton clone de fire2 a le même chemin sur cette machine (ou que `FIRE2_HOTE=local`) et que `go` est dans `/usr/local/go/bin`. Les lignes de la preuve sortent par `t.Logf`, une ligne par appel, depuis `clone_e2e_test.go` même (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes. Les clones sortent sur Internet (étape 7) vers `FIRE2_E2E_SORTIE`, une adresse et un port publics lus par le test (`1.1.1.1:80` par défaut) ; change-la si la machine d'essai n'y arrive pas. Les clones sont créés avec la sortie Internet et l'image contient curl (étape 4). Arrête le worker d'essai pendant les tests (`f2h 'systemctl stop fire2-worker'` ; ses VM survivent, `KillMode=process`) et relance-le après (`f2h 'systemctl start fire2-worker'`) : les tests partagent son dossier de sandboxes, et son audit de 30 s détruirait leurs VM.",
-    "attendu": "`meme_ip_deux_netns=oui`, `marqueurs_isoles=oui`, `sources_vues_hote=2` (deux adresses sources d'origine distinctes dans conntrack pour deux clones de même IP), `metadata_refusee=oui` et `--- PASS: TestCloneDeux`.",
+    "avant": [
+     "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`.",
+     "La commande suppose que ton clone de fire2 a le même chemin sur cette machine (ou que `FIRE2_HOTE=local`) et que `go` est dans `/usr/local/go/bin`.",
+     "Les lignes de la preuve sortent par `t.Logf`, une ligne par appel, depuis `clone_e2e_test.go` même (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes.",
+     "Les clones sortent sur Internet (étape 7) vers `FIRE2_E2E_SORTIE`, une adresse et un port publics lus par le test (`1.1.1.1:80` par défaut) ; change-la si la machine d'essai n'y arrive pas.",
+     "Les deux clones de la preuve principale viennent d'une sandbox en mode `internet`, le cas `off` d'une sandbox `off` ; l'image contient curl (étape 4).",
+     "Arrête le worker d'essai pendant les tests (`f2h 'systemctl stop fire2-worker'` ; ses VM survivent, `KillMode=process`) et relance-le après (`f2h 'systemctl start fire2-worker'`) : les tests partagent son dossier de sandboxes, et son audit de 30 s détruirait leurs VM."
+    ],
+    "attendu": "`meme_ip_deux_netns=oui`, `marqueurs_isoles=oui`, `sources_vues_hote=2` (deux adresses sources d'origine distinctes dans conntrack pour deux clones de même IP), `metadata_refusee=oui`, `clone_off_ferme=oui` et `--- PASS: TestCloneDeux`.",
     "controles": [
      {
       "libelle": "Le test passe",
@@ -379,6 +446,11 @@
       "aide": "Une connexion vers 169.254.169.254 a abouti depuis un clone : les règles de refus de l'étape 6 ne s'appliquent pas à son netns."
      },
      {
+      "libelle": "Le clone d'une sandbox en mode `off` n'a aucune sortie",
+      "motif": "^clone_off_ferme=oui[ \\t]*$",
+      "aide": "Le `curl` du clone `off` a abouti : le clone a pris `internet` au lieu du mode de la marque de pause."
+     },
+     {
       "libelle": "Aucun échec",
       "absent": "--- FAIL|^FAIL|panic:",
       "aide": "Un test ou le processus a échoué : lis le message au-dessus."
@@ -399,8 +471,8 @@
     "La notion : un netns a ses interfaces, ses routes, ses règles et sa table de suivi de connexions.",
     "Une question : à quel endroit du trajet l'adresse source cesse-t-elle d'être celle de l'invité, et qui écrit cette adresse dans la table ?"
    ],
-   "exemple_sortie": "ip_clone_a=172.30.0.2\nip_clone_b=172.30.0.2\nmeme_ip_deux_netns=oui\nmarqueurs_isoles=oui\nsources_vues_hote=2\nmetadata_refusee=oui\n--- PASS: TestCloneDeux (14.37s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t14.460s",
-   "exemple_rate": "ip_clone_a=172.30.0.2\nip_clone_b=172.30.0.2\nmeme_ip_deux_netns=oui\nmarqueurs_isoles=oui\nsources_vues_hote=1\nmetadata_refusee=oui\n--- FAIL: TestCloneDeux (14.02s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t14.1s"
+   "exemple_sortie": "ip_clone_a=172.30.0.2\nip_clone_b=172.30.0.2\nmeme_ip_deux_netns=oui\nmarqueurs_isoles=oui\nsources_vues_hote=2\nmetadata_refusee=oui\nclone_off_ferme=oui\n--- PASS: TestCloneDeux (14.37s)\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t14.460s",
+   "exemple_rate": "ip_clone_a=172.30.0.2\nip_clone_b=172.30.0.2\nmeme_ip_deux_netns=oui\nmarqueurs_isoles=oui\nsources_vues_hote=1\nmetadata_refusee=oui\nclone_off_ferme=oui\n--- FAIL: TestCloneDeux (14.02s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t14.1s"
   },
   {
    "id": "14.5",
@@ -454,7 +526,12 @@
    "apres": "Deux clones ne tirent plus les mêmes octets du noyau, et ta `.config` exige ce qui le permet : Linux 5.18 ou plus, avec `CONFIG_VMGENID`, `CONFIG_ACPI` et `CONFIG_PCI` (ACPI demande PCI).",
    "preuve": {
     "commandes": "cl() { f2h \"set -a; . /opt/fire2/worker.env; set +a; export PATH=\\$PATH:/usr/local/go/bin; cd '$PWD' && go test -tags jailer_e2e -count=1 -v -run '^$1\\$' ./internal/packages/sandboxmgr\" 2>&1 | grep -E '^(--- |ok |FAIL|panic)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneAlea",
-    "avant": "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`. La commande suppose que ton clone de fire2 a le même chemin sur cette machine (ou que `FIRE2_HOTE=local`) et que `go` est dans `/usr/local/go/bin`. Les lignes de la preuve sortent par `t.Logf`, une ligne par appel, depuis `clone_e2e_test.go` même (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes. Arrête le worker d'essai pendant les tests (`f2h 'systemctl stop fire2-worker'` ; ses VM survivent, `KillMode=process`) et relance-le après (`f2h 'systemctl start fire2-worker'`) : les tests partagent son dossier de sandboxes, et son audit de 30 s détruirait leurs VM.",
+    "avant": [
+     "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`.",
+     "La commande suppose que ton clone de fire2 a le même chemin sur cette machine (ou que `FIRE2_HOTE=local`) et que `go` est dans `/usr/local/go/bin`.",
+     "Les lignes de la preuve sortent par `t.Logf`, une ligne par appel, depuis `clone_e2e_test.go` même (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes.",
+     "Arrête le worker d'essai pendant les tests (`f2h 'systemctl stop fire2-worker'` ; ses VM survivent, `KillMode=process`) et relance-le après (`f2h 'systemctl start fire2-worker'`) : les tests partagent son dossier de sandboxes, et son audit de 30 s détruirait leurs VM."
+    ],
     "attendu": "`urandom_distincts=oui` et, pour chaque clone, le nombre de lignes de réamorçage du CRNG apparues depuis le snapshot (au moins 1), puis `--- PASS: TestCloneAlea`.",
     "controles": [
      {
@@ -506,8 +583,8 @@
    "pourquoi": "Le noyau réamorce son générateur, mais un programme qui a déjà tiré sa graine la garde en mémoire, identique dans les deux clones. Un agent de dev qui lance un serveur avant le snapshot obtient alors les mêmes jetons de session dans deux VM. PRNG désigne le générateur d'aléa d'un programme, à ne pas confondre avec celui du noyau. Firecracker le dit dans sa doc (`random-for-clones.md`, section « User space considerations »).",
    "pas": [
     "Écris `TestCloneProcessusAlea` d'abord. Dans l'origine, avant le snapshot, lance un petit processus python3 (image `dev`, étape 9) qui initialise son PRNG à son démarrage et tire un nombre à chaque ligne reçue sur un tube nommé.",
-    "Clone deux fois, envoie la même ligne aux deux clones et affiche si les deux nombres sont identiques ou distincts.",
-    "Refais la mesure avec un second processus python3 qui lit `/dev/urandom` à chaque tirage au lieu d'initialiser un PRNG, et compare les deux résultats.",
+    "Clone deux fois, envoie la même ligne aux deux clones et imprime `prng_processus=identique` ou `prng_processus=distinct` selon que les deux nombres sont égaux ou non.",
+    "Refais la mesure avec un second processus python3 qui lit `/dev/urandom` à chaque tirage au lieu d'initialiser un PRNG, et imprime `urandom_processus=distinct` ou `identique` de la même façon.",
     "Écris dans `docs/clones.md` ce que fire2 promet sur l'aléa d'un clone, d'après tes mesures : ce qui est neuf, ce qui ne l'est pas, et ce qu'un agent de dev doit faire après un clone."
    ],
    "ou": [
@@ -528,7 +605,12 @@
    "apres": "La limite de l'aléa d'un clone est mesurée et écrite : le noyau est neuf, les graines déjà tirées ne le sont pas.",
    "preuve": {
     "commandes": "cl() { f2h \"set -a; . /opt/fire2/worker.env; set +a; export PATH=\\$PATH:/usr/local/go/bin; cd '$PWD' && go test -tags jailer_e2e -count=1 -v -run '^$1\\$' ./internal/packages/sandboxmgr\" 2>&1 | grep -E '^(--- |ok |FAIL|panic)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneProcessusAlea",
-    "avant": "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`. La commande suppose que ton clone de fire2 a le même chemin sur cette machine (ou que `FIRE2_HOTE=local`) et que `go` est dans `/usr/local/go/bin`. Les lignes de la preuve sortent par `t.Logf`, une ligne par appel, depuis `clone_e2e_test.go` même (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes. Arrête le worker d'essai pendant les tests (`f2h 'systemctl stop fire2-worker'` ; ses VM survivent, `KillMode=process`) et relance-le après (`f2h 'systemctl start fire2-worker'`) : les tests partagent son dossier de sandboxes, et son audit de 30 s détruirait leurs VM.",
+    "avant": [
+     "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`.",
+     "La commande suppose que ton clone de fire2 a le même chemin sur cette machine (ou que `FIRE2_HOTE=local`) et que `go` est dans `/usr/local/go/bin`.",
+     "Les lignes de la preuve sortent par `t.Logf`, une ligne par appel, depuis `clone_e2e_test.go` même (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes.",
+     "Arrête le worker d'essai pendant les tests (`f2h 'systemctl stop fire2-worker'` ; ses VM survivent, `KillMode=process`) et relance-le après (`f2h 'systemctl start fire2-worker'`) : les tests partagent son dossier de sandboxes, et son audit de 30 s détruirait leurs VM."
+    ],
     "attendu": "Pour le processus lancé avant le snapshot, `prng_processus=identique` ou `distinct`, et `urandom_processus=distinct` pour celui qui lit `/dev/urandom` à chaque tirage.",
     "controles": [
      {
@@ -579,7 +661,15 @@
    "pourquoi": "`cmd/agent/init_linux.go:72` lit `/etc/hostname` une seule fois, au démarrage de l'init : un clone, qui ne redémarre pas, garde le nom de l'origine. `defaultHostname` vaut `sandbox` pour toutes les VM (`cmd/agent/init.go:31`). Deux clones qui se déclarent le même nom et le même `machine_id` se confondent dans un journal ou dans un cache indexé par machine. Aucun fichier du dépôt ne parle de `machine-id` (recherche dans `rootfs`, `cmd`, `ansible` et `docs`) ; l'image de base est une Ubuntu extérieure au dépôt, donc non vérifié ici.",
    "pas": [
     "Écris `TestCloneIdentite` d'abord : il lance `tools/clones/sonde.sh` dans l'origine (avant le snapshot) et dans deux clones, et compare les lignes une à une.",
-    "Un clone ne repasse pas par `setupMachine` (`cmd/agent/init_linux.go`) : sa mémoire est restaurée, donc le nom reste celui de l'origine. Il faut un appel nouveau dans l'agent, sur le modèle de l'heure en 13.12 : appel dans `proto/agent/v1/agent.proto` et `make proto`, repli si l'agent répond `Unimplemented` (image ancienne), reconstruction de l'image `dev` (`make image NAME=dev`, 9.3) puis réimport dans le pool (9.6, comme en 13.12), redéploiement du worker, et appel par le worker juste après la restauration d'un clone. Décide d'où vient le nom pour qu'un journal de l'hôte le retrouve (jamais tiré au hasard par l'agent).",
+    {
+     "fais": "Ajoute dans l'agent un appel qui change le nom du clone (et son `machine_id`, voir pas 3), et fais-le appeler par le worker juste après la restauration d'un clone.",
+     "points": [
+      "Raison : un clone ne repasse pas par `setupMachine` (`cmd/agent/init_linux.go`). Sa mémoire est restaurée, donc le nom reste celui de l'origine.",
+      "Modèle : l'heure en 13.12. Déclare l'appel dans `proto/agent/v1/agent.proto`, puis lance `make proto`. Prévois un repli quand l'agent répond `Unimplemented` (image ancienne).",
+      "Déploiement : reconstruis l'image `dev` (`make image NAME=dev`, 9.3), réimporte-la dans le pool (9.6, comme en 13.12), puis redéploie le worker.",
+      "Origine du nom : décide-la pour qu'un journal de l'hôte retrouve le nom. L'agent ne le tire jamais au hasard."
+     ]
+    },
     "Lance la sonde sur l'image : si `machine_id` vaut `absent`, décide si le clone doit le créer ou si l'image doit l'avoir (recette de l'étape 9), et écris ce choix dans `docs/clones.md`. Le clone a son nom et son `machine_id` à lui dès sa première commande.",
     "Note ce qui reste identique sans réglage de ta part (`boot_id`), puis choisis : le documenter, ou masquer le fichier. Écris la raison dans `docs/clones.md`.",
     "Vérifie que le nom et le `machine_id` sont toujours là dans un second `exec`, puis après l'arrêt du processus de l'agent (l'init le relance)."
@@ -612,7 +702,12 @@
    "apres": "Deux clones se distinguent par leur nom et leur machine-id, et la place du `boot_id` est tranchée.",
    "preuve": {
     "commandes": "cl() { f2h \"set -a; . /opt/fire2/worker.env; set +a; export PATH=\\$PATH:/usr/local/go/bin; cd '$PWD' && go test -tags jailer_e2e -count=1 -v -run '^$1\\$' ./internal/packages/sandboxmgr\" 2>&1 | grep -E '^(--- |ok |FAIL|panic)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneIdentite",
-    "avant": "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`. La commande suppose que ton clone de fire2 a le même chemin sur cette machine (ou que `FIRE2_HOTE=local`) et que `go` est dans `/usr/local/go/bin`. Les lignes de la preuve sortent par `t.Logf`, une ligne par appel, depuis `clone_e2e_test.go` même (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes. Arrête le worker d'essai pendant les tests (`f2h 'systemctl stop fire2-worker'` ; ses VM survivent, `KillMode=process`) et relance-le après, avec ton nouveau binaire, (`f2h 'systemctl start fire2-worker'`) : les tests partagent son dossier de sandboxes, et son audit de 30 s détruirait leurs VM.",
+    "avant": [
+     "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`.",
+     "La commande suppose que ton clone de fire2 a le même chemin sur cette machine (ou que `FIRE2_HOTE=local`) et que `go` est dans `/usr/local/go/bin`.",
+     "Les lignes de la preuve sortent par `t.Logf` depuis `clone_e2e_test.go` même, une ligne par appel (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes.",
+     "Arrête le worker d'essai pendant les tests (`f2h 'systemctl stop fire2-worker'` ; ses VM survivent, `KillMode=process`). Relance-le après avec ton nouveau binaire (`f2h 'systemctl start fire2-worker'`) : les tests partagent son dossier de sandboxes, et son audit de 30 s détruirait leurs VM."
+    ],
     "attendu": "Un nom par clone, `hostnames_distincts=oui`, `machine_ids_distincts=oui` et l'observation `boot_id_clones=identique` ou `distinct`.",
     "controles": [
      {
@@ -669,7 +764,14 @@
    "pas": [
     "Écris `TestCloneConnexions` : dans l'origine, avant le snapshot, mets en place quatre choses. Une connexion locale entre deux processus de l'invité (`127.0.0.1`) qui échangent un compteur ; un processus de fond (étape 8) qui écrit un compteur dans un fichier ; un `exec` long laissé ouvert ; une connexion TCP vers `FIRE2_E2E_SORTIE` où tu n'as envoyé que la moitié d'une requête HTTP.",
     "Écris ta prédiction pour chacune des quatre avant de lancer : vivante, coupée ou bloquée.",
-    "Clone et observe pendant 30 secondes. Le test calcule chaque ligne : les deux compteurs avancent-ils (lus avant et après), le clone envoie le reste de la requête (réponse, coupure ou blocage), l'`exec` est-il mort et que reçoit son appelant. Les deux premiers sont attendus vivants par construction : le test imprime `locale_apres_clone=vivante` et `fond_apres_clone=vivant` (sinon le contrôle reste rouge). Il imprime aussi `exec_en_cours_apres=mort|vivant|bloque` et `externe_apres_clone=vivante|coupee|bloquee` (une de ces valeurs, selon ce qu'il observe).",
+    {
+     "fais": "Clone, observe pendant 30 secondes, et fais imprimer au test une ligne par chose ouverte.",
+     "points": [
+      "Compteurs : le test les lit avant et après. Ils avancent par construction, donc il imprime `locale_apres_clone=vivante` et `fond_apres_clone=vivant` (sinon le contrôle reste rouge).",
+      "`exec` en cours : le test dit si l'`exec` est mort, vivant ou bloqué, et ce que reçoit son appelant. Il imprime `exec_en_cours_apres=mort|vivant|bloque`.",
+      "Connexion externe : le clone envoie le reste de la requête (réponse, coupure ou blocage). Le test imprime `externe_apres_clone=vivante|coupee|bloquee`, une seule de ces valeurs."
+     ]
+    },
     "Ouvre une connexion neuve vers Internet depuis le clone, imprime `nouvelle_connexion_externe=ok` si elle passe, pour prouver qu'une connexion coupée n'a pas abîmé le réseau du clone.",
     "Écris dans `docs/clones.md` ce que fire2 promet à un agent de dev : ce qui survit à un clone et ce qu'il doit rouvrir."
    ],
@@ -706,7 +808,13 @@
    "apres": "Tu sais ce qui survit à un clone et ce qu'un agent de dev doit rouvrir, mesuré et écrit.",
    "preuve": {
     "commandes": "cl() { f2h \"set -a; . /opt/fire2/worker.env; set +a; export PATH=\\$PATH:/usr/local/go/bin; cd '$PWD' && go test -tags jailer_e2e -count=1 -v -run '^$1\\$' ./internal/packages/sandboxmgr\" 2>&1 | grep -E '^(--- |ok |FAIL|panic)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneConnexions",
-    "avant": "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`. La commande suppose que ton clone de fire2 a le même chemin sur cette machine (ou que `FIRE2_HOTE=local`) et que `go` est dans `/usr/local/go/bin`. Les lignes de la preuve sortent par `t.Logf`, une ligne par appel, depuis `clone_e2e_test.go` même (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes. Les clones sortent sur Internet (étape 7) vers `FIRE2_E2E_SORTIE`, une adresse et un port publics lus par le test (`1.1.1.1:80` par défaut) ; change-la si la machine d'essai n'y arrive pas. Arrête le worker d'essai pendant les tests (`f2h 'systemctl stop fire2-worker'` ; ses VM survivent, `KillMode=process`) et relance-le après (`f2h 'systemctl start fire2-worker'`) : les tests partagent son dossier de sandboxes, et son audit de 30 s détruirait leurs VM.",
+    "avant": [
+     "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`.",
+     "La commande suppose que ton clone de fire2 a le même chemin sur cette machine (ou que `FIRE2_HOTE=local`) et que `go` est dans `/usr/local/go/bin`.",
+     "Les lignes de la preuve sortent par `t.Logf` depuis `clone_e2e_test.go` même, une ligne par appel (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes.",
+     "Les clones sortent sur Internet (étape 7) vers `FIRE2_E2E_SORTIE`, une adresse et un port publics lus par le test (`1.1.1.1:80` par défaut). Change-la si la machine d'essai n'y arrive pas.",
+     "Arrête le worker d'essai pendant les tests (`f2h 'systemctl stop fire2-worker'` ; ses VM survivent, `KillMode=process`). Relance-le après (`f2h 'systemctl start fire2-worker'`) : les tests partagent son dossier de sandboxes, et son audit de 30 s détruirait leurs VM."
+    ],
     "attendu": "Quatre observations (connexion locale, processus de fond, `exec` en cours, connexion externe) et la preuve qu'une connexion neuve passe.",
     "controles": [
      {
@@ -795,7 +903,12 @@
    "apres": "Un snapshot qui contient un secret connu ne devient pas la source d'un clone.",
    "preuve": {
     "commandes": "cl() { f2h \"set -a; . /opt/fire2/worker.env; set +a; export PATH=\\$PATH:/usr/local/go/bin; cd '$PWD' && go test -tags jailer_e2e -count=1 -v -run '^$1\\$' ./internal/packages/sandboxmgr\" 2>&1 | grep -E '^(--- |ok |FAIL|panic)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneSecrets",
-    "avant": "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`. La commande suppose que ton clone de fire2 a le même chemin sur cette machine (ou que `FIRE2_HOTE=local`) et que `go` est dans `/usr/local/go/bin`. Les lignes de la preuve sortent par `t.Logf`, une ligne par appel, depuis `clone_e2e_test.go` même (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes. Arrête le worker d'essai pendant les tests (`f2h 'systemctl stop fire2-worker'` ; ses VM survivent, `KillMode=process`) et relance-le après (`f2h 'systemctl start fire2-worker'`) : les tests partagent son dossier de sandboxes, et son audit de 30 s détruirait leurs VM.",
+    "avant": [
+     "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`.",
+     "La commande suppose que ton clone de fire2 a le même chemin sur cette machine (ou que `FIRE2_HOTE=local`) et que `go` est dans `/usr/local/go/bin`.",
+     "Les lignes de la preuve sortent par `t.Logf` depuis `clone_e2e_test.go` même, une ligne par appel (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes.",
+     "Arrête le worker d'essai pendant les tests (`f2h 'systemctl stop fire2-worker'` ; ses VM survivent, `KillMode=process`). Relance-le après (`f2h 'systemctl start fire2-worker'`) : les tests partagent son dossier de sandboxes, et son audit de 30 s détruirait leurs VM."
+    ],
     "attendu": "Un refus pour le snapshot sale avec au moins une occurrence comptée en mémoire et sur le disque, une acceptation pour le snapshot propre, et aucune valeur de canari dans la sortie.",
     "controles": [
      {
@@ -890,7 +1003,13 @@
    "apres": "Vingt clones naissent et meurent sans laisser un processus, un volume, un netns ni un cgroup.",
    "preuve": {
     "commandes": "cl() { f2h \"set -a; . /opt/fire2/worker.env; set +a; export PATH=\\$PATH:/usr/local/go/bin; cd '$PWD' && go test -tags jailer_e2e -count=1 -v -run '^$1\\$' ./internal/packages/sandboxmgr\" 2>&1 | grep -E '^(--- |ok |FAIL|panic)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\nf2 inv avant\ncl TestCloneRafale\nf2 inv apres",
-    "avant": "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`. La commande suppose que ton clone de fire2 a le même chemin sur cette machine (ou que `FIRE2_HOTE=local`) et que `go` est dans `/usr/local/go/bin`. Les lignes de la preuve sortent par `t.Logf`, une ligne par appel, depuis `clone_e2e_test.go` même (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes. Vingt VM de 256 Mio demandent au moins 5 Gio (plus la marge de chaque cgroup) : si ta machine n'a pas cette marge, baisse `mem_size_mib` de l'origine du snapshot (les clones gardent sa taille), ou `FIRE2_E2E_CLONES`. Arrête le worker d'essai pendant les tests (`f2h 'systemctl stop fire2-worker'` ; ses VM survivent, `KillMode=process`) et relance-le après (`f2h 'systemctl start fire2-worker'`) : les tests partagent son dossier de sandboxes, et son audit de 30 s détruirait leurs VM. `f2 inv` ne compte alors que les VM du test.",
+    "avant": [
+     "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`.",
+     "La commande suppose que ton clone de fire2 a le même chemin sur cette machine (ou que `FIRE2_HOTE=local`) et que `go` est dans `/usr/local/go/bin`.",
+     "Les lignes de la preuve sortent par `t.Logf` depuis `clone_e2e_test.go` même, une ligne par appel (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes.",
+     "Vingt VM de 256 Mio demandent au moins 5 Gio, plus la marge de chaque cgroup. Si ta machine n'a pas cette marge, baisse `mem_size_mib` de l'origine du snapshot (les clones gardent sa taille), ou `FIRE2_E2E_CLONES`.",
+     "Arrête le worker d'essai pendant les tests (`f2h 'systemctl stop fire2-worker'` ; ses VM survivent, `KillMode=process`). Relance-le après (`f2h 'systemctl start fire2-worker'`) : les tests partagent son dossier de sandboxes, et son audit de 30 s détruirait leurs VM. `f2 inv` ne compte alors que les VM du test."
+    ],
     "attendu": "Au moins dix clones vivants (vingt par défaut) avec autant d'uid distincts, aucune fuite après chaque rafale, puis `residu=0` : l'hôte est revenu à son état d'avant.",
     "controles": [
      {
@@ -944,7 +1063,7 @@
    "minutes": 90,
    "piece": "f.mesure",
    "but": "`go run ./cmd/fire2-bench -clone -n 10`, lancé sur la machine du worker, imprime `create_ms` (démarrage à froid) et `clone_ms` (médiane, p95, n) et écrit les deux séries brutes dans `docs/mesures/`. Le tableau est commité avec la date, le commit, le CPU et la version de Firecracker.",
-   "pourquoi": "Le dépôt ne donne qu'un ordre de grandeur : environ 0,45 s entre le démarrage de Firecracker et la première commande, agent en init (`README.md:184`), sans la création du volume, du jail ni du netns. Un snapshot ne gagne pas forcément : une étude de 2021 sur des fonctions serverless (REAP, autre charge que la tienne) mesure 95 % de temps en plus pour une fonction restaurée que pour une fonction déjà en mémoire, à cause des défauts de page. Sans mesure, tu ne sais pas ce que le clone te donne.",
+   "pourquoi": "Le dépôt ne donne qu'un ordre de grandeur : environ 0,45 s entre le démarrage de Firecracker et la première commande, agent en init (`README.md:184`), sans créer le volume, le jail ni le netns. Un snapshot ne gagne pas forcément : une étude de 2021 sur des fonctions serverless (REAP, autre charge que la tienne) mesure 95 % de temps en plus pour une fonction restaurée que pour une fonction en mémoire, à cause des défauts de page. Sans mesure, tu ne sais pas ce que le clone apporte.",
    "pas": [
     "Prédis d'abord le p50 du clone et le p50 du démarrage à froid, mesurés de la demande jusqu'au premier `exec` réussi, sur ta machine. Écris les deux nombres dans `docs/mesures/clones.md` avant de lancer.",
     "Dans `cmd/fire2-bench`, ajoute `-clone`. Ce mode n'utilise pas l'API (le clone n'y arrive qu'à l'étape 15) et ne lit pas `API_HOST` (le refus d'un `API_HOST` vide ou égal à la production, posé en 2.1, ne s'applique que hors `-clone`, et son test doit rester vert) : il construit le gestionnaire de sandboxes comme `cmd/firecracker-smoke/main.go` et appelle les mêmes fonctions que les tests de cette étape. Écris dans `docs/mesures/clones.md` lesquelles.",
@@ -1069,7 +1188,13 @@
    "apres": "Deux clones vivants se distinguent par l'heure, l'aléa, l'uid, le nom et la source, et ne laissent rien.",
    "preuve": {
     "commandes": "cl() { f2h \"set -a; . /opt/fire2/worker.env; set +a; export PATH=\\$PATH:/usr/local/go/bin; cd '$PWD' && go test -tags jailer_e2e -count=1 -v -run '^$1\\$' ./internal/packages/sandboxmgr\" 2>&1 | grep -E '^(--- |ok |FAIL|panic)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\nf2 inv avant\ncl TestCloneDemo\necho \"== mesures commitées\"\nf2h \"cd '$PWD' && git ls-files 'docs/mesures/*-clone.json' | tail -1 | xargs jq -r '\\\"clone_p50_commite=\\\\(.clone_ms.p50)\\\"'\"\nf2 clean\nf2 inv apres",
-    "avant": "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`. La commande suppose que ton clone de fire2 a le même chemin sur cette machine (ou que `FIRE2_HOTE=local`) et que `go` est dans `/usr/local/go/bin` et que `jq` est installé sur cette machine. Les lignes de la preuve sortent par `t.Logf`, une ligne par appel, depuis `clone_e2e_test.go` même (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes. Le JSON de 14.11 doit être commité sur la machine KVM (`git ls-files` ne voit que les fichiers suivis). Arrête le worker d'essai pendant les tests (`f2h 'systemctl stop fire2-worker'` ; ses VM survivent, `KillMode=process`) et relance-le après (`f2h 'systemctl start fire2-worker'`) : les tests partagent son dossier de sandboxes, et son audit de 30 s détruirait leurs VM. `f2 inv` ne compte alors que les VM du test.",
+    "avant": [
+     "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`.",
+     "La commande suppose que ton clone de fire2 a le même chemin sur cette machine (ou que `FIRE2_HOTE=local`), que `go` est dans `/usr/local/go/bin` et que `jq` est installé.",
+     "Les lignes de la preuve sortent par `t.Logf` depuis `clone_e2e_test.go` même, une ligne par appel (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes.",
+     "Le JSON de 14.11 doit être commité sur la machine KVM (`git ls-files` ne voit que les fichiers suivis).",
+     "Arrête le worker d'essai pendant les tests (`f2h 'systemctl stop fire2-worker'` ; ses VM survivent, `KillMode=process`). Relance-le après (`f2h 'systemctl start fire2-worker'`) : les tests partagent son dossier de sandboxes, et son audit de 30 s détruirait leurs VM. `f2 inv` ne compte alors que les VM du test."
+    ],
     "attendu": "Les cinq lignes de la démo, `--- PASS: TestCloneDemo`, la médiane commitée du clone, puis `residu=0`.",
     "controles": [
      {

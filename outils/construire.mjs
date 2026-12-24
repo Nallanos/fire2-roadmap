@@ -144,9 +144,29 @@ export function controler(D) {
     const syntaxe = spawnSync('bash', ['-n'], { input: `{ echo x\n${p.commandes.trim()}\n} 2>&1 | tee /dev/null`, encoding: 'utf8' });
     if (syntaxe.status) faute(t.id, `commande refusée par bash : ${syntaxe.stderr.trim().slice(0, 160)}`);
     for (const m of JSON.stringify(t).matchAll(/tâches? (\d{1,2}\.\d{1,2})(?![\d.])/g)) if (!vus.has(m[1])) faute(t.id, `renvoi vers la tâche ${m[1]}, qui n'existe pas`);
-    if (t.seul) for (const x of [...t.pas, ...t.indices]) if (/\b(PUT|PATCH|POST)\s+[`/]|curl\s|```/.test(x)) faute(t.id, `indice trop proche de la solution : ${x.slice(0, 80)}`);
+    lisible(t, faute);
+    if (t.seul) for (const x of [...t.pas.flatMap(textes), ...t.indices]) if (/\b(PUT|PATCH|POST)\s+[`/]|curl\s|```/.test(x)) faute(t.id, `indice trop proche de la solution : ${x.slice(0, 80)}`);
   }
   return fautes;
+}
+/* Un pas est une phrase d'action, ou une action (`fais`) suivie de ses précisions (`points`). Au-delà de ces longueurs, personne ne le lit un soir de semaine. */
+const textes = x => (typeof x === 'string' ? [x] : [x.fais, ...x.points]);
+const mots = s => s.split(/\s+/).length;
+const MOTS = { pas: 70, fais: 45, point: 50, tache: 650, but: 70, pourquoi: 90, attendu: 60, aide: 45, avant: 60 };
+function lisible(t, faute) {
+  for (const [i, x] of t.pas.entries()) {
+    const ou = `pas ${i + 1}`;
+    if (typeof x === 'string') { if (mots(x) > MOTS.pas) faute(t.id, `${ou} : ${mots(x)} mots d'un bloc, à découper en « fais » et « points »`); continue; }
+    if (!x.fais || !Array.isArray(x.points) || !x.points.length || Object.keys(x).length !== 2) { faute(t.id, `${ou} : il faut « fais » et « points », rien d'autre`); continue; }
+    if (mots(x.fais) > MOTS.fais) faute(t.id, `${ou} : « fais » a ${mots(x.fais)} mots, ${MOTS.fais} au plus`);
+    for (const [j, y] of x.points.entries()) if (mots(y) > MOTS.point) faute(t.id, `${ou}, point ${j + 1} : ${mots(y)} mots, ${MOTS.point} au plus`);
+  }
+  const court = (nom, s) => { if (s && mots(s) > MOTS[nom]) faute(t.id, `${nom} : ${mots(s)} mots, ${MOTS[nom]} au plus`); };
+  court('but', t.but); court('pourquoi', t.pourquoi); court('attendu', t.preuve?.attendu);
+  for (const c of t.preuve?.controles || []) court('aide', c.aide);
+  for (const x of [t.preuve?.avant || []].flat()) court('avant', x);
+  const total = t.pas.flatMap(textes).reduce((n, x) => n + mots(x), 0);
+  if (total > MOTS.tache) faute(t.id, `${total} mots de pas, ${MOTS.tache} au plus`);
 }
 const groupes = s => new RegExp(`${s}|`).exec('').length - 1;
 
@@ -234,11 +254,11 @@ function tacheMarkdown(D, t, w) {
   if (t.seul) w('> Tu codes cette tâche toi-même. Ni les étapes ni les indices ne donnent la solution.', '');
   if (t.demo) w(`**La démo.** ${t.demo}`, '');
   if (t.prediction) w(`**Avant de commencer, parie.** ${t.prediction}`, '');
-  w('### Le travail', '', ...t.pas.map((x, i) => `${i + 1}. ${x}`), '');
+  w('### Le travail', '', ...t.pas.flatMap((x, i) => (typeof x === 'string' ? [`${i + 1}. ${x}`] : [`${i + 1}. ${x.fais}`, ...x.points.map(y => `   - ${y}`)])), '');
   if (t.ou?.length) w('### Où regarder', '', ...t.ou.map(o => `- [\`${o.nom}\`](${o.url})${o.note ? ` : ${o.note}` : ''}`), '');
   if (t.notions?.length) w(`Notions : ${t.notions.map(n => D.notions[n].titre).join(', ')}.`, '');
   w('### La preuve', '', '```bash', t.preuve.commandes.trim(), '```', '', t.preuve.attendu, '');
-  if (t.preuve.avant) w(t.preuve.avant, '');
+  if (t.preuve.avant) w(...(Array.isArray(t.preuve.avant) ? t.preuve.avant.map(x => `- ${x}`) : [t.preuve.avant]), '');
   w(...t.preuve.controles.map(c => `- [ ] ${c.libelle}`), '');
   w('<details><summary>Trois indices</summary>', '', ...t.indices.map((x, i) => `${i + 1}. ${x}`), '', '</details>', '');
   w('<details><summary>Pour vérifier que c’est compris</summary>', '', t.question.q, '', ...t.question.points.map(x => `- ${x}`), '', '</details>', '');

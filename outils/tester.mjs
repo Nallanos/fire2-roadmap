@@ -312,6 +312,26 @@ for (const [largeur, hauteur] of [[320, 640], [390, 844], [768, 1024], [1280, 72
   }, { viewport: { width: largeur, height: hauteur } });
 }
 
+await essai('toutes les fiches, sur un téléphone : lisibles, sans rien qui déborde', async page => {
+  const textes = x => (typeof x === 'string' ? [x] : [x.fais, ...x.points]);
+  await page.click('nav [data-vue=plan]');
+  for (const t of taches) {
+    await prendre(page, t.id);
+    const vu = await page.evaluate(() => {
+      const fiche = document.querySelector('.fiche'), large = fiche.closest('#panneau, #vue') || document.body;
+      return {
+        lignes: fiche.querySelectorAll('.pas li').length,
+        texte: fiche.textContent,
+        trop: Math.max(document.documentElement.scrollWidth - innerWidth, large.scrollWidth - large.clientWidth),
+      };
+    });
+    egal(vu.lignes, t.pas.flatMap(textes).length, `${t.id}, lignes de pas affichées`);
+    vrai(!/undefined|\[object|\*\*|NaN/.test(vu.texte.replace(/NaN|undefined/g, m => (JSON.stringify(t).includes(m) ? '' : m)).replace(/\*\*/g, m => (JSON.stringify(t).includes(m) ? '' : m))), `${t.id}, texte mal rendu`);
+    vrai(vu.trop <= 0, `${t.id} : ${vu.trop} px de trop`);
+  }
+  return `${taches.length} fiches`;
+}, { viewport: { width: 390, height: 844 } });
+
 await essai('navigateur en retard : le cadrage du schéma reste valable', async page => {
   await prendre(page, t1.id);
   await page.click('nav [data-vue=machine]');
