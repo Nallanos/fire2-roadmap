@@ -1,0 +1,1807 @@
+{
+  "id": "17",
+  "titre": "La v1.0, mesurée et montrée",
+  "court": "v1.0",
+  "scene": "requete",
+  "pourquoi": "Au commit lu, fire2 ne publie aucun chiffre avec sa machine : le seul chiffre de démarrage du README est `~0.45 s` (`README.md:184`), pris sur une machine sans XSAVE. Ses erreurs sont du texte brut (54 appels à `http.Error` dans `internal/packages/orchestrator`) et une demande de création dont la réponse s'est perdue ne se rejoue pas sans risque d'en faire deux : changer cela après la v1.0 casserait les clients. Le dépôt n'a pas non plus de test KVM (la virtualisation du noyau Linux) lancé sans toi. Cette étape ferme ce qui reste avant de dire v1.0 : des chiffres qu'un inconnu rejoue, des erreurs et une création sur lesquelles un client peut compter, un état honnête de ce que fire2 ne fait pas, et un article.",
+  "capacite": "fire2 publie un banc de mesure que n'importe qui relance (création, pause, reprise, clone, exec à chaud, rafale, cycles, une heure à pleine capacité, débit sortant), lance chaque semaine ses tests KVM et la recette d'un agent de dev, répond à ses erreurs en JSON qui disent si on peut réessayer (routes d'origine), accepte qu'on rejoue une demande de création sans créer deux sandboxes, dit ce qu'il ne fait pas, et sa v1.0 est une release avec un article.",
+  "arret": "Après la tâche 17.12, tu as un banc publié et rejouable, des chiffres de charge et d'une heure pleine, des erreurs JSON, une création rejouable et des tests KVM chaque semaine, sans la page de ce que fire2 n'est pas (17.13) ni la release v1.0 (17.14). Les tâches 17.5 à 17.7 et 17.9 (montée de Firecracker chronométrée, semaine d'usage, erreurs JSON de toutes les routes) sont en option.",
+  "taches": [
+    {
+      "id": "17.1",
+      "titre": "Compléter le JSON du banc et la cible bench",
+      "minutes": 60,
+      "piece": "f.mesure",
+      "deps": [
+        "etape:15",
+        "etape:16"
+      ],
+      "notions": [
+        "xsave",
+        "rtt"
+      ],
+      "but": "Le JSON de `fire2-bench` dit en plus si le processeur du worker a `xsave`, le noyau de l'hôte, la version de Firecracker, quel noyau tourne dans la sandbox et quel aller-retour réseau sépare le client de l'API, et `make bench` le lance d'une commande qui refuse l'absence d'API_HOST et l'adresse de production.",
+      "pourquoi": "Les chiffres de démarrage du dépôt viennent d'une machine sans XSAVE, avec un script de test (`docs/ARCHITECTURE.md:90`). Le banc de 2.1 écrit `machine`, `commit`, `date` et `dirty`, mais ni le noyau invité, ni le RTT, ni `xsave` ; le noyau de l'hôte et la version de Firecracker ne sont que dans le JSON `-clone` de 14.11. Sur la machine partagée, l'écart du jailer actif moins le jailer coupé va de +24 à +160 ms selon les séries (`internal/packages/sandboxmgr/CLAUDE.md:66`) : sans la machine à côté, deux chiffres ne se comparent pas.",
+      "pas": [
+        {
+          "fais": "Dans `cmd/fire2-bench`, ajoute au JSON du mode normal les clés `cpu_model`, `xsave`, `noyau_hote`, `firecracker_version`, `noyau_invite` et `rtt_api_ms`.",
+          "points": [
+            "Existant : en mode normal, 2.1 n'écrit que `date`, `commit`, `dirty`, `echecs`, `premier_exec_503`, `machine`, `go` et les séries. Relis les clés déjà écrites par 2.1 et 14.11 dans `docs/mesures/*.json`.",
+            "Le processeur, le noyau de l'hôte et la version de Firecracker ne sont aujourd'hui que dans le JSON `-clone` de 14.11.",
+            "`cpu_model` et `xsave` : lus dans le fichier donné à `-cpuinfo`. `noyau_hote` : `uname -r` de `FIRE2_HOTE`.",
+            "`cpu_model` garde le même nom dans le mode normal et dans `-clone`."
+          ]
+        },
+        {
+          "fais": "Écris d'abord `TestMachineDepuisCpuinfo` et `TestBancRefuseSansCpuinfo` dans `cmd/fire2-bench`. Les deux sont rouges tant que la fonction et le drapeau n'existent pas.",
+          "points": [
+            "`TestMachineDepuisCpuinfo` : une fonction pure lit le texte de `/proc/cpuinfo` et rend `cpu_model` et `xsave`. Deux textes d'essai, un par cas, et un texte vide qui rend une erreur.",
+            "`xsave` est vrai si `xsave` est un mot entier de la ligne `flags` : `xsaveopt` ne compte pas.",
+            "`TestBancRefuseSansCpuinfo` : le banc lancé sans `-cpuinfo` rend `refus: cpuinfo`, sans qu'un faux serveur `httptest` reçoive une requête."
+          ]
+        },
+        {
+          "fais": "Ajoute les drapeaux `-cpuinfo <fichier>`, `-noyau-hote <texte>`, `-firecracker <version>` et `-out <dossier>` (défaut `docs/mesures`), puis mesure `noyau_invite` et `rtt_api_ms`.",
+          "points": [
+            "Le processeur à décrire est celui du worker, pas celui du client.",
+            "Refus : sans `-cpuinfo`, `-noyau-hote` ou `-firecracker`, le banc s'arrête avant la première création, avec `refus: cpuinfo`, `refus: noyau_hote` ou `refus: firecracker_version`.",
+            "`noyau_hote` et `firecracker_version` : écrits tels que le banc les reçoit.",
+            "`noyau_invite` : `uname -r` exécuté dans la première sandbox.",
+            "`rtt_api_ms` : médiane de 20 `GET /health`, sans jeton."
+          ]
+        },
+        {
+          "fais": "Ajoute au `Makefile` la cible `bench`, sur le modèle de `test` (ligne 9) : elle dépend de `bench-garde` puis de `sandbox-token`, dans cet ordre, et lance le banc avec les valeurs de l'hôte.",
+          "points": [
+            "Variables : `BENCH_N` (15), `BENCH_DIR` (`docs/mesures`) et `FIRE2_HOTE` (`local` ou un nom ssh, comme pour `f2h`). `sandbox-token` dépend de `sandbox-check-host` (tâche 1.3).",
+            "`bench-garde` refuse l'hôte de production : `PROD_API_HOST` pris dans l'environnement, sinon dans `.env`, comme `f2.sh`. La preuve passe ces valeurs sur la ligne de commande de `make`, car une variable de `.env` écrase celle de l'environnement ; le refus s'écrit `refus: production`.",
+            "La recette copie `/proc/cpuinfo` de `FIRE2_HOTE` dans un fichier temporaire et lit `uname -r` sur `FIRE2_HOTE`.",
+            "Version de Firecracker : celle du binaire qui tourne, sans le `v` (`/usr/local/bin/firecracker --version` sur `FIRE2_HOTE`, comme en 4.4). Pas la valeur épinglée de `ansible/roles/fire2_worker/defaults/main.yml` : après l'étape 11, une machine installée peut tourner sur une version plus ancienne que le dépôt, tant que `fire2 install` n'a pas été rejoué.",
+            "Commande lancée : `go run ./cmd/fire2-bench -n $(BENCH_N) -out $(BENCH_DIR) -cpuinfo <fichier> -noyau-hote <noyau> -firecracker <version>`, avec `API_HOST` et `FIRE2_TOKEN=$$(cat $(SANDBOX_TOKEN_FILE))`."
+          ]
+        }
+      ],
+      "ou": [
+        {
+          "nom": "docs/ARCHITECTURE.md:90",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L90",
+          "note": "pourquoi ta machine de développement n'a pas XSAVE et ce que le script de lancement de test change"
+        },
+        {
+          "nom": "internal/packages/sandboxmgr/CLAUDE.md:66",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/CLAUDE.md#L66",
+          "note": "l'écart entre séries du jailer sur la machine partagée"
+        },
+        {
+          "nom": "test/divergence/bench_test.go:22",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/test/divergence/bench_test.go#L22",
+          "note": "le banc existant, avec de faux VM : un modèle de test de banc"
+        },
+        {
+          "nom": "internal/app/app.go:43",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/app.go#L43",
+          "note": "la route /health utilisée pour mesurer le RTT"
+        },
+        {
+          "nom": "Makefile:9",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/Makefile#L9",
+          "note": "la cible test, modèle de cible"
+        }
+      ],
+      "prediction": "Sur ta machine d'essai, `xsave` vaut-il true ou false, et quelle valeur attends-tu pour `rtt_api_ms` quand l'API tourne sur la même machine que le client ? Écris-les avant de lancer.",
+      "apres": "Chaque JSON de `docs/mesures` porte sa machine, son commit, son noyau invité et son RTT, et `make bench` le produit d'une commande qui refuse la production et l'absence d'API_HOST.",
+      "preuve": {
+        "commandes": "echo \"== les deux tests (sans VM)\"\ngo test -count=1 -v -run '^(TestMachineDepuisCpuinfo|TestBancRefuseSansCpuinfo)$' ./cmd/fire2-bench 2>&1 | grep -E '^(--- |FAIL)'\necho \"== make refuse sans API_HOST ni production\"\nR=$(make bench API_HOST= 2>&1); C=$?; echo refus_make_sans_api_host=$([ $C -ne 0 ] && grep -q 'API_HOST' <<<\"$R\" && echo oui || echo non)\nR=$(make bench PROD_API_HOST=prod.invalid:8081 API_HOST=prod.invalid:8081 2>&1); C=$?; echo refus_make_prod=$([ $C -ne 0 ] && grep -q 'refus: production' <<<\"$R\" && echo oui || echo non)\necho \"== make bench, 3 essais\"\nD=$(mktemp -d)\nmake bench BENCH_N=3 BENCH_DIR=\"$D\" API_HOST=\"$API_HOST\" FIRE2_HOTE=\"${FIRE2_HOTE:-local}\" 2>&1 | tail -5\nJ=$(ls -t \"$D\"/*.json | head -1)\necho \"fichier=$(basename \"$J\")\"\njq -r '\"cpu_model=\\(.cpu_model) xsave=\\(.xsave)\"' \"$J\"\njq -r '\"commit=\\(.commit[0:7]) date=\\(.date) noyau_invite=\\(.noyau_invite) rtt_api_ms=\\(.rtt_api_ms) noyau_hote=\\(.noyau_hote) firecracker_version=\\(.firecracker_version)\"' \"$J\"\necho \"champs_vides=$(jq '[.. | nulls] | length' \"$J\")\"",
+        "avant": "API_HOST pointe sur ton orchestrateur d'essai (jamais la production), FIRE2_HOTE est réglé (`local` ou un nom ssh), `make sandbox-token` a déjà donné un jeton et `jq` est installé.",
+        "attendu": "Les deux tests passent, `make` refuse sans API_HOST et avec l'adresse de production, et le JSON du run dit le processeur et `xsave`, le commit, la date, le noyau invité, un RTT, le noyau de l'hôte et la version de Firecracker, sans aucun champ vide.",
+        "controles": [
+          {
+            "libelle": "le banc refuse de tourner sans le processeur du worker, et lit `xsave` correctement",
+            "compte": "^--- PASS: (TestMachineDepuisCpuinfo|TestBancRefuseSansCpuinfo)\\b",
+            "min": 2,
+            "aide": "Un des deux tests manque ou échoue : le banc crée encore des sandboxes sans `-cpuinfo`, ou `xsaveopt` est pris pour `xsave`."
+          },
+          {
+            "libelle": "`make bench` refuse sans API_HOST et refuse l'adresse de production",
+            "compte": "^refus_make_(sans_api_host|prod)=oui$",
+            "min": 2,
+            "aide": "`bench-garde` n'est pas listée avant `sandbox-token`, ou elle ne lit pas `PROD_API_HOST`."
+          },
+          {
+            "libelle": "le processeur et `xsave` sont dans le JSON",
+            "motif": "^cpu_model=(?!null\\b)\\S.* xsave=(true|false)$",
+            "aide": "`cpu_model` ou `xsave` vaut `null` : le fichier `-cpuinfo` est vide ou la fonction ne lit pas la ligne `flags`."
+          },
+          {
+            "libelle": "commit, date, noyau invité, RTT, noyau de l'hôte et version de Firecracker sont dans le JSON",
+            "motif": "^commit=[0-9a-f]{7} date=\\d{4}-\\d{2}-\\d{2}T\\S+ noyau_invite=\\d+\\.\\d+\\S* rtt_api_ms=[\\d.]+ noyau_hote=\\d+\\.\\d+\\S* firecracker_version=\\d+\\.\\d+\\.\\d+$",
+            "aide": "Le banc n'a pas exécuté `uname -r` dans la sandbox, le RTT n'est pas mesuré, ou `-noyau-hote` et `-firecracker` ne sont pas transmis par la cible `make bench`."
+          },
+          {
+            "libelle": "aucun champ vide dans le JSON",
+            "motif": "^champs_vides=0$",
+            "aide": "Au moins une valeur vaut `null` : cherche laquelle avec `jq 'paths(. == null)'`."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi le banc refuse-t-il de tourner sans le processeur du worker, au lieu de laisser le champ vide ?",
+        "points": [
+          "Un JSON sans processeur ni `xsave` se compare à n'importe quoi : XSAVE, hyperviseur et noyau hôte changent les durées.",
+          "Un champ vide passe à la relecture ; un refus oblige à le remplir.",
+          "Le processeur utile est celui du worker, pas celui de la machine qui lance le banc : le fichier `-cpuinfo` vient de `FIRE2_HOTE`."
+        ]
+      },
+      "indices": [
+        "Regarde `docs/ARCHITECTURE.md:90` : il dit pourquoi ta machine de développement est un cas à part, et `internal/packages/sandboxmgr/CLAUDE.md:66` ce que cela donne en écart entre séries.",
+        "Le drapeau `xsave` de `/proc/cpuinfo` dit si le processeur sait sauvegarder l'état des registres étendus : Firecracker refuse de démarrer sans lui, sauf contournement de test. Dans la ligne `flags`, `xsaveopt` est un autre drapeau.",
+        "Quelqu'un relit ton JSON dans un an : de quoi a-t-il besoin pour savoir si son propre chiffre est comparable, et que perdrait-il si une valeur valait `null` ?"
+      ],
+      "exemple_sortie": "== les deux tests (sans VM)\n--- PASS: TestMachineDepuisCpuinfo (0.00s)\n--- PASS: TestBancRefuseSansCpuinfo (0.00s)\n== make refuse sans API_HOST ni production\nrefus_make_sans_api_host=oui\nrefus_make_prod=oui\n== make bench, 3 essais\ncreate_ms p50=418 p95=502 n=3\nexec_ms p50=97 p95=133 n=3\necrit /tmp/tmp.Xk3dE9aB1c/2027-01-12-3ab2f45.json\nfichier=2027-01-12-3ab2f45.json\ncpu_model=Intel(R) Xeon(R) E-2288G CPU @ 3.70GHz xsave=true\ncommit=3ab2f45 date=2027-01-12T18:41:07Z noyau_invite=6.18.2 rtt_api_ms=1.4 noyau_hote=6.8.0-149-generic firecracker_version=1.16.1\nchamps_vides=0",
+      "exemple_rate": "== les deux tests (sans VM)\n--- PASS: TestMachineDepuisCpuinfo (0.00s)\n--- FAIL: TestBancRefuseSansCpuinfo (0.00s)\nFAIL\n== make refuse sans API_HOST ni production\nrefus_make_sans_api_host=oui\nrefus_make_prod=non\n== make bench, 3 essais\ncreate_ms p50=418 p95=502 n=3\necrit /tmp/tmp.Xk3dE9aB1c/2027-01-12-3ab2f45.json\nfichier=2027-01-12-3ab2f45.json\ncpu_model=null xsave=null\ncommit=3ab2f45 date=2027-01-12T18:41:07Z noyau_invite=null rtt_api_ms=null noyau_hote=null firecracker_version=null\nchamps_vides=5"
+    },
+    {
+      "id": "17.2",
+      "titre": "Mesurer création, pause, reprise et clone par l'API",
+      "minutes": 120,
+      "piece": "f.mesure",
+      "deps": [
+        "17.1",
+        "etape:15"
+      ],
+      "notions": [
+        "tti",
+        "percentile",
+        "regime"
+      ],
+      "but": "Le banc mesure à chaud puis à froid `tti_ms` (création jusqu'à la première commande réussie), `pause_ms`, `resume_ms` et `clone_api_ms` (clone avec mémoire par l'API), ces deux derniers jusqu'au premier `exec` réussi ; à chaud, il mesure aussi `exec_chaud_ms` sur 1000 `true`. Les échecs sont comptés ; la taille des sandboxes est dans le JSON.",
+      "pourquoi": "Le banc de 2.1 mesure `create_ms` et `exec_ms`, celui de 14.11 un clone sans l'API (`clone_ms`, fichier `-clone.json`). Une reprise comptée jusqu'au retour de l'appel paraît instantanée, car l'API répond `503` tant que l'agent de la VM n'est pas joignable (`README.md:103`). Les 0,21 à 0,66 s de reprise publiés par des tiers pour E2B n'ont pas le même intervalle : seul « jusqu'au premier exec » se compare au critère de reprise de la liste des 15 critères (`recherche/80-ecarts-fire2-e2b.md` §4, n° 5) : reprise sous 1 s, première commande réussie.",
+      "pas": [
+        {
+          "fais": "Écris d'abord trois tests dans `cmd/fire2-bench/stats_test.go`.",
+          "points": [
+            "`TestBenchStatsPercentiles` : p50 et p95 d'une série connue de 20 valeurs, et `p99=n/a` sous 100 essais.",
+            "`TestBenchEchecsComptes` : un appel qui expire reste dans `sur=` et compte comme échec ; il n'est jamais retiré de la série.",
+            "`TestBenchRegimeFroid` : une fonction pure `commandesHote(regime, moment)`. À chaud, elle ne rend rien.",
+            "À froid : le redémarrage de `fire2-worker` pour le moment `cycle` ; `sync` puis l'écriture de `3` dans `/proc/sys/vm/drop_caches` pour les moments `reprise` et `clone`."
+          ]
+        },
+        {
+          "fais": "Ajoute `-regime chaud|froid` (chaud par défaut), `-vcpu` (1), `-mem` (256) et la variable `BENCH_ARGS` de la cible `bench`, qui transmet ces drapeaux et `-exec`.",
+          "points": [
+            "Chaud : le banc jette 10 cycles avant de mesurer.",
+            "Froid, cycle : il lance sur `FIRE2_HOTE` les commandes de `commandesHote`. Redémarrage de `fire2-worker` avant chaque cycle, donc n essais font n redémarrages, puis attente que `GET /api/workers` le montre vivant.",
+            "Froid, cache : vidage du cache de pages avant chaque reprise et chaque clone. Sans lui, le fichier de mémoire est déjà en RAM et la reprise paraît plus rapide qu'à froid (critères 5 et 6).",
+            "Ces commandes passent par une aide qui les lance en root sur `FIRE2_HOTE` comme `f2h`, et qui refuse une machine sans `/etc/fire2-essai` (déclarée en 1.7 par `f2 essai`).",
+            "JSON : `regime` (`chaud` ou `froid`), `cache_vide` (`true` seulement à froid) et `gabarit` : `{\"vcpu_count\":1,\"mem_size_mib\":256}`.",
+            "Nom du fichier : `AAAA-MM-JJ-<commit>-<regime>.json`, pour qu'un run chaud et un run froid du même commit ne s'écrasent pas."
+          ]
+        },
+        {
+          "fais": "Écris un cycle complet par l'API, puis attends la disparition de tout ce qu'il a créé avant de commencer le suivant.",
+          "points": [
+            "Création : crée une sandbox et réessaie `true` jusqu'au succès ; chaque `503` va dans `retry_503`.",
+            "Pause : mets la sandbox en pause, puis attends le statut `paused` lu par `GET /api/sandboxes/{id}`.",
+            "Reprise : reprends-la et réessaie `true` jusqu'au succès.",
+            "Snapshot : `POST /api/sandboxes/{id}/checkpoints` avec `{\"memory\":true}` (nom imposé par 15.13) ; la réponse porte `snapshot_id`.",
+            "Clone : crée une sandbox avec `\"from\"` sur ce snapshot (15.14) et réessaie `true`.",
+            "Nettoyage : supprime les deux sandboxes et le snapshot (`DELETE /api/snapshots/{id}`)."
+          ]
+        },
+        "Chronomètre chaque intervalle côté client avec l'horloge monotone, avec 120 s de délai par appel : un délai dépassé est un échec, pas une valeur manquante. Le clone se mesure de l'appel de création avec `\"from\"` jusqu'au premier `true` réussi, sans la prise du snapshot.",
+        {
+          "fais": "À chaud seulement, après les cycles, crée une sandbox à part, lance `-exec N` commandes `true` l'une après l'autre, puis supprime-la.",
+          "points": [
+            "`N` vaut 1000 par défaut ; 0 pour s'en passer.",
+            "Délai de 120 s par commande : un échec compte, il n'est pas retiré.",
+            "C'est la latence d'un `exec` par l'API sur une sandbox chaude (critère 4). Elle n'a rien à voir avec le `exec_ms` de 2.1, qui chronomètre un seul second `true` par essai."
+          ]
+        },
+        {
+          "fais": "Imprime une ligne par intervalle, puis écris les séries et les statistiques dans le JSON.",
+          "points": [
+            "Ligne imprimée : `<nom>_ms p50=… p95=… n=… p99=n/a`, avec les noms `tti`, `pause`, `resume` et `clone_api`, puis à chaud `exec_chaud_ms`. `clone_ms` reste le nom de 14.11, qui ne passe pas par l'API.",
+            "Ajoute deux lignes, `echecs=<k> sur=<m>` puis `restes=<n>` (une ligne chacune) : `restes` compte les sandboxes et snapshots du banc encore présents à la fin.",
+            "JSON : les séries brutes sous `series.<nom>_ms`, un tableau par intervalle ; les valeurs imprimées sous `stats.<nom>_ms`, `{p50, p95, n}`, en millisecondes entières.",
+            "Règle de 2.1 : rang le plus proche, `ceil(p * n) - 1` dans la série triée.",
+            "`docs/BENCH.md`, `tools/bench-check.sh` (17.3), `tools/criteria-check.sh` (17.13) et `tools/article-render.sh` (17.14) lisent `stats` : aucun ne recalcule un p50.",
+            "Le régime chaud ne vide pas le cache de pages : `docs/BENCH.md` le dira."
+          ]
+        }
+      ],
+      "ou": [
+        {
+          "nom": "README.md:103",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/README.md#L103",
+          "note": "le `503` tant que l'agent n'est pas joignable, raison de mesurer jusqu'au premier exec"
+        },
+        {
+          "nom": "internal/packages/orchestrator/http.go:52",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L52",
+          "note": "les routes de l'API au commit lu : pause, reprise et snapshot avec mémoire viennent des étapes 13 à 15"
+        },
+        {
+          "nom": "test/divergence/bench_test.go:22",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/test/divergence/bench_test.go#L22",
+          "note": "le banc existant et sa façon de lire Server-Timing"
+        },
+        {
+          "nom": "internal/packages/sandboxmgr/jailer_e2e_test.go:734",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/jailer_e2e_test.go#L734",
+          "note": "TestJailerLatency : 10 essais, p50 seulement, sans les échecs"
+        }
+      ],
+      "prediction": "Pour 256 Mio, la reprise sera-t-elle plus rapide ou plus lente que la création, et de combien ? Écris ton p50 attendu pour `resume_ms` et pour `clone_api_ms` avant de lancer.",
+      "apres": "Le banc dit combien de temps prennent la création, la pause, la reprise et le clone avec mémoire par l'API, échecs comptés, et le JSON garde les séries brutes.",
+      "preuve": {
+        "commandes": "echo \"== tests (sans VM)\"\ngo test -count=1 -v -run '^(TestBenchStatsPercentiles|TestBenchEchecsComptes|TestBenchRegimeFroid)$' ./cmd/fire2-bench 2>&1 | grep -E '^(--- |FAIL)'\necho \"== banc chaud, 5 cycles et 50 exec\"\nD=$(mktemp -d)\nO=$(make bench BENCH_N=5 BENCH_DIR=\"$D\" BENCH_ARGS='-exec 50' API_HOST=\"$API_HOST\" 2>&1 | grep -E '^([a-z_]+_ms|echecs=|restes=)')\necho \"$O\"\necho \"== JSON chaud\"\nJ=$(ls -t \"$D\"/*-chaud.json | head -1)\njq -r '\"regime=\\(.regime) series_tti=\\(.series.tti_ms | length) retry_503=\\(.retry_503 // 0) gabarit=\\(.gabarit.vcpu_count)x\\(.gabarit.mem_size_mib)\"' \"$J\"\nP=$(sed -n 's/^tti_ms p50=\\([0-9]*\\) .*/\\1/p' <<<\"$O\")\necho \"stats_tti_p50_egal=$([ -n \"$P\" ] && [ \"$P\" = \"$(jq '.stats.tti_ms.p50' \"$J\")\" ] && echo oui || echo non)\"\necho \"== banc froid, 2 cycles\"\nmake bench BENCH_N=2 BENCH_DIR=\"$D\" BENCH_ARGS='-regime froid' API_HOST=\"$API_HOST\" >/dev/null 2>&1\nF=$(ls -t \"$D\"/*-froid.json | head -1)\njq -r '\"regime=\\(.regime) cache_vide=\\(.cache_vide) series_resume=\\(.series.resume_ms | length)\"' \"$F\"",
+        "avant": "Mêmes réglages qu'à la tâche précédente : API_HOST d'essai, FIRE2_HOTE, `make sandbox-token`. Le worker d'essai sait mettre en pause, reprendre et cloner avec mémoire par l'API (étapes 13 à 15). Pour le régime froid, FIRE2_HOTE est la machine d'essai déclarée en 1.7 par `f2 essai`, `sudo` y marche sans mot de passe, et la preuve y redémarre `fire2-worker` deux fois.",
+        "attendu": "Les trois tests passent sans VM, le banc imprime les quatre durées avec 5 essais chacune, la latence d'exec sur 50 `true` et une ligne d'échecs, le JSON chaud dit le régime, la taille des sandboxes et le nombre de `503` rencontrés, et le JSON froid dit que le cache de pages a été vidé.",
+        "controles": [
+          {
+            "libelle": "les percentiles sont calculés correctement",
+            "motif": "^--- PASS: TestBenchStatsPercentiles\\b",
+            "aide": "Le test manque ou échoue : relis la définition du p95 sur une série de 20 valeurs."
+          },
+          {
+            "libelle": "un échec reste compté dans la série",
+            "motif": "^--- PASS: TestBenchEchecsComptes\\b",
+            "aide": "Un appel qui expire est retiré de la série : il doit rester dans `sur=`."
+          },
+          {
+            "libelle": "à froid, le cache est vidé avant une reprise et un clone, pas à chaud",
+            "motif": "^--- PASS: TestBenchRegimeFroid\\b",
+            "aide": "Le test manque ou échoue : à froid, `commandesHote` doit rendre le redémarrage avant un cycle et le vidage du cache avant une reprise et un clone, et rien à chaud."
+          },
+          {
+            "libelle": "les quatre durées sont mesurées sur 5 essais",
+            "compte": "^(tti|pause|resume|clone_api)_ms p50=\\d+ p95=\\d+ n=5\\b",
+            "min": 4,
+            "aide": "Une des quatre lignes manque : pause, reprise et clone viennent des étapes 13 à 15, et le clone par l'API s'appelle `clone_api_ms`."
+          },
+          {
+            "libelle": "aucun échec, et le compte est affiché",
+            "motif": "^echecs=0 sur=\\d+$",
+            "aide": "La ligne `echecs=0 sur=<m>` manque, ou des cycles ont échoué (pause, reprise ou clone qui expirent) : lis la cause avant de relancer."
+          },
+          {
+            "libelle": "la latence d'exec à chaud est mesurée sur 50 `true`",
+            "motif": "^exec_chaud_ms p50=\\d+ p95=\\d+ n=50\\b",
+            "aide": "La ligne `exec_chaud_ms` manque : `-exec` n'est pas transmis par `BENCH_ARGS`, ou la mesure ne tourne qu'en régime froid."
+          },
+          {
+            "libelle": "le banc ne laisse ni sandbox ni snapshot",
+            "motif": "^restes=0$",
+            "aide": "Le cycle ne supprime pas son snapshot : ajoute `DELETE /api/snapshots/{id}` en fin de cycle."
+          },
+          {
+            "libelle": "le JSON dit le régime, la taille et les 503",
+            "motif": "^regime=chaud series_tti=5 retry_503=\\d+ gabarit=\\d+x\\d+$",
+            "aide": "Il manque `regime`, `gabarit` ou `retry_503` dans le JSON, ou les cycles jetés sont restés dans la série."
+          },
+          {
+            "libelle": "le p50 écrit dans `stats` est celui de la ligne imprimée",
+            "motif": "^stats_tti_p50_egal=oui$",
+            "aide": "`stats.tti_ms.p50` manque dans le JSON, ou il n'est pas calculé avec la même règle que la ligne imprimée (rang `ceil(p * n) - 1`)."
+          },
+          {
+            "libelle": "le JSON froid dit que le cache de pages a été vidé",
+            "motif": "^regime=froid cache_vide=true series_resume=2$",
+            "aide": "Le JSON froid manque, `cache_vide` vaut `false`, ou la série de reprises n'a pas 2 valeurs : relance `make bench` sans rediriger sa sortie."
+          }
+        ],
+        "mesure": {
+          "cle": "v1_resume_p50",
+          "nom": "Reprise jusqu'au premier exec, médiane",
+          "unite": "ms",
+          "motif": "^resume_ms p50=(\\d+)",
+          "repere": {
+            "valeur": 210,
+            "libelle": "E2B, reprise d'une sandbox en pause, médiane mesurée par un tiers (AIMultiple, mise à jour du 16/12/2026), gabarit 2 vCPU et 4 Gio, client aux États-Unis, intervalle non précisé par la source : autre machine, autre gabarit, à lire comme un ordre de grandeur",
+            "source": "https://aimultiple.com/ai-agent-sandbox"
+          }
+        }
+      },
+      "question": {
+        "q": "Pourquoi `resume_ms` s'arrête-t-il au premier `exec` réussi et non au retour de l'appel de reprise ?",
+        "points": [
+          "Après la reprise, le statut peut être `running` alors que l'agent ne répond pas encore : l'API rend `503` dans cet intervalle.",
+          "Un chiffre mesuré jusqu'au retour de l'appel est plus bas : il ne se compare pas aux chiffres publiés de reprise jusqu'à la première commande.",
+          "Ce que l'utilisateur d'un agent attend est de pouvoir exécuter, pas de lire un statut."
+        ]
+      },
+      "indices": [
+        "Lis `README.md:103` sur les codes de `exec`, puis le début de `internal/packages/sandboxmgr/jailer_e2e_test.go:734` : `TestJailerLatency` mesure déjà create puis exec.",
+        "Un percentile est la valeur sous laquelle tombent p % des mesures : avec 20 mesures, le p95 est presque le maximum, et avec moins de 100 le p99 n'a pas de sens.",
+        "Si l'appel `resume` rend la main à 80 ms et que le premier `exec` réussit à 450 ms, laquelle des deux durées un utilisateur ressent-il ? Même question pour un clone avec mémoire."
+      ],
+      "exemple_sortie": "== tests (sans VM)\n--- PASS: TestBenchStatsPercentiles (0.00s)\n--- PASS: TestBenchEchecsComptes (0.00s)\n--- PASS: TestBenchRegimeFroid (0.00s)\n== banc chaud, 5 cycles et 50 exec\ntti_ms p50=472 p95=561 n=5 p99=n/a\npause_ms p50=312 p95=388 n=5 p99=n/a\nresume_ms p50=356 p95=470 n=5 p99=n/a\nclone_api_ms p50=421 p95=519 n=5 p99=n/a\nexec_chaud_ms p50=24 p95=41 n=50 p99=n/a\nechecs=0 sur=70\nrestes=0\n== JSON chaud\nregime=chaud series_tti=5 retry_503=2 gabarit=1x256\nstats_tti_p50_egal=oui\n== banc froid, 2 cycles\nregime=froid cache_vide=true series_resume=2",
+      "exemple_rate": "== tests (sans VM)\n--- PASS: TestBenchStatsPercentiles (0.00s)\n--- FAIL: TestBenchEchecsComptes (0.00s)\nFAIL\n== banc chaud, 5 cycles et 50 exec\ntti_ms p50=472 p95=561 n=5 p99=n/a\npause_ms p50=312 p95=388 n=5 p99=n/a\nresume_ms p50=356 p95=470 n=4 p99=n/a\nrestes=5\n== JSON chaud\nregime=chaud series_tti=15 retry_503=0 gabarit=1x256\nstats_tti_p50_egal=non\n== banc froid, 2 cycles\nregime=froid cache_vide=false series_resume=2"
+    },
+    {
+      "id": "17.3",
+      "titre": "Publier la méthode et un premier run",
+      "minutes": 90,
+      "piece": "f.docs",
+      "deps": [
+        "17.2"
+      ],
+      "notions": [
+        "percentile",
+        "tti"
+      ],
+      "but": "`docs/BENCH.md` décrit la méthode, le README montre un tableau daté qui renvoie à un JSON commité, et `tools/bench-check.sh` refuse un JSON incomplet ou un README qui ne cite pas le dernier run.",
+      "pourquoi": "Le README donne `~0.45 s` pour le premier exec sans dire sur quelle machine ni avec quel commit (`README.md:184`). Un chiffre sans définition ni date ne se rejoue pas, et il vieillit sans que personne ne le voie.",
+      "pas": [
+        {
+          "fais": "Écris d'abord `tools/bench-check.sh [dossier]` (défaut `docs/mesures`, sans descendre dans les sous-dossiers), qui contrôle chaque JSON du dossier.",
+          "points": [
+            "Champs exigés : `cpu_model`, `xsave`, `commit`, `date`, `regime`, `gabarit`, `noyau_hote`, `firecracker_version`, `noyau_invite`, une série `series.tti_ms` non vide et `stats.tti_ms` (`p50`, `p95`, `n`).",
+            "Sortie : `bench_check fichiers=N invalides=K` ; erreur si K dépasse 0 ou si N vaut 0.",
+            "Déplace d'abord les JSON des étapes 2 et 14, qui n'ont pas ces champs, dans `docs/mesures/avant-17/` : le script ignore ce dossier."
+          ]
+        },
+        "Pour le dossier par défaut, ajoute une ligne `readme=ok` quand le nom de chaque JSON du dossier (hors `avant-17`) apparaît dans `README.md`, sinon `readme=ancien` et une sortie en erreur.",
+        {
+          "fais": "Écris `docs/BENCH.md`, en anglais comme les autres docs, avec les sections suivantes.",
+          "points": [
+            "Définition de chaque intervalle : `tti_ms`, `pause_ms`, `resume_ms` (jusqu'au premier exec) et `exec_chaud_ms` (un `true` par l'API sur une sandbox chaude).",
+            "`clone_api_ms` : clone avec mémoire par l'API. À ne pas confondre avec le `clone_ms` de 14.11, qui se mesure sur l'hôte, sans API.",
+            "Les deux régimes, le nombre d'essais minimal et la règle du p99.",
+            "Le vidage du cache de pages avant chaque reprise et chaque clone, à froid seulement.",
+            "La liste des champs du JSON.",
+            "Ce qui ne se compare pas : autre machine, autre gabarit, chiffres de tiers.",
+            "Les trois commandes pour relancer."
+          ]
+        },
+        {
+          "fais": "Dans `README.md`, ajoute une section `## Measured` : un tableau daté, puis la commande `make bench`.",
+          "points": [
+            "Colonnes : date, commit, machine en une ligne, régime, p50 et p95 de `tti_ms`, p50 de `pause_ms`, `resume_ms` et `clone_api_ms` (lus dans `stats`), lien vers le JSON.",
+            "La phrase qui contient `~0.45 s` : trouve-la avec `grep -n '0.45 s' README.md`, car les étapes 1 à 16 ont déplacé sa ligne.",
+            "Cette phrase décrit le boot jusqu'à l'agent, pas `tti_ms` : garde-la, avec sa machine, à côté du tableau."
+          ]
+        },
+        {
+          "fais": "Dès que le banc de 17.2 marche, et avant d'écrire les pas 3 et 4, lance sur ta machine KVM d'essai les deux runs à publier.",
+          "points": [
+            "Lance-les en arrière-plan (`tmux` ou `nohup`) : le temps machine ne compte pas dans les 90 minutes.",
+            "Chaud : `make bench BENCH_N=200` (200 essais pour le critère 1).",
+            "Froid : `make bench BENCH_N=30 BENCH_ARGS='-regime froid'` (30 cycles pour les critères 5 et 6).",
+            "Ensuite : commite les deux JSON dans `docs/mesures/`, remplis le tableau, puis vérifie avec `tools/bench-check.sh`."
+          ]
+        }
+      ],
+      "ou": [
+        {
+          "nom": "README.md:184",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/README.md#L184",
+          "note": "le seul chiffre de démarrage du README, sans machine ni commit"
+        },
+        {
+          "nom": "README.md:196",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/README.md#L196",
+          "note": "la section Development du README, où poser la commande du banc"
+        },
+        {
+          "nom": "docs/ARCHITECTURE.md:80",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L80",
+          "note": "une mesure déjà publiée : 10 essais, p50 seulement, renvoi vers un autre fichier"
+        }
+      ],
+      "apres": "Le README dit ce qui a été mesuré, quand, sur quelle machine, et un contrôle automatique le garde à jour.",
+      "preuve": {
+        "commandes": "echo \"== fichiers publiés\"\ntools/bench-check.sh\necho \"== un JSON sans processeur est refusé\"\nD=$(mktemp -d)\njq 'del(.cpu_model)' \"$(ls docs/mesures/*.json | sort | tail -1)\" > \"$D/sans-cpu.json\"\ntools/bench-check.sh \"$D\" >/dev/null 2>&1; echo refus_sans_cpu=$([ $? -ne 0 ] && echo oui || echo non)\necho \"== un run neuf passe le contrôle\"\nN=$(mktemp -d)\nmake bench BENCH_N=3 BENCH_DIR=\"$N\" BENCH_ARGS='-exec 20' API_HOST=\"$API_HOST\" >/dev/null 2>&1\ntools/bench-check.sh \"$N\"",
+        "avant": "Mêmes réglages que pour `make bench` (API_HOST d'essai, FIRE2_HOTE, jeton) et au moins un JSON au nouveau format commité dans `docs/mesures/`.",
+        "attendu": "Le contrôle accepte les JSON publiés et dit que le README les cite tous, il refuse un JSON sans processeur, et un run neuf de 3 essais passe aussi.",
+        "controles": [
+          {
+            "libelle": "les JSON publiés et un run neuf passent le contrôle",
+            "compte": "^bench_check fichiers=[1-9]\\d* invalides=0$",
+            "min": 2,
+            "aide": "Un des deux contrôles échoue : le dossier publié a un JSON incomplet, ou le run neuf n'a pas écrit de JSON valide."
+          },
+          {
+            "libelle": "le README cite chaque run publié",
+            "motif": "^readme=ok$",
+            "aide": "Le nom d'un JSON de `docs/mesures` n'est pas dans `README.md` : mets le tableau à jour."
+          },
+          {
+            "libelle": "un JSON sans le processeur est refusé",
+            "motif": "^refus_sans_cpu=oui$",
+            "aide": "`tools/bench-check.sh` accepte un JSON sans la clé `cpu_model`."
+          },
+          {
+            "libelle": "aucune erreur de script",
+            "absent": "readme=ancien|invalides=[1-9]|No such file|command not found",
+            "aide": "Un fichier ou un script manque."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi `bench-check.sh` vérifie-t-il que le README cite chaque JSON publié ?",
+        "points": [
+          "Un tableau qui garde d'anciens chiffres sans le dire se lit comme une mesure actuelle.",
+          "Le contrôle remplace ta mémoire : un nouveau run sans mise à jour du README se voit tout de suite.",
+          "Un chiffre ancien et non daté donne l'air d'un projet laissé de côté."
+        ]
+      },
+      "indices": [
+        "Regarde la phrase du README qui contient `~0.45 s` (`grep -n '0.45 s' README.md`) : quelle information manque autour de `~0.45 s` (le boot jusqu'à l'agent) pour que quelqu'un d'autre le rejoue ?",
+        "Une bonne page de méthode répond à trois questions dans cet ordre : qu'est-ce qui est mesuré, sur quoi, comment le refaire.",
+        "Si tu relis ce README dans six mois sans te souvenir de rien, quelle ligne du tableau te dirait que le chiffre est périmé ?"
+      ],
+      "exemple_sortie": "== fichiers publiés\nbench_check fichiers=2 invalides=0\nreadme=ok\n== un JSON sans processeur est refusé\nrefus_sans_cpu=oui\n== un run neuf passe le contrôle\nbench_check fichiers=1 invalides=0",
+      "exemple_rate": "== fichiers publiés\nbench_check fichiers=2 invalides=0\nreadme=ancien\n== un JSON sans processeur est refusé\nrefus_sans_cpu=non\n== un run neuf passe le contrôle\nbench_check fichiers=1 invalides=1"
+    },
+    {
+      "id": "17.4",
+      "titre": "Lancer chaque semaine les tests et la recette sur KVM",
+      "minutes": 105,
+      "piece": "f.kvm",
+      "deps": [
+        "etape:4",
+        "etape:10",
+        "17.1"
+      ],
+      "notions": [
+        "kvm",
+        "timer"
+      ],
+      "but": "Un minuteur lance chaque semaine `make jailer-e2e` (tâche 4.4) puis la recette de 10.16 sur la machine KVM, écrit `docs/last-e2e.txt` (commit, date, Firecracker épinglée et dernière publiée, retard, résultats), et un contrôle échoue quand ce fichier a plus de 10 jours ou dit autre chose que `PASS`.",
+      "pourquoi": "Les tests `jailer_e2e` ont besoin de root, de KVM et d'un pool thin : ils ne tournent pas avec `go test ./...` (`docs/ARCHITECTURE.md:87`), et `make jailer-e2e` (4.4) se lance à la main. Les runners gratuits de GitHub n'offrent pas KVM de façon garantie : la recherche 63 §5.4 recommande ta machine. La recette de 10.16 est le scénario du critère 9 et le retard de version celui du critère 14 : un seul passage les couvre (`recherche/80-ecarts-fire2-e2b.md` §4, n° 13 et 14).",
+      "pas": [
+        "Écris d'abord `tools/e2e-fresh.sh <fichier> [jours]` (10 jours par défaut) : il lit `date=` et `resultat=`, imprime `e2e_age_jours=N` et sort en erreur si N dépasse le seuil, si le fichier manque ou si `resultat` n'est pas `PASS`. Essaie-le à rouge avec un fichier daté de 30 jours.",
+        {
+          "fais": "Écris `tools/kvm-weekly.sh`, qui lance la suite KVM puis la recette de 10.16 avec la configuration de `~/.config/fire2/kvm-weekly.env`.",
+          "points": [
+            "Fichier d'environnement : hors dépôt, droits 600. Clés : `FIRE2_HOTE`, `FIRE2_API_URL`, `FIRE2_TOKEN`, `F2_DEPOT_URL`, le fork d'essai de 10.16 et `FIRE2_PUSH_TOKEN_EXPIRE` (pas suivant).",
+            "Refus : une `FIRE2_API_URL` qui vise l'adresse de production, avec la règle de `bench-garde` (17.1).",
+            "Suite KVM : `make jailer-e2e` avec `FIRE2_HOTE`, un nom ssh ou `local` comme en 4.4. La machine du minuteur doit faire `sudo` sans mot de passe sur l'hôte KVM.",
+            "Il relit ensuite la trace la plus récente de `docs/mesures/jailer-e2e-*.txt`. Le filtre des tests est celui de 4.4 : ne le recopie pas.",
+            "La cible arrête `fire2-worker` pendant le lancement et le relance à la fin : choisis une heure où personne n'utilise la pile d'essai.",
+            "Recette : le script attend que `GET /api/workers` montre le worker vivant, puis, si le jeton de poussée est valable, lance `go test -tags recette -count=1 -timeout 30m -v -run '^TestRecetteDevAgent$' ./cmd/mcp`."
+          ]
+        },
+        {
+          "fais": "Pose le jeton de poussée de 10.16 et sa date de fin : `FIRE2_PUSH_TOKEN_EXPIRE=AAAA-MM-JJ` dans `kvm-weekly.env`.",
+          "points": [
+            "Pourquoi : l'étape `push` de la recette en a besoin à chaque lancement. Sans lui, `resultat` n'est jamais `PASS` et 17.13 ne peut écrire `met` ni au critère 9 ni au 13 (17.11 en a besoin aussi).",
+            "Recommandé : un jeton fine-grained de 90 jours, limité au seul fork d'essai, avec le seul droit d'écrire le contenu, posé comme en 10.16 (`FIRE2_PUSH_TOKEN`, dans l'environnement de l'orchestrateur d'essai).",
+            "Sinon : un jeton de 24 h, renouvelé à la main avant chaque lancement du minuteur, avec la date du jour suivant dans la même variable.",
+            "Variable absente, mal formée ou dépassée : `tools/kvm-weekly.sh` lance quand même la suite KVM, n'essaie pas la recette et écrit `recette=ERREUR` (donc `resultat=ERREUR`).",
+            "Mets un rappel dans ton agenda avant la date."
+          ]
+        },
+        {
+          "fais": "Fais écrire à `tools/kvm-weekly.sh` le fichier `docs/last-e2e.txt`, une clé par ligne, et une ligne d'historique dans `docs/e2e-historique.md`.",
+          "points": [
+            "Clés : `commit=`, `date=`, `firecracker=` (première ligne de la trace), `firecracker_epinglee=` (valeur de `firecracker_version` dans `ansible/roles/fire2_worker/defaults/main.yml`), `firecracker_derniere=`, `retard_mineures=`, `pass=`, `fail=`, `skip=`, `recette=` et `resultat=`.",
+            "`firecracker_derniere=` : le `tag_name` de `https://api.github.com/repos/firecracker-microvm/firecracker/releases/latest` sans le `v`, ou `inconnue` si l'appel échoue (le passage ne rate pas pour autant).",
+            "`retard_mineures=` : l'écart des numéros mineurs entre `firecracker_derniere` et la version qui tourne (celle de `firecracker=`, pas l'épinglée), si les numéros majeurs sont égaux ; `inconnu` sinon. 0 veut dire à jour : critère 14.",
+            "`pass`, `fail` et `skip` comptent les lignes `--- PASS: TestJailer`, `--- FAIL` et `--- SKIP` de premier niveau, sans sous-tests.",
+            "`recette=` : `PASS` si la sortie contient `--- PASS: TestRecetteDevAgent`, `FAIL` si elle contient `--- FAIL`, `ERREUR` si elle n'a pas pu partir (environnement absent, jeton expiré, worker qui ne revient pas).",
+            "`resultat=PASS` seulement si `fail=0`, `pass` vaut au moins 13 (les treize tests de 4.4 ; un test sauté ne compte pas) et `recette=PASS`. Sans trace écrite (une VM tourne déjà, hôte injoignable) : `resultat=ERREUR`.",
+            "Dernières lignes imprimées : `firecracker_epinglee=… firecracker_derniere=… retard_mineures=…`, puis `pass=… fail=… skip=… recette=… resultat=…`.",
+            "Fichiers : `docs/last-e2e.txt` et les traces `jailer-e2e-*.txt` vont dans `.git/info/exclude` (la trace commitée par 4.4 reste suivie). Ajoute `AAAA-MM-JJ | commit | resultat | recette | retard_mineures` à `docs/e2e-historique.md`, suivi et commité à la main (critère 13)."
+          ]
+        },
+        "Crée `tools/systemd/fire2-kvm-weekly.service` (avec `Environment=PATH=…` contenant `go` et `gh`, le chemin absolu du script, sous ton utilisateur ; `FIRE2_HOTE` et le reste viennent du fichier d'environnement) et `.timer` (`OnCalendar=weekly`, `Persistent=true`, `RandomizedDelaySec=1h`), et installe-les sur la machine qui a ton clone. Le badge CI est posé en 1.5 et revérifié en 17.13.",
+        "Lance `tools/kvm-weekly.sh` une fois à la main, installe le minuteur et lis `systemctl list-timers`."
+      ],
+      "ou": [
+        {
+          "nom": "docs/ARCHITECTURE.md:87",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L87",
+          "note": "la commande de `jailer_e2e` que la cible de 4.4 lance"
+        },
+        {
+          "nom": "docs/ARCHITECTURE.md:90",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L90",
+          "note": "les variables d'environnement de jailer_e2e et le script de lancement sans XSAVE"
+        },
+        {
+          "nom": "internal/packages/sandboxmgr/jailer_e2e_test.go:1",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/jailer_e2e_test.go#L1",
+          "note": "la contrainte de build jailer_e2e et l'en-tête du fichier"
+        },
+        {
+          "nom": "internal/packages/sandboxmgr/jailer_e2e_test.go:179",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/jailer_e2e_test.go#L179",
+          "note": "TestJailerConfinement, le premier test de la suite"
+        },
+        {
+          "nom": "internal/packages/sandboxmgr/jailer_e2e_test.go:825",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/jailer_e2e_test.go#L825",
+          "note": "TestJailerHold, qui garde des VM vivantes : à laisser hors du lancement hebdomadaire"
+        }
+      ],
+      "apres": "Les tests sur vrai KVM tournent sans toi chaque semaine, et un fichier daté dit quand ils ont passé pour la dernière fois.",
+      "preuve": {
+        "commandes": "echo \"== fraîcheur : rouge puis vert\"\nD=$(mktemp -d)\nprintf 'commit=abc1234\\ndate=%s\\nresultat=PASS\\n' \"$(date -u -d '30 days ago' +%FT%TZ)\" > \"$D/vieux.txt\"\ntools/e2e-fresh.sh \"$D/vieux.txt\" >/dev/null 2>&1; C=$?; echo refus_vieux=$([ $C -ne 0 ] && [ $C -ne 126 ] && [ $C -ne 127 ] && echo oui || echo non)\nprintf 'commit=abc1234\\ndate=%s\\nresultat=FAIL\\n' \"$(date -u +%FT%TZ)\" > \"$D/echec.txt\"\ntools/e2e-fresh.sh \"$D/echec.txt\" >/dev/null 2>&1; C=$?; echo refus_echec=$([ $C -ne 0 ] && [ $C -ne 126 ] && [ $C -ne 127 ] && echo oui || echo non)\necho \"== run réel sur la machine KVM\"\ntools/kvm-weekly.sh 2>&1 | tail -2\ntools/e2e-fresh.sh docs/last-e2e.txt\necho \"cles_du_fichier=$(grep -cE '^(recette|firecracker_epinglee|firecracker_derniere|retard_mineures)=' docs/last-e2e.txt)\"\necho \"== minuteur\"\nsystemd-analyze calendar \"$(sed -n 's/^OnCalendar=//p' tools/systemd/fire2-kvm-weekly.timer)\" 2>&1 | grep -q 'Next elapse' && echo minuteur_valide=oui || echo minuteur_valide=non",
+        "avant": "`FIRE2_HOTE` est le nom ssh de ton hôte KVM (ssh et `sudo` sans mot de passe) et `make jailer-e2e` y passe (4.4). `~/.config/fire2/kvm-weekly.env` existe, avec `FIRE2_PUSH_TOKEN_EXPIRE` dans le futur ; le jeton de poussée est posé sur l'orchestrateur d'essai, la pile d'essai tourne et le fork de 10.16 est prêt. Le lancement dure plusieurs minutes et arrête `fire2-worker` au début.",
+        "attendu": "Un résultat vieux de 30 jours et un résultat en échec sont refusés, le lancement réel écrit `resultat=PASS` avec au moins 13 tests réussis et la recette réussie, imprime le retard de version de Firecracker, son fichier a 0 jour et porte les quatre clés de version et de recette, et l'expression du minuteur est valide pour systemd.",
+        "controles": [
+          {
+            "libelle": "un résultat vieux de 30 jours est refusé",
+            "motif": "^refus_vieux=oui$",
+            "aide": "`tools/e2e-fresh.sh` ignore l'âge du fichier."
+          },
+          {
+            "libelle": "un résultat en échec est refusé même s’il est récent",
+            "motif": "^refus_echec=oui$",
+            "aide": "`tools/e2e-fresh.sh` ne lit pas `resultat=`."
+          },
+          {
+            "libelle": "au moins 13 tests réussis, aucun échec, la recette de l'agent réussie",
+            "motif": "^pass=(\\d+) fail=0 skip=\\d+ recette=PASS resultat=PASS$",
+            "min": 13,
+            "aide": "Moins de 13 tests ont réussi, un test a échoué ou la recette n'a pas passé : lis la trace `docs/mesures/jailer-e2e-*.txt` la plus récente, puis la sortie de la recette."
+          },
+          {
+            "libelle": "le retard de version de Firecracker est imprimé",
+            "motif": "^firecracker_epinglee=\\d+\\.\\d+\\.\\d+ firecracker_derniere=(\\d+\\.\\d+\\.\\d+|inconnue) retard_mineures=(\\d+|inconnu)$",
+            "aide": "La ligne manque : le script n'a pas lu `firecracker_version` ou n'imprime pas le retard quand l'appel à GitHub échoue."
+          },
+          {
+            "libelle": "le résultat daté a moins de 10 jours",
+            "motif": "^e2e_age_jours=0$",
+            "aide": "`docs/last-e2e.txt` n'a pas été réécrit par ce lancement."
+          },
+          {
+            "libelle": "le fichier daté porte la version, le retard et la recette",
+            "motif": "^cles_du_fichier=4$",
+            "aide": "`docs/last-e2e.txt` n'a pas les quatre clés `recette`, `firecracker_epinglee`, `firecracker_derniere` et `retard_mineures`."
+          },
+          {
+            "libelle": "l'expression du minuteur est valide",
+            "motif": "^minuteur_valide=oui$",
+            "aide": "`OnCalendar=` manque dans le fichier `.timer`, ou son expression est invalide."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi un test sauté (`SKIP`) ne compte-t-il pas comme un test réussi dans `docs/last-e2e.txt` ?",
+        "points": [
+          "Les tests `jailer_e2e` se sautent seuls quand il manque root ou une variable d'environnement : un lancement tout sauté affiche `ok` sans rien avoir testé.",
+          "Un `PASS` écrit dans ce fichier est ce que lit un visiteur : il doit vouloir dire que treize tests ont vraiment tourné.",
+          "Le seuil de 13 réussites rend visible un filtre cassé ou un test renommé."
+        ]
+      },
+      "indices": [
+        "Ouvre `internal/packages/sandboxmgr/jailer_e2e_test.go` : repère les tests qui appellent `t.Skip`, puis lis la cible `jailer-e2e` de 4.4 pour savoir lesquels elle laisse de côté.",
+        "Un minuteur systemd (`.timer`) lance un `.service` selon `OnCalendar` ; `Persistent=true` rattrape un lancement raté quand la machine était éteinte.",
+        "Si la machine reste éteinte trois semaines, qu'aimerais-tu qu'un visiteur du dépôt voie, et qui doit s'en apercevoir en premier ?"
+      ],
+      "exemple_sortie": "== fraîcheur : rouge puis vert\nrefus_vieux=oui\nrefus_echec=oui\n== run réel sur la machine KVM\nfirecracker_epinglee=1.19.0 firecracker_derniere=1.19.0 retard_mineures=0\npass=13 fail=0 skip=2 recette=PASS resultat=PASS\ne2e_age_jours=0\ncles_du_fichier=4\n== minuteur\nminuteur_valide=oui",
+      "exemple_rate": "== fraîcheur : rouge puis vert\nrefus_vieux=non\nrefus_echec=oui\n== run réel sur la machine KVM\n--- FAIL: TestJailerB4WorkerRestart (31.40s)\nFAIL\npass=12 fail=1 skip=2 recette=ERREUR resultat=FAIL\n== minuteur\nminuteur_valide=non"
+    },
+    {
+      "id": "17.5",
+      "titre": "Écrire le script de montée de Firecracker",
+      "minutes": 105,
+      "piece": "f.ci",
+      "deps": [
+        "17.4"
+      ],
+      "option": true,
+      "notions": [
+        "sha256",
+        "kvm"
+      ],
+      "but": "(Option : utile à la première version de Firecracker publiée après celle que l'étape 4 a épinglée ; au 24/12/2026 la dernière est la 1.19.0.) `tools/firecracker-bump.sh` change la version et les sha256, lance les tests dans l'ordre et écrit la durée de chaque étape. `docs/firecracker-upgrade.md` (tâche 4.1) décrit la procédure.",
+      "pourquoi": "Au commit lu, la version est épinglée dans `ansible/roles/fire2_worker/defaults/main.yml:38` (1.16.1), et d'après la recherche 63 §6.1 cinq versions mineures de Firecracker sont sorties en 2026. La même source estime la première montée à 4 à 8 h et les suivantes à 2 à 3 h, sans l'avoir mesurée. La tâche 4.1 écrit déjà la règle (cible, repli, rythme) : cette tâche la rend rejouable, pour que la prochaine montée ne parte pas d'un trou de calendrier avec des étapes oubliées.",
+      "pas": [
+        "Écris d'abord les refus de `tools/firecracker-bump.sh [--dry-run] [--rejouer] [--sha256-file <fichier>] X.Y.Z`, chacun avec son message : `refus: version mal formee` (`1.x`), `refus: version plus ancienne` (sans `--rejouer`), `refus: sha256 introuvable`. Sans `--sha256-file`, il télécharge le fichier `.sha256.txt` de la release. `--rejouer` refait la procédure sur la version déjà épinglée : il prouve la procédure, pas une vraie montée.",
+        {
+          "fais": "Fais lire au script `firecracker_version` et `firecracker_checksum_x86_64` dans `ansible/roles/fire2_worker/defaults/main.yml`, et dans `deploy/pins.env` (11.7), et écris le mode `--dry-run`.",
+          "points": [
+            "Le sha256 garde son préfixe `sha256:` : le fichier de somme ne donne que le hash, ajoute le préfixe.",
+            "`--dry-run` imprime `firecracker_version: ancienne -> nouvelle`, `sha256: ancien -> nouveau`, `binaires: recalcules au passage reel`, puis `fichiers:` et la liste des fichiers qui citent l'ancienne version. Il n'écrit rien.",
+            "`deploy/pins.env` porte la version et les trois sommes (les quatre variables de 11.7) : `TestInstallPinsMatchAnsible` échoue si un seul des deux fichiers change. Les autres fichiers sont le faux `vmm_version` de `internal/packages/runtime/client_test.go` et le numéro marqué `<!-- fc-version -->` de `docs/ARCHITECTURE.md` (tâche 4.1)."
+          ]
+        },
+        {
+          "fais": "Sans `--dry-run`, remplace les valeurs, télécharge le tarball et recalcule les deux sha256 des binaires (dans les deux fichiers de versions), puis enchaîne les tests et le banc en journalisant chaque étape.",
+          "points": [
+            "Recalcul : `firecracker_binary_sha256` et `firecracker_jailer_sha256` (tâche 4.3), par la commande de 4.3.",
+            "Ordre : `go test ./...`, `go test -tags integration ./...` (demande Docker, `test/divergence/CLAUDE.md`), `tools/kvm-weekly.sh` (jailer_e2e puis la recette de 10.16, avec le fichier d'environnement de 17.4), `make bench BENCH_N=5 BENCH_DIR=docs/upgrades/AAAA-MM-JJ-<ancienne>-<nouvelle>-bench`.",
+            "Journal : chaque étape ajoute `etape=<nom> minutes=<m> statut=ok|echec|manuel` à `docs/upgrades/AAAA-MM-JJ-<ancienne>-<nouvelle>.log`. Le remplacement des valeurs s'appelle `pins`.",
+            "`--note <nom> <minutes>` ajoute une étape manuelle (`lecture_changelog`, `deploiement_ansible`) et refuse une durée non entière avec `refus: minutes non entieres`."
+          ]
+        },
+        {
+          "fais": "Écris `--rapport` : la dernière ligne de chaque étape du dernier journal, puis deux lignes de bilan.",
+          "points": [
+            "Dernier journal : celui du plus grand nom. Une étape échouée puis relancée n'y laisse que son nouveau statut.",
+            "`etapes_obligatoires=ok` seulement si `pins`, `tests_unitaires`, `integration`, `jailer_e2e` et `bench` ont leur dernière ligne en `statut=ok`.",
+            "`total_min=<N>` : la somme de toutes les lignes du journal, relances comprises."
+          ]
+        },
+        "Complète `docs/firecracker-upgrade.md` (créée en 4.1, en anglais) : les sections du changelog à lire (Changed, Removed, Deprecated, Fixed) et les mots à chercher (`jailer`, `config-file`, `machine-config`, `drive`, `vsock`, `boot`, `deprecat`, `removed`), le rappel du script de lancement pour un hôte sans XSAVE (`docs/ARCHITECTURE.md:90`, réécrite en 4.4), un renvoi vers la règle `rule:` de 4.1 sur les snapshots déjà pris, et un tableau des durées à remplir à la tâche suivante."
+      ],
+      "ou": [
+        {
+          "nom": "ansible/roles/fire2_worker/defaults/main.yml:38",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/defaults/main.yml#L38-L39",
+          "note": "la version épinglée et son sha256 (ligne suivante)"
+        },
+        {
+          "nom": "ansible/roles/fire2_worker/tasks/firecracker.yml:11",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/tasks/firecracker.yml#L11",
+          "note": "où le sha256 est vérifié au téléchargement"
+        },
+        {
+          "nom": "internal/packages/runtime/client_test.go:63",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/runtime/client_test.go#L63",
+          "note": "un faux vmm_version qui cite la version épinglée"
+        },
+        {
+          "nom": "docs/ARCHITECTURE.md:67",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L67",
+          "note": "une mesure datée de la version épinglée à ce moment-là, à refaire après la montée"
+        },
+        {
+          "nom": "docs/ARCHITECTURE.md:90",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L90",
+          "note": "le script de lancement sans XSAVE à revalider à chaque version"
+        }
+      ],
+      "apres": "Monter Firecracker est une procédure écrite et scriptée, avec refus testés et un journal daté par étape.",
+      "preuve": {
+        "commandes": "D=$(mktemp -d)\nfor v in 9.9.9 0.1.0; do printf '%s  firecracker-v%s-x86_64.tgz\\n' \"$(printf '%064d' 0 | tr 0 a)\" $v; done > \"$D/sha.txt\"\nF=ansible/roles/fire2_worker/defaults/main.yml\necho \"== refus\"\nR=$(tools/firecracker-bump.sh --dry-run --sha256-file \"$D/sha.txt\" 1.x 2>&1); C=$?; echo refus_version_mal_formee=$([ $C -ne 0 ] && grep -q 'mal formee' <<<\"$R\" && echo oui || echo non)\nR=$(tools/firecracker-bump.sh --dry-run --sha256-file \"$D/sha.txt\" 0.1.0 2>&1); C=$?; echo refus_version_plus_ancienne=$([ $C -ne 0 ] && grep -q 'plus ancienne' <<<\"$R\" && echo oui || echo non)\necho \"== dry-run\"\nA=$(sha256sum \"$F\")\ntools/firecracker-bump.sh --dry-run --sha256-file \"$D/sha.txt\" 9.9.9 | grep -E '^(firecracker_version|sha256|fichiers)'\necho \"defaults_inchange=$([ \"$A\" = \"$(sha256sum \"$F\")\" ] && echo oui || echo non)\"\necho \"prefixe_sha256=$(grep -c '^firecracker_checksum_x86_64: \"sha256:' \"$F\")\"",
+        "attendu": "Le script refuse une version mal formée et une version plus ancienne avec leur message, le dry-run annonce le changement (sha256 avec son préfixe) sans toucher au fichier.",
+        "controles": [
+          {
+            "libelle": "une version mal formée est refusée",
+            "motif": "^refus_version_mal_formee=oui$",
+            "aide": "Le script accepte `1.x` : valide `X.Y.Z` avec une expression régulière avant tout."
+          },
+          {
+            "libelle": "une version plus ancienne est refusée",
+            "motif": "^refus_version_plus_ancienne=oui$",
+            "aide": "Compare les trois nombres de la version, pas les chaînes."
+          },
+          {
+            "libelle": "le dry-run annonce le changement de version",
+            "motif": "^firecracker_version: \\d+\\.\\d+\\.\\d+ -> 9\\.9\\.9$",
+            "aide": "Le dry-run n'imprime pas `firecracker_version: ancienne -> nouvelle`."
+          },
+          {
+            "libelle": "le dry-run ne modifie pas le fichier",
+            "motif": "^defaults_inchange=oui$",
+            "aide": "Le script a écrit dans `defaults/main.yml` malgré `--dry-run`."
+          },
+          {
+            "libelle": "le sha256 annoncé garde son préfixe `sha256:`",
+            "motif": "^sha256: sha256:[0-9a-f]{64} -> sha256:a{64}$",
+            "aide": "Le script écrit le hash nu : `get_url` refuse une valeur sans `sha256:`."
+          },
+          {
+            "libelle": "le fichier garde le préfixe `sha256:`",
+            "motif": "^prefixe_sha256=1$",
+            "aide": "`firecracker_checksum_x86_64` n'est plus de la forme `\"sha256:<hex>\"`."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi la page de montée donne-t-elle une liste de mots à chercher dans le changelog plutôt que « lis le changelog » ?",
+        "points": [
+          "Fire2 n'utilise qu'une petite partie de l'API et des options du jailer de Firecracker : une recherche ciblée suffit.",
+          "Lire un changelog entier prend des heures et la procédure doit tenir en moins de 3 h.",
+          "Une liste de mots se vérifie et s'enrichit à chaque montée, une consigne vague non."
+        ]
+      },
+      "indices": [
+        "Ouvre `ansible/roles/fire2_worker/tasks/firecracker.yml` : le téléchargement vérifie déjà le sha256, le script n'a qu'à changer les deux valeurs.",
+        "Le format d'un snapshot change avec la version de Firecracker (recherche 63 §6.1) : un snapshot est lié à la version qui l'a écrit.",
+        "Qu'est-ce qui, sur ta machine KVM, te prendrait une heure sans que tu l'aies écrit nulle part : où sont les variables de `jailer_e2e`, où est ton script de lancement pour un hôte sans XSAVE ?"
+      ],
+      "exemple_sortie": "== refus\nrefus_version_mal_formee=oui\nrefus_version_plus_ancienne=oui\n== dry-run\nfirecracker_version: 1.19.0 -> 9.9.9\nsha256: sha256:382a02a869e4d6d5cb14c40577f9545e8458021ea8b0b2d3fc10ec14d9c242e6 -> sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nfichiers: internal/packages/runtime/client_test.go docs/ARCHITECTURE.md\ndefaults_inchange=oui\nprefixe_sha256=1",
+      "exemple_rate": "== refus\nrefus_version_mal_formee=oui\nrefus_version_plus_ancienne=non\n== dry-run\nfirecracker_version: 1.19.0 -> 9.9.9\nsha256: 382a02a869e4d6d5cb14c40577f9545e8458021ea8b0b2d3fc10ec14d9c242e6 -> aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ndefaults_inchange=non\nprefixe_sha256=0"
+    },
+    {
+      "id": "17.6",
+      "titre": "Faire et chronométrer une vraie montée",
+      "minutes": 120,
+      "piece": "f.ci",
+      "deps": [
+        "17.5"
+      ],
+      "option": true,
+      "notions": [
+        "sha256",
+        "kvm"
+      ],
+      "but": "(Option : utile quand une version de Firecracker plus récente que celle de l'étape 4 est publiée ; sans elle, `--rejouer` ne prouve que la procédure.) Un passage réel de `tools/firecracker-bump.sh` est fait sur la machine KVM, son journal est commité dans `docs/upgrades/` et `docs/firecracker-upgrade.md` annonce la durée relevée, moins de 3 h.",
+      "pourquoi": "La recherche 63 §6.1 estime 2 à 3 h pour une montée sans l'avoir mesurée. Un chiffre non mesuré sur ton installation ne vaut pas une promesse. Le journal compte le passage entier, tâches de fond comprises, et doit rester sous 180 minutes ; les 120 minutes de la tâche sont ton travail actif.",
+      "pas": [
+        "Vérifie la version réellement épinglée (l'étape 4 l'a montée) et la dernière version publiée de Firecracker (`gh release list -R firecracker-microvm/firecracker` : la 1.19.0 le 24/12/2026). S'il n'y en a pas de plus récente, utilise `--rejouer` : ce passage prouve alors la procédure, pas une vraie montée, et tu le dis dans la page.",
+        "Lis le changelog avec la liste de mots de `docs/firecracker-upgrade.md` et note `--note lecture_changelog <minutes>` (minutes entières, arrondies).",
+        "Lance `tools/firecracker-bump.sh [--rejouer] X.Y.Z` sur la machine KVM (avec `--rejouer` si le pas 1 n'a trouvé aucune version plus récente) (Docker installé, `~/.config/fire2/kvm-weekly.env` rempli) ; pendant les tests, laisse tourner en tâche de fond.",
+        "Déploie avec Ansible sur le worker d'essai et note `--note deploiement_ansible <minutes>` avec des minutes entières.",
+        "Remplis le tableau de durées de `docs/firecracker-upgrade.md`, commite le journal de `docs/upgrades/` et lance `--rapport`."
+      ],
+      "ou": [
+        {
+          "nom": "ansible/roles/fire2_worker/defaults/main.yml:38",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/defaults/main.yml#L38-L39",
+          "note": "la version épinglée et son sha256 (ligne suivante)"
+        },
+        {
+          "nom": "ansible/roles/fire2_worker/tasks/firecracker.yml:11",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/tasks/firecracker.yml#L11",
+          "note": "où le sha256 est vérifié au téléchargement"
+        },
+        {
+          "nom": "docs/ARCHITECTURE.md:90",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L90",
+          "note": "le script de lancement sans XSAVE à revalider à chaque version"
+        }
+      ],
+      "apres": "Il existe un journal daté d'une montée de Firecracker faite en moins de 3 h, avec chaque étape.",
+      "preuve": {
+        "commandes": "tools/firecracker-bump.sh --rapport | tail -14",
+        "avant": "Le passage est fait sur la machine KVM et le journal est dans `docs/upgrades/`.",
+        "attendu": "Le journal contient les étapes obligatoires, aucune étape en échec, et un total de 180 minutes au plus.",
+        "controles": [
+          {
+            "libelle": "toutes les étapes obligatoires sont dans le journal",
+            "motif": "^etapes_obligatoires=ok$",
+            "aide": "Il manque `pins`, `tests_unitaires`, `integration`, `jailer_e2e` ou `bench` : relance la procédure par le script."
+          },
+          {
+            "libelle": "aucune étape en échec",
+            "absent": "statut=echec",
+            "aide": "La dernière ligne d'une étape est en échec : corrige, relance cette étape par le script, puis relance `--rapport`."
+          },
+          {
+            "libelle": "le passage a duré 3 h ou moins",
+            "motif": "^total_min=(\\d+)$",
+            "max": 180,
+            "aide": "Le journal manque, ou le passage a dépassé 180 minutes : retrouve l'étape la plus longue."
+          }
+        ]
+      },
+      "question": {
+        "q": "Quelle étape a pris le plus de temps, et que changerais-tu pour la prochaine montée ?",
+        "points": [
+          "Les étapes manuelles (changelog, déploiement) pèsent plus que les tests.",
+          "Une étape longue se découpe ou se met en tâche de fond.",
+          "`--rejouer` ne dit rien d'une vraie différence de version."
+        ]
+      },
+      "indices": [
+        "Ouvre `ansible/roles/fire2_worker/tasks/firecracker.yml` : le téléchargement vérifie déjà le sha256.",
+        "Qu'est-ce qui, sur ta machine KVM, te prendrait une heure sans que tu l'aies écrit nulle part : où sont les variables de `jailer_e2e`, où est ton script de lancement pour un hôte sans XSAVE ?",
+        "Quelle étape peut tourner pendant que tu fais autre chose ?"
+      ],
+      "exemple_sortie": "etape=lecture_changelog minutes=25 statut=manuel\netape=pins minutes=1 statut=ok\netape=tests_unitaires minutes=2 statut=ok\netape=integration minutes=6 statut=ok\netape=jailer_e2e minutes=19 statut=ok\netape=bench minutes=14 statut=ok\netape=deploiement_ansible minutes=35 statut=manuel\netapes_obligatoires=ok\ntotal_min=102",
+      "exemple_rate": "etape=lecture_changelog minutes=95 statut=manuel\netape=jailer_e2e minutes=60 statut=ok\netape=deploiement_ansible minutes=70 statut=manuel\netapes_obligatoires=non\ntotal_min=225"
+    },
+    {
+      "id": "17.7",
+      "titre": "Faire travailler un agent une semaine",
+      "minutes": 120,
+      "piece": "f.docs",
+      "deps": [
+        "17.3",
+        "17.4"
+      ],
+      "option": true,
+      "notions": [
+        "mcp"
+      ],
+      "but": "(Option : utile avant d'annoncer la v1.0 à d'autres, quand la liste de ce qui casse risque d'être écrite de mémoire.) Un agent de dev travaille une semaine sur un vrai dépôt avec fire2 par le serveur MCP, et `docs/usage-week.md` liste jour par jour ce qui a marché et ce qui a cassé, avec le commit qui répare chaque casse et le test qui l'accompagne.",
+      "pourquoi": "Aucun test de fire2 ne ressemble à une semaine d'agent : les tests couvrent des scénarios écrits à l'avance, et le serveur MCP n'expose que cinq outils au commit lu (`README.md:107`). Sans cette semaine, la liste de ce que fire2 ne sait pas faire est écrite de mémoire. Le travail de ces 120 minutes est le tien (mise en place, relevé quotidien de 5 minutes, tri final) ; la semaine passe en parallèle. Les corrections n'y comptent pas : chaque casse corrigée est une tâche à part.",
+      "pas": [
+        "Choisis un dépôt que tu fais vraiment avancer, branche le MCP sur ton orchestrateur d'essai (`go build -o ~/.local/bin/fire2-mcp ./cmd/mcp`, puis `claude mcp add` avec `FIRE2_API_URL`, `FIRE2_EMAIL` et `FIRE2_PASSWORD` d'un compte d'essai : le serveur se reconnecte seul, `README.md:107-124`) et dis à l'agent d'utiliser fire2 pour tout ce qui exécute du code.",
+        "Écris d'abord `tools/usage-week-check.sh <journal>`. Une ligne par fait : `AAAA-MM-JJ | ok ou casse | ce qui s'est passé | réf`, avec `réf` valant `commit:<sha>` si c'est corrigé, `ouvert` sinon, `-` pour un `ok`. Il imprime `usage_semaine jours=N entrees=M casses=K corrigees=C ouvertes=O refs_introuvables=R` et refuse moins de 7 jours distincts (message `refus: jours`), une casse sans réf, ou un commit absent de `git cat-file -e`.",
+        "Ajoute au script la ligne `corrections_avec_test=C sur=C` : pour chaque commit cité, `git show --stat` doit montrer un fichier `_test.go` ajouté ou modifié. Il sort en erreur si un commit corrige sans test.",
+        "Chaque jour, note ce qui a cassé ou surpris en une ligne dans `docs/usage-week.md`. Pour chaque casse que tu corriges, écris d'abord le test rouge (un scénario de `test/divergence` ou un test du paquet touché), puis la correction, puis le commit cité dans la ligne.",
+        "Le dernier jour, trie : les casses `ouvert` vont dans une section `Still broken` en tête de `docs/usage-week.md`. Elle peut nourrir `docs/NOT.md` (tâche 17.13), qui ne l'exige pas."
+      ],
+      "ou": [
+        {
+          "nom": "README.md:107",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/README.md#L107",
+          "note": "la section MCP : les cinq outils et la configuration"
+        },
+        {
+          "nom": "cmd/mcp/main.go:36",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/main.go#L36",
+          "note": "FIRE2_API_URL, FIRE2_TOKEN, FIRE2_EMAIL et FIRE2_PASSWORD, lus au démarrage du serveur"
+        },
+        {
+          "nom": "internal/packages/orchestrator/http.go:52",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L52",
+          "note": "les routes de l'API au commit lu"
+        },
+        {
+          "nom": "test/divergence/main_test.go:1",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/test/divergence/main_test.go#L1",
+          "note": "le banc de divergence où ajouter le test rouge d'une casse d'orchestration"
+        }
+      ],
+      "apres": "Il existe un relevé daté d'une semaine d'usage réel, avec chaque casse reliée à un test et à un commit.",
+      "preuve": {
+        "commandes": "echo \"== journal de la semaine\"\ntools/usage-week-check.sh docs/usage-week.md\necho \"== un journal trop court est refusé\"\nD=$(mktemp -d)\nprintf '2027-01-04 | ok | a | -\\n2027-01-05 | ok | b | -\\n' > \"$D/court.md\"\nR=$(tools/usage-week-check.sh \"$D/court.md\" 2>&1); C=$?; echo refus_court=$([ $C -ne 0 ] && grep -q 'refus: jours' <<<\"$R\" && echo oui || echo non)",
+        "avant": "La semaine est terminée : `docs/usage-week.md` couvre au moins 7 jours distincts et ses commits sont dans ton clone.",
+        "attendu": "Le journal compte au moins 7 jours, au moins une casse notée et une corrigée, aucune référence n'est introuvable, chaque correction vient avec un test, et un journal de 2 jours sans autre défaut est refusé.",
+        "controles": [
+          {
+            "libelle": "le journal couvre au moins 7 jours",
+            "motif": "^usage_semaine jours=(\\d+) ",
+            "min": 7,
+            "aide": "Moins de 7 dates distinctes dans le journal."
+          },
+          {
+            "libelle": "au moins une casse est notée",
+            "motif": "^usage_semaine .*\\bcasses=(\\d+) ",
+            "min": 1,
+            "aide": "Aucune casse en une semaine : relis tes notes, ou note ce qui a surpris l'agent."
+          },
+          {
+            "libelle": "au moins une casse est corrigée",
+            "motif": "^usage_semaine .*\\bcorrigees=(\\d+) ",
+            "min": 1,
+            "aide": "Aucune casse corrigée : corrige-en au moins une, avec son test."
+          },
+          {
+            "libelle": "toutes les références existent",
+            "motif": "^usage_semaine .* refs_introuvables=0$",
+            "aide": "Un `commit:` cité n'existe pas dans le dépôt."
+          },
+          {
+            "libelle": "chaque correction vient avec un test",
+            "motif": "^corrections_avec_test=(\\d+) sur=\\1$",
+            "aide": "Un commit de correction n'ajoute ni ne modifie de fichier `_test.go`."
+          },
+          {
+            "libelle": "un journal de 2 jours est refusé",
+            "motif": "^refus_court=oui$",
+            "aide": "`tools/usage-week-check.sh` accepte un journal de moins de 7 jours."
+          }
+        ]
+      },
+      "question": {
+        "q": "Parmi les casses de la semaine, laquelle les tests existants auraient-ils trouvée, et laquelle ne le pouvaient-ils pas ?",
+        "points": [
+          "Les scénarios de `test/divergence` couvrent l'orchestration avec de fausses VM : ils ne voient ni une sortie volumineuse ni une commande longue ni un enchaînement d'outils.",
+          "Une casse que l'agent a vue en une heure d'usage et qu'aucun test n'avait prévue indique le test à ajouter.",
+          "Une casse qui disparaît en relançant n'est pas à corriger tout de suite : note-la `ouvert` avec sa fréquence."
+        ]
+      },
+      "indices": [
+        "Relis `README.md:107` à `README.md:124` : cinq outils MCP, pas de pause ni de fichiers au commit lu. Les étapes précédentes en ajoutent : lesquels l'agent utilise-t-il vraiment ?",
+        "Un journal utile se lit en deux colonnes : ce qui a marché dès le premier essai, et ce qui a demandé de contourner fire2.",
+        "Si tu devais n'en corriger qu'une, laquelle ferait perdre le plus de temps à quelqu'un qui découvre fire2 ?"
+      ],
+      "exemple_sortie": "== journal de la semaine\nusage_semaine jours=7 entrees=31 casses=6 corrigees=4 ouvertes=2 refs_introuvables=0\ncorrections_avec_test=4 sur=4\n== un journal trop court est refusé\nrefus_court=oui",
+      "exemple_rate": "== journal de la semaine\nusage_semaine jours=3 entrees=9 casses=0 corrigees=0 ouvertes=0 refs_introuvables=1\ncorrections_avec_test=2 sur=3\n== un journal trop court est refusé\nrefus_court=non"
+    },
+    {
+      "id": "17.8",
+      "titre": "Des erreurs JSON qui disent si on peut réessayer",
+      "minutes": 105,
+      "piece": "o.api",
+      "deps": [
+        "etape:16"
+      ],
+      "notions": [
+        "reessai",
+        "mcp"
+      ],
+      "but": "Les erreurs de `http.go` et `auth_http.go` sont un JSON `{\"error_code\",\"message\",\"retryable\"}`, avec `Retry-After` quand le délai est connu, l'outil MCP lit ce JSON pour dire à l'agent s'il doit réessayer, et le client web affiche le `message`. Les routes ajoutées aux étapes 3 à 16 dans d'autres fichiers restent à la tâche en option 17.9.",
+      "pourquoi": "Au commit lu, l'API répond ses erreurs en texte brut (54 appels à `http.Error` dans `internal/packages/orchestrator`) et le client MCP devine si on peut réessayer d'après le seul code HTTP (`cmd/mcp/tools.go:44`). Une fois la v1.0 publiée, changer la forme des erreurs casse les clients ; avant, c'est un changement interne (critère « surface minimale de l'API pour un agent », n° 15 de `recherche/80-ecarts-fire2-e2b.md` §4). Deux clients lisent ces erreurs : le serveur MCP et la console web, qui montre le corps tel quel (`web/src/api/client.ts:56`) et afficherait du JSON brut.",
+      "pas": [
+        {
+          "fais": "Écris d'abord, dans `internal/packages/orchestrator`, `TestErrorShape` et `TestNoPlainHTTPError`.",
+          "points": [
+            "`TestErrorShape` : un tableau où chaque cas donne le code HTTP, l'`error_code`, `retryable` et la présence de `Retry-After`. Cas obligatoires : `worker_unreachable` réessayable avec `Retry-After`, `snapshot_incompatible` et `quota_exceeded` non réessayables.",
+            "`TestNoPlainHTTPError` : lit les fichiers `.go` hors tests du paquet, sauf ceux de la liste `fichiersExclus`, échoue pour chaque `http.Error(` trouvé et journalise `exclus=<n>`, le nombre de fichiers exclus.",
+            "`fichiersExclus` : les fichiers autres que `http.go` et `auth_http.go` qui contiennent `http.Error(` (`grep -l 'http.Error(' internal/packages/orchestrator/*.go`). Ceux des routes ajoutées aux étapes 3 à 16 relèvent de 17.9.",
+            "Les deux tests sont rouges : `writeError` n'existe pas, et le second compte les appels qui restent."
+          ]
+        },
+        {
+          "fais": "Écris `writeError(w, status, code, message, retryable, retryAfter)`, qui répond toujours en JSON.",
+          "points": [
+            "Réponse : `Content-Type: application/json`, corps `{\"error_code\":…,\"message\":…,\"retryable\":…}`, et `Retry-After` en secondes quand `retryAfter` est donné.",
+            "`retryable` vient de la table des codes du pas suivant, pas du seul statut : un 503 peut être définitif.",
+            "`500` et `502` : recommandés non réessayables, parce que rejouer une création dont on ignore le sort en fait deux (17.10 y répond pour le create). Mets-les réessayables seulement si ton client envoie toujours une clé d'idempotence."
+          ]
+        },
+        {
+          "fais": "Dans le même fichier, écris la table des codes stables, au plus une douzaine, chacun avec son statut et son `retryable` : c'est le contrat.",
+          "points": [
+            "Noms exacts, lus par la preuve : `unauthenticated` (401), `invalid_request` (400) et `not_found` (404), tous non réessayables.",
+            "Réessayables avec `Retry-After: 30` : `cluster_full` (503, `http.go:236`), `worker_unreachable` (503) et `worker_full` (503).",
+            "`snapshot_incompatible` : 503, non réessayable, sans `Retry-After`, car le refus dure jusqu'au retour du noyau d'origine (15.3 pas 4). 15.10 ne lui en pose déjà pas : vérifie seulement que `writeError` n'en ajoute pas.",
+            "`quota_exceeded` : 429, non réessayable, car il ne cède qu'après une suppression ou une expiration (3.4 si tu l'as faite). Autres exemples : `conflict` (409, non réessayable) et `internal` (500, non réessayable).",
+            "Reprends les noms de 15.10 : ses trois refus (`worker_unreachable`, `worker_full`, `snapshot_incompatible`) rendent déjà `error_code` et `message` mais pas `retryable` : fais-les passer par `writeError`."
+          ]
+        },
+        {
+          "fais": "Remplace chaque `http.Error(` de `http.go`, puis de `auth_http.go` (le refus d'authentification compris), par `writeError` avec le code de la table.",
+          "points": [
+            "Aucun code ne convient : ajoute-le à la table et à `docs/API.md`. Exemples : `forbidden` (403), `payload_too_large` (413), `request_unsatisfiable` (422), `sandbox_unavailable` (503, réessayable), `timeout` (504). `idempotency_key_reused` (17.10) y entre de même.",
+            "Ajoute `Retry-After` aux `ExposedHeaders` de `cors.Options` (`app.go:35`) : sans cela un navigateur ne le lit pas.",
+            "Dans `web/src/api/client.ts:56`, quand le corps est du JSON avec un champ `message`, passe ce `message` à `ApiError` au lieu du texte brut ; sinon garde le texte.",
+            "Rien à changer dans la trousse : `f2 run` lit déjà les deux formats et imprime `f2 run: <error_code>: <message>`."
+          ]
+        },
+        "Dans `cmd/mcp`, écris d'abord `TestMCPErrorParsesJSON` (serveur `httptest`, deux cas : un corps JSON, un corps en texte). Puis fais lire le corps JSON par `apiError` (`client.go:31`) et par `toolError` (`tools.go:44`) : avec `error_code`, le message de l'outil donne `<code>: <message>` puis `retry: yes, after <n> s` ou `retry: no` ; sans, l'ancien texte, pour un serveur plus ancien.",
+        "Décris la forme, la table des codes avec le `retryable` de chacun dans une section `Errors` de `docs/API.md` (en anglais). Lance la preuve."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/orchestrator/http.go:101",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L101",
+          "note": "createSandbox : les premiers `http.Error`, avec le texte brut d'aujourd'hui"
+        },
+        {
+          "nom": "internal/packages/orchestrator/http.go:236",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L236",
+          "note": "le seul 503 qui pose déjà `Retry-After` (cluster plein)"
+        },
+        {
+          "nom": "cmd/mcp/client.go:31",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/client.go#L31",
+          "note": "apiError : « the API answers errors in plain text »"
+        },
+        {
+          "nom": "cmd/mcp/tools.go:44",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/tools.go#L44",
+          "note": "toolError : devine le conseil de nouvelle tentative d'après le code HTTP"
+        },
+        {
+          "nom": "internal/app/app.go:35",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/app.go#L35",
+          "note": "les options CORS : les en-têtes exposés au navigateur"
+        },
+        {
+          "nom": "web/src/api/client.ts:56",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/web/src/api/client.ts#L56",
+          "note": "le corps d'une erreur est lu comme du texte"
+        }
+      ],
+      "apres": "Chaque erreur de l'API dit son code stable et si un nouvel essai a un sens, et l'agent le lit dans l'outil MCP.",
+      "preuve": {
+        "commandes": "echo \"== les trois tests (sans VM)\"\ngo test -count=1 -v -run '^(TestErrorShape|TestNoPlainHTTPError|TestMCPErrorParsesJSON)$' ./internal/packages/orchestrator ./cmd/mcp 2>&1 | grep -E '^(--- |FAIL)'\necho \"== erreurs réelles\"\nforme() { local c; c=$(sed -n 's/^http=//p' <<<\"$1\"); echo \"$2=$c $(head -1 <<<\"$1\" | jq -r '\"\\(.error_code) retryable=\\(.retryable)\"' 2>/dev/null || echo pas_json)\"; }\nforme \"$(f2 api POST /api/sandboxes '{}')\" invalide\nforme \"$(f2 api GET /api/sandboxes/inconnu)\" inconnue\nforme \"$(curl -sS --max-time 20 -w '\\nhttp=%{http_code}\\n' \"http://$API_HOST/api/sandboxes\")\" sans_jeton",
+        "avant": "API_HOST pointe sur ton orchestrateur d'essai (jamais la production), `f2.sh` est chargé, le jeton existe et `jq` est installé.",
+        "attendu": "Les trois tests passent, et les trois erreurs réelles (corps invalide, sandbox inconnue, appel sans jeton) rendent un JSON avec leur code et `retryable=false`.",
+        "controles": [
+          {
+            "libelle": "la forme, l'absence d'`http.Error` et la lecture côté MCP sont testées",
+            "compte": "^--- PASS: (TestErrorShape|TestNoPlainHTTPError|TestMCPErrorParsesJSON)\\b",
+            "min": 3,
+            "aide": "Un test manque ou échoue : `TestNoPlainHTTPError` nomme le fichier et la ligne de chaque `http.Error(` qui reste."
+          },
+          {
+            "libelle": "un corps invalide rend 400 et `invalid_request`, non réessayable",
+            "motif": "^invalide=400 invalid_request retryable=false$",
+            "aide": "La réponse n'est pas le JSON attendu : un `http.Error` reste dans `createSandbox`."
+          },
+          {
+            "libelle": "une sandbox inconnue rend 404 et `not_found`",
+            "motif": "^inconnue=404 not_found retryable=false$",
+            "aide": "La route `GET /{id}` répond encore en texte, ou le code est autre."
+          },
+          {
+            "libelle": "un appel sans jeton rend 401 et `unauthenticated`",
+            "motif": "^sans_jeton=401 unauthenticated retryable=false$",
+            "aide": "La réponse n'est pas un JSON avec `error_code` égal à `unauthenticated` : l'intergiciel répond en texte brut, ou le code porte un autre nom."
+          },
+          {
+            "libelle": "aucune réponse en texte brut",
+            "absent": "pas_json|^--- FAIL",
+            "aide": "Une des réponses n'est pas du JSON, ou un test échoue."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi `retryable` est-il faux pour une `500`, alors qu'un agent voudrait réessayer ?",
+        "points": [
+          "Un `503` est refusé avant tout effet : le rejouer ne fait rien en double. Une `500` ne dit pas si la sandbox a été créée.",
+          "Un agent qui rejoue un create qui a réussi à moitié prend deux places de capacité.",
+          "Avec une clé d'idempotence (17.10), la règle peut s'assouplir : c'est le cas où choisir l'autre option."
+        ]
+      },
+      "indices": [
+        "Lis `internal/packages/orchestrator/http.go:236` : un cluster plein pose déjà `Retry-After: 30`. Compte ensuite les `http.Error(` du paquet avec `grep -c`.",
+        "Un code d'erreur stable est un contrat : un client écrit `if code == \"cluster_full\"`. Que casse un changement de nom, que ne casse pas un changement de `message` ?",
+        "Quand un agent lit « 503 », doit-il toujours réessayer ? Compare `cluster_full` et `snapshot_incompatible`. Qu'est-ce que le serveur sait, au moment de répondre, que le client ne sait pas ?"
+      ],
+      "exemple_sortie": "== les trois tests (sans VM)\n--- PASS: TestErrorShape (0.00s)\n--- PASS: TestNoPlainHTTPError (0.00s)\n--- PASS: TestMCPErrorParsesJSON (0.00s)\n== erreurs réelles\ninvalide=400 invalid_request retryable=false\ninconnue=404 not_found retryable=false\nsans_jeton=401 unauthenticated retryable=false",
+      "exemple_rate": "== les trois tests (sans VM)\n--- PASS: TestErrorShape (0.00s)\n--- FAIL: TestNoPlainHTTPError (0.00s)\nFAIL\n== erreurs réelles\ninvalide=400 pas_json\ninconnue=404 pas_json\nsans_jeton=401 unauthenticated retryable=false"
+    },
+    {
+      "id": "17.9",
+      "titre": "Passer les routes ajoutées au JSON d'erreur",
+      "minutes": 60,
+      "piece": "o.api",
+      "option": true,
+      "but": "(Option : utile quand les routes ajoutées aux étapes 3 à 16 répondent encore en texte brut ; sans elle, ces erreurs restent hors du contrat de 17.8.) Plus aucun fichier du paquet `orchestrator` n'est dans `fichiersExclus`, et les 404 et 405 de chi rendent le même JSON.",
+      "pourquoi": "Un client qui lit `error_code` sur `POST /api/sandboxes` et reçoit du texte sur une route ajoutée plus tard doit garder deux chemins de lecture. Les routes d'API, de processus, de fichiers, de workers et de checkpoints des étapes 3 à 16 n'existent pas au commit lu : leur nombre d'appels à `http.Error(` se compte avec `grep -c` sur ton dépôt.",
+      "pas": [
+        "Compte les `http.Error(` des fichiers de `fichiersExclus` (`grep -c 'http.Error('` fichier par fichier) : c'est la taille de la tâche. Si elle dépasse 60 minutes, fais un fichier, lance les tests, et arrête-toi là.",
+        {
+          "fais": "Remplace-les par `writeError` (17.8), avec un code de la table : ajoute un code seulement si aucun ne convient, et écris-le dans la section `Errors` de `docs/API.md`.",
+          "points": [
+            "Le 409 de 16.4 est déjà du JSON (`{\"error\":\"has_sandboxes\",\"count\":N}`) et échappe au `grep` : passe-le aussi par `writeError`, avec `has_sandboxes` ou `has_snapshots` comme `error_code` et le nombre dans `message`."
+          ]
+        },
+        "Donne le même corps aux réponses 404 et 405 de chi (`r.NotFound` et `r.MethodNotAllowed`, `internal/app/app.go:56`) : `not_found` et `method_not_allowed`.",
+        "Vide `fichiersExclus` de `TestNoPlainHTTPError` : le test journalise `exclus=0`. Lance la preuve."
+      ],
+      "ou": [
+        {
+          "nom": "internal/app/app.go:56",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/app.go#L56",
+          "note": "le routeur chi, où se posent `NotFound` et `MethodNotAllowed`"
+        },
+        {
+          "nom": "internal/packages/orchestrator/http.go:101",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L101",
+          "note": "`createSandbox`, un exemple de route convertie en 17.8"
+        }
+      ],
+      "deps": [
+        "17.8"
+      ],
+      "notions": [
+        "reessai"
+      ],
+      "apres": "Toutes les erreurs du paquet `orchestrator` ont la même forme, y compris celles d'une route inconnue.",
+      "preuve": {
+        "avant": "API_HOST pointe sur ton orchestrateur d'essai (jamais la production), `f2.sh` est chargé, le jeton existe et `jq` est installé.",
+        "commandes": "echo \"== tests (sans VM)\"\ngo test -count=1 -v -run '^(TestErrorShape|TestNoPlainHTTPError)$' ./internal/packages/orchestrator 2>&1 | grep -E '^(--- |FAIL)|exclus='\necho \"== route inconnue\"\nR=$(f2 api GET /api/route-qui-n-existe-pas)\necho \"route_inconnue=$(sed -n 's/^http=//p' <<<\"$R\") $(head -1 <<<\"$R\" | jq -r '\"\\(.error_code) retryable=\\(.retryable)\"' 2>/dev/null || echo pas_json)\"",
+        "attendu": "Les deux tests passent, `TestNoPlainHTTPError` journalise `exclus=0`, et une route inconnue rend 404 avec `not_found` et `retryable=false`.",
+        "controles": [
+          {
+            "libelle": "la forme des erreurs et l'absence de `http.Error` sont testées",
+            "compte": "^--- PASS: (TestErrorShape|TestNoPlainHTTPError)\\b",
+            "min": 2,
+            "aide": "Un test manque ou échoue : `TestNoPlainHTTPError` nomme le fichier et la ligne de chaque `http.Error(` qui reste."
+          },
+          {
+            "libelle": "plus aucun fichier n'est exclu du test",
+            "motif": "exclus=0[ \\t]*$",
+            "aide": "`fichiersExclus` n'est pas vide, ou le test ne journalise pas `exclus=<n>`."
+          },
+          {
+            "libelle": "une route inconnue rend 404 et `not_found`, non réessayable",
+            "motif": "^route_inconnue=404 not_found retryable=false$",
+            "aide": "Le routeur chi répond encore en texte brut : pose `NotFound` sur le routeur."
+          },
+          {
+            "libelle": "aucune réponse en texte brut",
+            "absent": "pas_json|^--- FAIL",
+            "aide": "Une réponse n'est pas du JSON, ou un test échoue."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi faire échouer un test sur chaque `http.Error(` restant plutôt que relire le code une fois ?",
+        "points": [
+          "Une route ajoutée plus tard avec `http.Error(` casse le contrat sans que personne le voie.",
+          "Le test nomme le fichier et la ligne : la correction est immédiate.",
+          "Une liste d'exclusion qui doit finir vide dit ce qui reste à faire."
+        ]
+      },
+      "indices": [
+        "`grep -c 'http.Error('` sur chaque fichier de `fichiersExclus` : lequel pèse le plus ?",
+        "Un routeur donne un gestionnaire par défaut pour une route inconnue et un autre pour une méthode refusée : où se posent-ils sur un routeur chi ?",
+        "Quel code de la table de 17.8 convient à une route qui refuse une méthode : `invalid_request` ou un code à toi ?"
+      ],
+      "exemple_sortie": "== tests (sans VM)\n    http_errors_test.go:31: exclus=0\n--- PASS: TestErrorShape (0.00s)\n--- PASS: TestNoPlainHTTPError (0.00s)\n== route inconnue\nroute_inconnue=404 not_found retryable=false",
+      "exemple_rate": "== tests (sans VM)\n    http_errors_test.go:31: exclus=3\n--- PASS: TestErrorShape (0.00s)\n--- FAIL: TestNoPlainHTTPError (0.00s)\nFAIL\n== route inconnue\nroute_inconnue=404 pas_json"
+    },
+    {
+      "id": "17.10",
+      "titre": "Rejouer une création sans en faire deux",
+      "minutes": 90,
+      "piece": "o.api",
+      "deps": [
+        "17.8"
+      ],
+      "notions": [
+        "idempotence"
+      ],
+      "but": "`POST /api/sandboxes` accepte un en-tête `Idempotency-Key` : rejouer le même corps avec la même clé rend la sandbox déjà créée (200, en-tête `Idempotent-Replayed: true`) au lieu d'en créer une seconde, et la même clé avec un autre corps est refusée en 422.",
+      "pourquoi": "Aujourd'hui, `createSandbox` attend la fin du job avant de répondre (`internal/packages/orchestrator/http.go:101`) : un client dont la réponse s'est perdue ne sait pas si la sandbox existe, et rejouer son appel en crée une seconde, qui prend une place de capacité de plus (critère « surface minimale de l'API pour un agent », n° 15 de `recherche/80-ecarts-fire2-e2b.md` §4). La tâche 17.8 a rendu les erreurs réessayables lisibles ; sans cette tâche, « réessaye » reste un conseil dangereux pour un create.",
+      "pas": [
+        {
+          "fais": "Écris d'abord `TestCreateIdempotent` (tag `integration`, même montage que `TestPauseResumeRoutes` de 15.10) : il journalise `route <cas> -> <code>`.",
+          "points": [
+            "`sans_cle` : 201 deux fois, avec deux ids.",
+            "`rejeu_meme_corps` : 200 avec le même id.",
+            "`rejeu_autre_corps` : 422 `idempotency_key_reused`.",
+            "`rejeu_autre_compte` : 201, car la clé est propre à un compte.",
+            "`rejeu_apres_echec` : 201, car la première tentative a fini `failed` et la clé est libérée.",
+            "`deux_envois_ensemble` : `200+201`, car le même appel lancé deux fois en même temps ne crée qu'une sandbox.",
+            "Ces cas sont rouges : aujourd'hui un rejeu rend 201 et un second id."
+          ]
+        },
+        "Écris la migration `idempotency_keys (user_id, key, body_hash, sandbox_id, created_at)`, clé primaire `(user_id, key)`, `sandbox_id` qui référence `sandboxes`, au numéro qui suit la dernière migration de `internal/db/migrations/` (au commit lu, `014_worker_inactive_since.sql` ; les étapes précédentes en ajoutent). Lis le corps en octets avant de le décoder (aujourd'hui `json.NewDecoder(r.Body)`) pour calculer `body_hash`, un sha256.",
+        {
+          "fais": "Dans `createSandbox`, quand l'en-tête est là, insère la clé dans la transaction qui insère la sandbox (`http.go:178`), par `INSERT … ON CONFLICT DO NOTHING`.",
+          "points": [
+            "Ligne existante, même `body_hash` et sandbox pas en `stopped`, `failed`, `cleanup_pending` ou `cleaned_up` (`internal/packages/sandbox/model.go:8`) : rends cette sandbox (200, `Idempotent-Replayed: true`), sans job ni insertion.",
+            "Ligne existante avec un autre `body_hash` : 422 par `writeError` (17.8).",
+            "Sandbox morte, ou ligne de plus de 24 h : supprime la clé et continue comme pour une création neuve.",
+            "Deux requêtes simultanées : la seconde attend sur l'index unique, puis rejoue. Le comportement d'`ON CONFLICT` face à une transaction en cours est non vérifié ici : le cas `deux_envois_ensemble` le vérifie."
+          ]
+        },
+        "Ajoute `Idempotency-Key` aux `AllowedHeaders` de `cors.Options` (`app.go:38` : seulement `Authorization` et `Content-Type` aujourd'hui) et `Idempotent-Replayed` aux `ExposedHeaders`. Dans `docs/API.md`, décris la clé, ses 24 h et les trois réponses, et dis que le rejeu peut montrer une sandbox encore `pending` : le client relit `GET /api/sandboxes/{id}`.",
+        "Lance la preuve sur la pile d'essai : la même clé deux fois, puis avec un autre corps."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/orchestrator/http.go:101",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L101",
+          "note": "createSandbox, qui attend la fin du job avant de répondre"
+        },
+        {
+          "nom": "internal/packages/orchestrator/http.go:178",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L178",
+          "note": "la transaction qui insère la sandbox et le job : la clé y entre aussi"
+        },
+        {
+          "nom": "internal/app/app.go:38",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/app.go#L38",
+          "note": "les en-têtes acceptés par CORS : `Idempotency-Key` n'y est pas"
+        },
+        {
+          "nom": "internal/db/migrations/014_worker_inactive_since.sql:1",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/db/migrations/014_worker_inactive_since.sql#L1",
+          "note": "la dernière migration au commit lu : le modèle du nom et du format"
+        },
+        {
+          "nom": "internal/packages/sandbox/model.go:8",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/model.go#L8",
+          "note": "les statuts d'une sandbox : lesquels comptent comme morts"
+        }
+      ],
+      "apres": "Un client qui ne sait pas si son create a abouti le rejoue avec la même clé et obtient la même sandbox, jamais une seconde.",
+      "preuve": {
+        "commandes": "echo \"== contrats HTTP\"\ngo test -count=1 -v -tags integration -run '^TestCreateIdempotent$' ./internal/packages/orchestrator/ 2>&1 | grep -E '^(--- |ok|FAIL|panic)| route '\necho \"== même clé, deux appels, sur la pile d'essai\"\nT=${FIRE2_TOKEN:-$(cat .sandbox/token-local)}\npost() { printf 'header = \"Authorization: Bearer %s\"\\n' \"$T\" | curl -sS --max-time 120 -K - -H 'Content-Type: application/json' -H \"Idempotency-Key: $1\" -w '\\nhttp=%{http_code}\\n' --data \"$2\" \"http://$API_HOST/api/sandboxes\"; }\nK=$(cat /proc/sys/kernel/random/uuid)\nN0=$(f2 api GET /api/sandboxes | head -1 | jq length)\nA=$(post \"$K\" '{\"runtime\":\"node\",\"ttl\":600}'); B=$(post \"$K\" '{\"runtime\":\"node\",\"ttl\":600}'); C=$(post \"$K\" '{\"runtime\":\"node\",\"ttl\":900}')\nIA=$(head -1 <<<\"$A\" | jq -r .id)\necho \"premier=$(sed -n 's/^http=//p' <<<\"$A\")\"\necho \"rejeu=$(sed -n 's/^http=//p' <<<\"$B\") meme_id=$([ -n \"$IA\" ] && [ \"$IA\" = \"$(head -1 <<<\"$B\" | jq -r .id)\" ] && echo oui || echo non)\"\necho \"autre_corps=$(sed -n 's/^http=//p' <<<\"$C\") $(head -1 <<<\"$C\" | jq -r .error_code)\"\nsleep 1\necho \"crees=$(( $(f2 api GET /api/sandboxes | head -1 | jq length) - N0 ))\"\nfor X in \"$A\" \"$B\" \"$C\"; do I=$(head -1 <<<\"$X\" | jq -r '.id // empty'); [ -n \"$I\" ] && echo \"$I\"; done | sort -u | while read -r I; do f2 rm \"$I\"; done",
+        "avant": "API_HOST pointe sur ton orchestrateur d'essai (jamais la production), `f2.sh` est chargé, le jeton existe, `jq` est installé. Le test d'intégration demande Postgres, comme `TestPauseResumeRoutes`.",
+        "attendu": "Les cas du contrat donnent leurs codes ; sur la pile d'essai, le premier appel crée (201), le rejeu rend la même sandbox (200), le même rejeu avec un autre corps est refusé en 422, et une seule sandbox existe.",
+        "controles": [
+          {
+            "libelle": "le test des routes passe",
+            "motif": "^--- PASS: TestCreateIdempotent\\b",
+            "aide": "Le test manque ou échoue : relis les cas de la première étape."
+          },
+          {
+            "libelle": "chaque cas rend le code attendu",
+            "compte": "route (rejeu_meme_corps -> 200|rejeu_autre_corps -> 422|rejeu_autre_compte -> 201|rejeu_apres_echec -> 201|deux_envois_ensemble -> 200\\+201)\\b",
+            "min": 5,
+            "aide": "Un cas manque ou a un autre code : le plus probable est une clé qui n'est pas propre à un compte, ou une clé qui reste après un échec."
+          },
+          {
+            "libelle": "sur la pile d'essai : même sandbox au rejeu, refus avec un autre corps, une seule sandbox créée",
+            "compte": "^(premier=201|rejeu=200 meme_id=oui|autre_corps=422 idempotency_key_reused|crees=1)$",
+            "min": 4,
+            "aide": "Le rejeu a créé une seconde sandbox (`crees` dépasse 1), ou l'autre corps est accepté, ou l'en-tête `Idempotency-Key` n'est pas lu."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi la clé est-elle insérée dans la même transaction que la sandbox, et pourquoi est-elle propre à un compte ?",
+        "points": [
+          "Deux transactions qui écrivent la même clé se retrouvent sur l'index unique : la base décide qui crée, sans verrou dans le code.",
+          "Si la clé était écrite avant ou après, un plantage entre les deux laisserait une clé sans sandbox, ou une sandbox sans clé.",
+          "Une clé choisie par un client ne doit jamais faire lire à un autre compte la sandbox du premier."
+        ]
+      },
+      "indices": [
+        "Regarde `internal/packages/orchestrator/http.go:178` : la ligne de la sandbox et le job entrent dans une seule transaction. Qu'ajoute la clé à cette transaction ?",
+        "Une clé d'idempotence est choisie par le client et retenue par le serveur ; l'idée vient de l'API de paiement de Stripe. Qu'attend un client qui rejoue : le même résultat, ou le même effet ?",
+        "Si la première tentative a échoué (cluster plein), que doit rendre le rejeu : l'échec d'hier, ou une nouvelle tentative ?"
+      ],
+      "exemple_sortie": "== contrats HTTP\n--- PASS: TestCreateIdempotent (4.81s)\n    http_create_test.go:88: route sans_cle -> 201\n    http_create_test.go:96: route rejeu_meme_corps -> 200\n    http_create_test.go:103: route rejeu_autre_corps -> 422\n    http_create_test.go:111: route rejeu_autre_compte -> 201\n    http_create_test.go:119: route rejeu_apres_echec -> 201\n    http_create_test.go:131: route deux_envois_ensemble -> 200+201\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t5.020s\n== même clé, deux appels, sur la pile d'essai\npremier=201\nrejeu=200 meme_id=oui\nautre_corps=422 idempotency_key_reused\ncrees=1\nsuppression http=202",
+      "exemple_rate": "== contrats HTTP\n--- FAIL: TestCreateIdempotent (4.90s)\n    http_create_test.go:96: route rejeu_meme_corps -> 201\n    http_create_test.go:103: route rejeu_autre_corps -> 201\nFAIL\n== même clé, deux appels, sur la pile d'essai\npremier=201\nrejeu=201 meme_id=non\nautre_corps=201 null\ncrees=3\nsuppression http=202"
+    },
+    {
+      "id": "17.11",
+      "titre": "Rafale, cycles et scénario dix fois",
+      "minutes": 120,
+      "piece": "f.mesure",
+      "deps": [
+        "17.2",
+        "17.4"
+      ],
+      "notions": [
+        "rafale",
+        "percentile"
+      ],
+      "but": "`make charge` lance sur ta pile d'essai 20 rafales de créations égales à la capacité du parc, chacune suivie d'une création de plus qui doit être refusée vite, 1000 cycles create / exec / delete et dix passages du scénario de l'étape 10. Il écrit un JSON daté dans `docs/mesures/charge/`, avec l'état de l'hôte avant et après.",
+      "pourquoi": "Au commit lu, aucun chiffre ne dit ce que fire2 fait quand tout le parc est plein, ni ce qu'il laisse sur l'hôte après mille créations : la capacité d'un worker est un nombre de places (`Capacity` dans `internal/packages/orchestrator/event_grpc.go:244`) et un cluster plein rend `503` avec `Retry-After` (`http.go:236`). Les critères de rafale, de scénario d'agent et d'absence de fuite (n° 2, 9 et 10 de `recherche/80-ecarts-fire2-e2b.md` §4) demandent ces mesures ; sans elles, la page de la tâche 17.13 les marquerait `not met` sans chiffre.",
+      "pas": [
+        {
+          "fais": "Écris d'abord `TestChargeResume` dans `cmd/fire2-bench` : il teste une fonction pure `resumeRafale`, rouge tant qu'elle n'existe pas.",
+          "points": [
+            "Entrée : les rafales, une liste de résultats par rafale ; un résultat est une durée, un code HTTP et une erreur.",
+            "Sortie : le plus petit nombre de réussites d'une rafale, le p95 de toutes les durées et la pire création en trop (d'abord un code autre que 503, sinon la durée la plus longue).",
+            "Une création qui expire compte comme échec et n'est jamais retirée."
+          ]
+        },
+        {
+          "fais": "Ajoute `-charge` à `cmd/fire2-bench`, avec `-rafales N` (20 par défaut : le scénario S2 de `recherche/80-ecarts-fire2-e2b.md` §4 le demande).",
+          "points": [
+            "Capacité : la somme du champ `capacity` des workers `active` de `GET /api/workers` (3.10).",
+            "Une rafale : autant de créations que de places, lâchées ensemble (un canal fermé ou un `sync.WaitGroup`), chacune réessayant `true` jusqu'au premier succès.",
+            "Création de trop : quand toutes ont répondu, une de plus doit rendre `503` ; note le code et la durée. Si elle met une minute, le worker ne répond pas assez vite « plein » : c'est le sujet de 9.11.",
+            "Entre deux rafales : supprime tout et attends que `GET /api/sandboxes` n'en liste plus.",
+            "JSON : `rafale` contient `rafales` (jouées), `n` (créations d'une rafale), `reussies` (le plus petit nombre de réussites d'une rafale), `p95_ms` (toutes les durées) et `refus` (`code` et `ms` de la pire création en trop). La capacité va à la racine, sous `capacite`.",
+            "Plafond par compte : si tu as fait 3.4, il vaut 10 par défaut. Relance l'orchestrateur d'essai avec `SANDBOX_MAX_PER_USER=0 bash ~/fire2-api-essai.sh` avant `make charge` et `make charge-heure`, sinon la 11e création reçoit un 429 `quota_exceeded` et la création de trop ne rend pas 503. Remets les défauts ensuite."
+          ]
+        },
+        {
+          "fais": "Ajoute `-cycles N` (1000 par défaut), exécutés l'un après l'autre : créer, `true` en exec, supprimer.",
+          "points": [
+            "Compte les échecs, chaque `503` du premier exec (`premier_exec_503`) et la durée totale en secondes (décimales permises).",
+            "Chronomètre chaque suppression, de l'appel `DELETE` jusqu'à ce que `GET /api/sandboxes` ne liste plus la sandbox : le critère 10 demande 300 ms au plus.",
+            "JSON `cycles` : `{n, echecs, duree_s, premier_exec_503, suppression_p50_ms, suppression_p95_ms}`. La preuve exige 0 échec et `premier_exec_503=0` : 2.7 ne laisse dire `running` que si l'agent répond (critère 3). Au-dessus de 0, relis 2.7 avant de continuer.",
+            "Écris `tools/restes-hote.sh` : une ligne `clé=N` par reste sur l'hôte (processus `firecracker`, shim, volumes dm, netns, cartes veth et tap, cgroups, dossiers de jail sous `/srv/jailer/firecracker`, la liste de `assertB1`, `jailer_e2e_test.go:111`).",
+            "`-hote` (`local` ou un nom ssh, comme `FIRE2_HOTE`) : le banc lance ce script avant et après les rafales et les cycles, par l'aide root de 17.2, qui refuse une machine non déclarée par `f2 essai`. Il écrit `restes_avant` et `restes_apres` (deux objets `clé: N`).",
+            "Mémoire : par la même aide, relève `MemAvailable` de `/proc/meminfo` de l'hôte avant et après, dans `memoire` : `{avant_ko, apres_ko}`."
+          ]
+        },
+        {
+          "fais": "Ajoute la cible `charge` du `Makefile`, avec les mêmes variables et les mêmes gardes que `bench`.",
+          "points": [
+            "Elle lance le banc `-charge -hote $(FIRE2_HOTE)`.",
+            "Elle lance ensuite `go test -tags recette -count=10 -timeout 4h -v -run '^TestRecetteDevAgent$' ./cmd/mcp` : le scénario de 10.16, qui pousse une branche dix fois. Le jeton de poussée de 17.4 doit rester valable pendant tout le lancement.",
+            "Variables du scénario : `FIRE2_API_URL=http://$(API_HOST)`, `FIRE2_TOKEN` et `F2_DEPOT_URL`, le fork d'essai de 10.16.",
+            "Elle compte les lignes `--- PASS` et `--- FAIL`, puis fusionne `scenario: {passages, reussis}` (au niveau de `rafale`, `cycles`, `restes_avant`, `restes_apres` et `memoire`) dans `docs/mesures/charge/AAAA-MM-JJ-<commit>.json`.",
+            "Ce JSON porte aussi `commit`, `date`, `cpu_model` et `xsave` (la fonction de 17.1). Le débit réseau et la tenue d'une heure sont à 17.12.",
+            "Lance `make charge` en arrière-plan (`tmux` ou `nohup`) : 20 rafales, 1000 cycles et dix passages durent bien plus de 120 minutes, et le temps machine n'y compte pas. Commite le JSON écrit dans `docs/mesures/charge/`, puis joue la preuve."
+          ]
+        }
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/orchestrator/http.go:236",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L236",
+          "note": "un cluster plein rend 503 avec `Retry-After: 30`"
+        },
+        {
+          "nom": "internal/packages/orchestrator/event_grpc.go:244",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/event_grpc.go#L244",
+          "note": "`Capacity`, le nombre de places que le worker annonce"
+        },
+        {
+          "nom": "internal/packages/sandboxmgr/jailer_e2e_test.go:111",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandboxmgr/jailer_e2e_test.go#L111",
+          "note": "assertB1 : la liste de ce qu'une sandbox supprimée ne doit pas laisser"
+        },
+        {
+          "nom": "cmd/worker/CLAUDE.md:36",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/worker/CLAUDE.md#L36",
+          "note": "où vivent les jails : `<base>/firecracker/<id>/root`, base `/srv/jailer` par défaut"
+        },
+        {
+          "nom": "test/divergence/bench_test.go:22",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/test/divergence/bench_test.go#L22",
+          "note": "le banc existant : un modèle de test de banc"
+        }
+      ],
+      "prediction": "Si le parc compte K places, quel p95 attends-tu pour K créations lâchées ensemble, et en combien de millisecondes la K+1 est-elle refusée ? Écris les deux avant de lancer.",
+      "apres": "Un JSON daté dit ce que fire2 fait à pleine capacité, après mille cycles et dix scénarios d'agent, et ce qu'il laisse sur l'hôte.",
+      "preuve": {
+        "commandes": "echo \"== le résumé de la rafale (sans VM)\"\ngo test -count=1 -v -run '^TestChargeResume$' ./cmd/fire2-bench 2>&1 | grep -E '^(--- |FAIL)'\nJ=$(ls docs/mesures/charge/*.json 2>/dev/null | sort | tail -1)\necho \"fichier=$(basename \"$J\")\"\necho \"== rafale\"\njq -r '\"capacite=\\(.capacite) rafales=\\(.rafale.rafales) rafale=\\(.rafale.n) reussies=\\(.rafale.reussies) p95_ms=\\(.rafale.p95_ms)\"' \"$J\"\necho \"rafale_complete=$(jq -r 'if .capacite > 0 and .rafale.rafales >= 20 and .rafale.n == .capacite and .rafale.reussies == .rafale.n and (.rafale.p95_ms // 1e9) <= 3000 and .rafale.refus.code == 503 and (.rafale.refus.ms // 1e9) <= 1000 then \"oui\" else \"non\" end' \"$J\")\"\necho \"== la création de trop\"\njq -r '\"refus_code=\\(.rafale.refus.code) refus_ms=\\(.rafale.refus.ms)\"' \"$J\"\necho \"== cycles et hôte\"\njq -r '. as $j | \"cycles=\\(.cycles.n) echecs=\\(.cycles.echecs) duree_s=\\(.cycles.duree_s) premier_exec_503=\\(.cycles.premier_exec_503) restes_en_plus=\\([$j.restes_apres | to_entries[] | (.value - $j.restes_avant[.key]) | select(. > 0)] | add // 0)\"' \"$J\"\necho \"== suppression et mémoire de l'hôte\"\njq -r '\"suppression_p50_ms=\\(.cycles.suppression_p50_ms) suppression_p95_ms=\\(.cycles.suppression_p95_ms) mem_avant_ko=\\(.memoire.avant_ko) mem_apres_ko=\\(.memoire.apres_ko)\"' \"$J\"\necho \"== scénario, machine\"\njq -r '\"scenario=\\(.scenario.reussis)/\\(.scenario.passages)\"' \"$J\"\necho \"machine_dite=$(jq -r 'if (.cpu_model | length) > 0 and (.xsave | type) == \"boolean\" then \"oui\" else \"non\" end' \"$J\")\"",
+        "avant": [
+          "`make charge` a tourné sur ta pile d'essai (30 à 60 minutes de machine, hors des 120 minutes) et son JSON est dans `docs/mesures/charge/`.",
+          "`FIRE2_HOTE` est la machine d'essai déclarée en 1.7 par `f2 essai`, et `jq` est installé.",
+          "Si tu as fait 3.4 (option), l'API de la pile tourne avec `SANDBOX_MAX_PER_USER=0` : sinon la rafale reçoit des 429 dès la onzième sandbox."
+        ],
+        "attendu": "Le résumé passe sans VM ; 20 rafales ont chacune autant de créations que de places et toutes ont réussi ; la création de trop est refusée en 503 sans attendre ; 1000 cycles au moins ne laissent rien sur l'hôte, sans premier exec en 503 ; le scénario passe dix fois sur dix ; la machine est écrite.",
+        "controles": [
+          {
+            "libelle": "le résumé d'une rafale est calculé correctement",
+            "motif": "^--- PASS: TestChargeResume\\b",
+            "aide": "Le test manque ou échoue : une création qui expire doit rester dans la série."
+          },
+          {
+            "libelle": "20 rafales, chacune égale à la capacité, toutes les créations réussies, p95 de 3 s ou moins, et la création de trop refusée en 503 en moins d'une seconde",
+            "motif": "^rafale_complete=oui$",
+            "aide": "Moins de 20 rafales, un `n` différent de la capacité de `GET /api/workers`, une création échouée, `p95_ms` au-dessus de 3000 (relis 2.7), ou une création de trop sans `503` en moins de 1000 ms (relis 9.11)."
+          },
+          {
+            "libelle": "au moins 1000 cycles, sans échec, sans 503 au premier exec, et rien de plus sur l'hôte après",
+            "motif": "^cycles=(\\d+) echecs=0 duree_s=\\d+(\\.\\d+)? premier_exec_503=0 restes_en_plus=0$",
+            "min": 1000,
+            "aide": "Moins de 1000 cycles (17.13 écrit `non_concluant` sous ce seuil), un cycle échoué, un premier exec en 503 (relis 2.7), ou un reste sur l'hôte (VM, volume, netns, carte, cgroup, jail) : compare `restes_avant` et `restes_apres`."
+          },
+          {
+            "libelle": "la suppression et la mémoire de l'hôte sont relevées",
+            "motif": "^suppression_p50_ms=(\\d+) suppression_p95_ms=\\d+ mem_avant_ko=[1-9]\\d* mem_apres_ko=[1-9]\\d*$",
+            "max": 1000,
+            "aide": "`cycles.suppression_*` ou `memoire` manquent dans le JSON de charge, ou la suppression médiane dépasse 1000 ms (le critère 10 demande 300 ms, jugé en 17.13)."
+          },
+          {
+            "libelle": "le scénario de l'agent passe dix fois sur dix",
+            "motif": "^scenario=10/10$",
+            "aide": "Le scénario de 10.16 a échoué au moins une fois sur dix : lis la sortie de `go test` du lancement."
+          },
+          {
+            "libelle": "la machine est décrite",
+            "motif": "^machine_dite=oui$",
+            "aide": "`cpu_model` ou `xsave` manquent dans le JSON de charge."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi la rafale s'arrête-t-elle à la capacité du parc, et pas à 100 créations comme le chiffre publié pour E2B ?",
+        "points": [
+          "La capacité de fire2 est un nombre de places par worker : au-delà, fire2 refuse, et ce refus est le comportement à mesurer.",
+          "Le chiffre d'E2B vient d'un parc de cloud ; le même nombre sur un parc de huit places ne mesurerait que le refus.",
+          "Une création de trop refusée vite vaut mieux qu'une file silencieuse : l'agent sait qu'il doit attendre ou choisir une autre taille."
+        ]
+      },
+      "indices": [
+        "Lis `internal/packages/orchestrator/http.go:236` : le 503 d'un cluster plein et son `Retry-After`. Regarde ce que `capacity` vaut dans `GET /api/workers` sur ta pile.",
+        "Pour lancer K appels exactement ensemble, chaque goroutine attend sur un canal que tu fermes une fois : sans cela, les premiers partent avant les derniers.",
+        "Si la création de trop met une minute à être refusée, qui la retient : la requête HTTP, le job, ou le worker ?"
+      ],
+      "exemple_sortie": "== le résumé de la rafale (sans VM)\n--- PASS: TestChargeResume (0.00s)\nfichier=2027-02-02-8c1d4e0.json\n== rafale\ncapacite=8 rafales=20 rafale=8 reussies=8 p95_ms=1840\nrafale_complete=oui\n== la création de trop\nrefus_code=503 refus_ms=212\n== cycles et hôte\ncycles=1000 echecs=0 duree_s=1260 premier_exec_503=0 restes_en_plus=0\n== suppression et mémoire de l'hôte\nsuppression_p50_ms=180 suppression_p95_ms=240 mem_avant_ko=15800000 mem_apres_ko=15790000\n== scénario, machine\nscenario=10/10\nmachine_dite=oui",
+      "exemple_rate": "== le résumé de la rafale (sans VM)\n--- PASS: TestChargeResume (0.00s)\nfichier=2027-02-02-8c1d4e0.json\n== rafale\ncapacite=8 rafales=3 rafale=8 reussies=6 p95_ms=9120\nrafale_complete=non\n== la création de trop\nrefus_code=201 refus_ms=1900\n== cycles et hôte\ncycles=1000 echecs=3 duree_s=1260 premier_exec_503=2 restes_en_plus=3\n== suppression et mémoire de l'hôte\nsuppression_p50_ms=null suppression_p95_ms=null mem_avant_ko=15800000 mem_apres_ko=null\n== scénario, machine\nscenario=7/10\nmachine_dite=non"
+    },
+    {
+      "id": "17.12",
+      "titre": "Une heure pleine et le débit réseau",
+      "minutes": 120,
+      "piece": "f.mesure",
+      "deps": [
+        "17.11"
+      ],
+      "notions": [
+        "oom",
+        "iperf3",
+        "rtt"
+      ],
+      "but": "`make charge-heure` garde pendant une heure autant de sandboxes qu'il y a de places, relève chaque minute celles qui répondent encore et les compteurs `oom_kill` de l'hôte et des invités, puis mesure le débit `iperf3` et l'aller-retour ajouté d'une sandbox `internet` vers une machine à toi. Le résultat va dans `docs/mesures/charge/heure/AAAA-MM-JJ-<commit>.json`.",
+      "pourquoi": "Les critères 7 et 8 de `recherche/80-ecarts-fire2-e2b.md` §4 demandent une heure à pleine capacité sans mémoire manquante et un débit sortant mesuré avec `iperf3`. Les rafales et les cycles de 17.11 durent quelques minutes : une fuite lente de mémoire n'y apparaît pas. Sans cette tâche, la page de 17.13 écrit `not met` sur ces deux lignes.",
+      "prediction": "Quel débit `iperf3` attends-tu depuis une sandbox `internet`, et combien de millisecondes d'aller-retour ajoute-t-elle par rapport à l'hôte du worker ? Écris les deux avant de lancer.",
+      "pas": [
+        {
+          "fais": "Mets `iperf3` dans l'image `dev` et importe-la sur le worker d'essai.",
+          "points": [
+            "Ajoute `iperf3` aux paquets de `rootfs/images/dev/Dockerfile` (9.2) et la ligne `iperf3 /usr/bin/iperf3` dans `rootfs/images/dev/tools.txt` (9.1). Puis `make image NAME=dev` (9.3) et `~/fire2-essai.sh` (1.8).",
+            "Serveur : sur une machine à toi qui a une adresse publique, de préférence dans le même réseau local que l'hôte (sinon le chiffre mesure le lien de l'hôte et sa gigue, pas fire2), lance `iperf3 -s -D` et ouvre le port 5201 en TCP.",
+            "Une adresse privée ne marche pas : une sandbox `internet` refuse l'hôte, le tailnet et les plages privées (étape 7).",
+            "`FIRE2_NET_TX_MBIT` (7.7, option, 100 par défaut) borne le débit : relève-le pour la mesure, ou note-le dans `docs/BENCH.md`.",
+            "Non vérifié ici : le paquet `iperf3` dans l'image et la sortie réelle de ton serveur."
+          ]
+        },
+        {
+          "fais": "Écris d'abord, dans `cmd/fire2-bench`, `TestHeureResume` et `TestReseauDepuisIperf`, rouges tant que leurs fonctions n'existent pas.",
+          "points": [
+            "`resumeHeure` (fonction pure) reçoit un relevé par minute (sandboxes qui ont répondu, sandboxes attendues) et les compteurs `oom_kill` avant et après, de l'hôte et des invités.",
+            "`resumeHeure` rend `perdues` (les attendues moins le plus petit nombre de réponses d'une minute), puis `oom_kill_hote` et `oom_kill_invites`, des différences.",
+            "`TestReseauDepuisIperf` : une fonction pure lit la sortie `iperf3 -c … -J` et rend des Mbit/s ; un texte qui n'est pas du JSON rend une erreur."
+          ]
+        },
+        {
+          "fais": "Ajoute `-heure <durée>` (1h par défaut) au banc, avec `-hote` (17.11) : il garde autant de sandboxes que de places pendant toute la durée.",
+          "points": [
+            "Création : autant de sandboxes `\"image\":\"dev\"` que de places, de la taille de `-vcpu` et `-mem`, avec un `ttl` d'une heure et dix minutes.",
+            "Charge : dans chacune, par `POST /api/sandboxes/{id}/processes` (8.8), un `python3 -c` écrit dans un tampon de 70 % de la mémoire de l'invité, puis dort. Il faut écrire, pas seulement réserver : le noyau n'attribue une page qu'à la première écriture.",
+            "Chaque minute : un `true` par sandbox avec 20 s de délai. Une sandbox muette est comptée perdue, jamais retirée.",
+            "`oom_kill` : lis-le avant et après dans `/proc/vmstat` de l'hôte (aide root de 17.2) et de chaque invité (par `exec`).",
+            "Fin : supprime tout et attends que `GET /api/sandboxes` n'en liste plus."
+          ]
+        },
+        {
+          "fais": "Ajoute `-reseau <hôte:port>` : depuis une sandbox `internet` de l'image `dev`, lance `iperf3 -c` vers ton serveur pendant 10 s avec `-J` et écris `reseau.iperf3_mbit`.",
+          "points": [
+            "`reseau.rtt_ajoute_ms` : la médiane de 200 ouvertures de connexion TCP vers le même `<hôte:port>` depuis la sandbox (un `python3 -c` avec `socket.create_connection`, durée de chaque appel), moins la même médiane mesurée depuis `FIRE2_HOTE`.",
+            "Non vérifié ici : le chemin du débit dans le JSON d'`iperf3`. Lis une vraie sortie avant d'écrire la fonction."
+          ]
+        },
+        {
+          "fais": "Ajoute la cible `charge-heure` du `Makefile`, avec les mêmes variables et les mêmes gardes que `bench`, plus `IPERF_SERVEUR`.",
+          "points": [
+            "`IPERF_SERVEUR` doit être posée, sinon la cible répond `refus: IPERF_SERVEUR`.",
+            "Elle lance `-heure 1h -reseau $(IPERF_SERVEUR) -hote $(FIRE2_HOTE)`. Lance-la en arrière-plan (`tmux` ou `nohup`) : l'heure ne compte pas dans les 120 minutes. Plafond par compte à 0 comme en 17.11 pas 2.",
+            "JSON `docs/mesures/charge/heure/AAAA-MM-JJ-<commit>.json` : `commit`, `date`, `cpu_model`, `xsave`, `capacite`, `heure` (`sandboxes`, `duree_s` en secondes, décimales permises comme en 17.11, `perdues`, `oom_kill_hote`, `oom_kill_invites`) et `reseau`.",
+            "Commite le JSON. Dans `docs/BENCH.md`, écris ce que mesure l'heure, pourquoi `iperf3` est servi par une machine à toi, et le plafond de 7.7 s'il était posé.",
+            "Serveur loin de l'hôte (Internet) : écris que le débit et `rtt_ajoute_ms` mesurent le lien de l'hôte et non fire2."
+          ]
+        }
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/worker/monitoring.go:79",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/monitoring.go#L79",
+          "note": "comment le worker calcule ses places à partir des cœurs et de la mémoire, avant 9.11"
+        },
+        {
+          "nom": "docs/ARCHITECTURE.md:65",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L65",
+          "note": "le tableau « Measured limits » : ce que la mémoire d'une VM coûte à l'hôte, mesuré une fois"
+        },
+        {
+          "nom": "internal/packages/orchestrator/http.go:236",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L236",
+          "note": "un cluster plein rend 503 avec `Retry-After: 30`"
+        }
+      ],
+      "apres": "Un JSON daté dit ce que fire2 a tenu pendant une heure à pleine capacité et le débit d'une sandbox `internet` vers une machine à toi.",
+      "preuve": {
+        "commandes": "echo \"== les deux fonctions (sans VM)\"\ngo test -count=1 -v -run '^(TestHeureResume|TestReseauDepuisIperf)$' ./cmd/fire2-bench 2>&1 | grep -E '^(--- |FAIL)'\nJ=$(ls docs/mesures/charge/heure/*.json 2>/dev/null | sort | tail -1)\necho \"fichier=$(basename \"$J\")\"\necho \"== l'heure\"\njq -r '\"capacite=\\(.capacite) sandboxes=\\(.heure.sandboxes) duree_s=\\(.heure.duree_s) perdues=\\(.heure.perdues) oom_hote=\\(.heure.oom_kill_hote) oom_invites=\\(.heure.oom_kill_invites)\"' \"$J\"\necho \"== le réseau\"\njq -r '\"iperf3_mbit=\\(.reseau.iperf3_mbit) rtt_ajoute_ms=\\(.reseau.rtt_ajoute_ms)\"' \"$J\"\necho \"machine_dite=$(jq -r 'if (.cpu_model | length) > 0 and (.xsave | type) == \"boolean\" then \"oui\" else \"non\" end' \"$J\")\"",
+        "avant": [
+          "`make charge-heure` a tourné sur ta pile d'essai (une heure de machine, hors des 120 minutes) avec `IPERF_SERVEUR` vers une machine à toi, et son JSON est dans `docs/mesures/charge/heure/`.",
+          "`FIRE2_HOTE` est la machine d'essai déclarée en 1.7 par `f2 essai`, et `jq` est installé.",
+          "Si tu as fait 3.4 (option), l'API tourne avec `SANDBOX_MAX_PER_USER=0` : sinon la création des sandboxes de l'heure reçoit des 429 dès la onzième."
+        ],
+        "attendu": "Les deux fonctions passent sans VM ; l'heure a gardé autant de sandboxes que de places pendant au moins 3600 s sans en perdre une et sans aucun `oom_kill` sur l'hôte ni dans les invités ; le débit `iperf3` et le temps d'aller-retour ajouté sont des nombres ; la machine est décrite.",
+        "controles": [
+          {
+            "libelle": "les fonctions de calcul de l'heure et du débit sont testées",
+            "compte": "^--- PASS: (TestHeureResume|TestReseauDepuisIperf)\\b",
+            "min": 2,
+            "aide": "Un des deux tests manque ou échoue : une sandbox muette une seule minute doit compter perdue, et un texte qui n'est pas du JSON doit rendre une erreur."
+          },
+          {
+            "libelle": "autant de sandboxes que de places, pas zéro",
+            "motif": "^capacite=([1-9]\\d*) sandboxes=\\1 ",
+            "aide": "Le JSON n'a pas de capacité, ou le banc n'a pas gardé autant de sandboxes que de places : lis `GET /api/workers`."
+          },
+          {
+            "libelle": "l'heure a duré au moins 3600 s",
+            "motif": "\\bduree_s=(\\d+)(?:\\.\\d+)? ",
+            "min": 3600,
+            "aide": "Le passage a duré moins d'une heure : relance avec `-heure 1h`."
+          },
+          {
+            "libelle": "aucune sandbox perdue, aucun OOM sur l'hôte ni dans les invités",
+            "motif": "^capacite=\\d+ sandboxes=\\d+ duree_s=\\d+(?:\\.\\d+)? perdues=0 oom_hote=0 oom_invites=0$",
+            "aide": "Une sandbox a cessé de répondre ou le noyau a tué un processus : compare `oom_kill` avant et après, et relis le calcul de capacité de `internal/packages/worker/monitoring.go`."
+          },
+          {
+            "libelle": "le débit et le temps d'aller-retour sont des nombres",
+            "motif": "^iperf3_mbit=\\d+(\\.\\d+)? rtt_ajoute_ms=-?\\d+(\\.\\d+)?$",
+            "aide": "`reseau` manque ou vaut `null` : le serveur `iperf3` est injoignable depuis la sandbox, ou la sortie JSON n'a pas été lue."
+          },
+          {
+            "libelle": "la machine est décrite",
+            "motif": "^machine_dite=oui$",
+            "aide": "`cpu_model` ou `xsave` manquent dans le JSON de l'heure."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi les sandboxes de la charge remplissent-elles 70 % de leur mémoire au lieu de rester vides ?",
+        "points": [
+          "Une VM vide n'utilise presque rien : la mémoire de l'hôte ne manquerait jamais et l'heure ne prouverait rien.",
+          "Le noyau n'attribue une page qu'à la première écriture : réserver sans écrire ne compte pas.",
+          "Le risque est la somme : autant de VM qui remplissent leur mémoire, plus le worker et le noyau de l'hôte, dépassent la RAM si le calcul de capacité est faux."
+        ]
+      },
+      "indices": [
+        "Lis `internal/packages/worker/monitoring.go:79` : le worker annonce des places d'après les cœurs et la mémoire, et en garde une partie pour lui.",
+        "Quand la mémoire manque, le noyau tue un processus et le compte dans `oom_kill` de `/proc/vmstat` : lis ce compteur avant et après, sur l'hôte et dans les invités.",
+        "Une sandbox qui tourne mais ne répond plus et un processus tué dans l'invité sont deux pannes différentes : laquelle le critère 7 compte-t-il, et comment sais-tu laquelle est arrivée ?"
+      ],
+      "exemple_sortie": "== les deux fonctions (sans VM)\n--- PASS: TestHeureResume (0.00s)\n--- PASS: TestReseauDepuisIperf (0.00s)\nfichier=2027-02-04-8c1d4e0.json\n== l'heure\ncapacite=8 sandboxes=8 duree_s=3612 perdues=0 oom_hote=0 oom_invites=0\n== le réseau\niperf3_mbit=842.7 rtt_ajoute_ms=0.4\nmachine_dite=oui",
+      "exemple_rate": "== les deux fonctions (sans VM)\n--- PASS: TestHeureResume (0.00s)\n--- PASS: TestReseauDepuisIperf (0.00s)\nfichier=2027-02-04-8c1d4e0.json\n== l'heure\ncapacite=8 sandboxes=8 duree_s=3612 perdues=2 oom_hote=1 oom_invites=3\n== le réseau\niperf3_mbit=null rtt_ajoute_ms=null\nmachine_dite=oui"
+    },
+    {
+      "id": "17.13",
+      "titre": "Écrire la page de ce que fire2 n'est pas",
+      "minutes": 120,
+      "piece": "f.docs",
+      "deps": [
+        "17.3",
+        "17.4",
+        "17.11",
+        "17.12",
+        "17.8",
+        "17.10"
+      ],
+      "notions": [
+        "tti"
+      ],
+      "but": "`docs/NOT.md` dit ce que fire2 ne fait pas, puis passe en revue les 15 critères du niveau d'E2B : tenu (`met`), pas tenu (`not met`) ou hors périmètre (`out of scope`), chacun avec son chiffre ou son test. `tools/criteria-check.sh` refuse une page qui contredit le dernier JSON chaud ou froid de mesures, le dernier JSON de charge ou le dernier JSON de l'heure.",
+      "pourquoi": "Un projet d'une personne qui ne dit pas ce qu'il refuse reçoit des demandes de SaaS, de compatibilité d'API et de Kubernetes : la recherche 63 §6 liste huit refus à écrire. Et « au niveau d'E2B » sans critère se lit comme une promesse ; la recherche 80 §4 en tire 15 critères mesurables, chacun avec une réponse vérifiable. Les mesures des tâches 17.2, 17.11 et 17.12 permettent de répondre à neuf d'entre eux sans estimation.",
+      "pas": [
+        {
+          "fais": "Écris d'abord `tools/criteria-check.sh <page>`, qui recalcule neuf critères depuis le dernier JSON de `docs/mesures` (`ls docs/mesures/*-chaud.json | sort | tail -1`, de même `-froid`), de `docs/mesures/charge/` (17.11) et de `docs/mesures/charge/heure/` (17.12).",
+          "points": [
+            "Critère 1 (chaud) : `stats.tti_ms.p50` à 1000 ms, `stats.tti_ms.p95` à 2000 ms, au plus. `non_concluant` sous 200 essais.",
+            "Critère 2 (charge) : au moins 20 rafales complètes (`rafale.reussies` = `rafale.n`), `rafale.p95_ms` à 3000 ou moins, `rafale.refus.ms` sous 1000, 99,5 % de réussite sur `cycles.n`. `non_concluant` sous 20 rafales ou 1000 créations.",
+            "Critère 3 (charge) : `cycles.premier_exec_503` à 0. `non_concluant` sous 1000 cycles (`cycles.n`).",
+            "Critère 4 (chaud) : p50 de `stats.exec_chaud_ms` à `rtt_api_ms` plus 50 ms ou moins (`rtt_api_ms` tient lieu de l'aller-retour orchestrateur-worker, non vérifié). `non_concluant` sous 1000 `true`.",
+            "Critères 5 et 6 (froid) : le 5 demande `cache_vide` vrai et `stats.resume_ms.p50` à 1000 ms ou moins ; le 6, `stats.pause_ms.p50` à 2000 ms ou moins, mais jamais `met` (taille d'une pause non mesurée), durée dans `pause_p50=`. `non_concluant` sous 30 cycles froids.",
+            "Critères 7 (heure) et 9 (charge) : `heure.duree_s` à 3600 ou plus, `heure.sandboxes` égal à `capacite`, `heure.perdues`, `heure.oom_kill_hote` et `heure.oom_kill_invites` à 0 ; `scenario.reussis` égal à `scenario.passages`, 10 passages au moins.",
+            "Critère 10 (charge) : `restes_apres` égal à `restes_avant`, clé par clé (un reste de départ se note dans la page), `cycles.n` d'au moins 500 en 30 minutes (`cycles.duree_s`), `cycles.suppression_p50_ms` à 300 ou moins, `memoire.apres_ko` d'au moins 95 % de `memoire.avant_ko`."
+          ]
+        },
+        {
+          "fais": "Fais-lui imprimer `critere_N=met|not met|non_concluant` et les chiffres lus (`tti_p50=…`) pour ces neuf critères : 1 à 7, 9 et 10.",
+          "points": [
+            "Critère 8, jugé à la main : une ligne `chiffres_8 iperf3_mbit=… rtt_ajoute_ms=…`.",
+            "Critère 14 : `retard_14=N` (ou `inconnu`), lu dans `retard_mineures=` de `docs/last-e2e.txt` (17.4) ; `met` refusé si N dépasse 1.",
+            "Dernière ligne : `criteres_dans_la_page=N contradictions=K preuves_introuvables=P` ; erreur si K ou P dépasse 0 ou si N diffère de 15.",
+            "Page : lignes `| N | critère | statut | preuve |` (`met`, `not met` ou `out of scope`). Un statut différent du script est une contradiction ; `non_concluant` s'écrit `not met`.",
+            "Preuve : texte brut, une seule par cellule, sans accents graves, lien ni gras (`TestCreateIdempotent`). La cellule entière suit `^(Test[A-Za-z0-9_]+|[A-Za-z0-9_./-]+\\.(go|sh|json|md))$` ; le reste va dans la colonne du critère.",
+            "Vérification, jamais dans la page : un nom `Test…` doit être défini (`grep -rqE 'func Test…\\(' --include='*_test.go' .`), un chemin avec `/` doit exister (`test -f`), un nom seul se cherche par `find . -name <nom> -not -path './.git/*'`. Un échec va dans `preuves_introuvables`."
+          ]
+        },
+        {
+          "fais": "Écris `docs/NOT.md`, en anglais, section `What fire2 does not do` : un refus par ligne, avec une phrase de raison.",
+          "points": [
+            "Refus : pas de facturation ni de comptes multi-organisations ; pas de compatibilité avec l'API d'E2B en v1.0 ; au plus quelques images ; Ubuntu LTS sur x86_64 seulement.",
+            "Refus : pas d'aide à l'installation en message privé ; pas de roadmap de tiers (Kubernetes, Windows) ; pas d'instance publique ouverte sans quotas ; pas de nouvelle fonction de snapshot venue d'une PR.",
+            "Délai de réponse aux issues : celui que tu peux tenir (la recherche 63 §6 propose 14 jours)."
+          ]
+        },
+        {
+          "fais": "Dans la même page, écris le tableau des 15 critères de la recherche 80 §4 : chaque preuve est dans la colonne « Comment on le prouve », après « Dans `docs/NOT.md` : ».",
+          "points": [
+            "`met` seulement avec un chiffre ou un test rejouable ; `not met` avec ce qui manque ; `out of scope` avec la raison.",
+            "Une part non prouvée garde `not met` : taille d'une pause (6), taille paramétrable non prouvée (7), moins de vingt destinations ou `iperf3` hors du réseau de l'hôte (8), noyau non vérifié (11), installation non refaite par un tiers (12), heures de maintenance (14)."
+          ]
+        },
+        "Ajoute au README, sous la première phrase, un lien vers `docs/NOT.md`, vérifie que le badge du workflow `ci.yml` posé en 1.5 y est toujours (sinon, remets-le : Actions, « Create status badge »), puis lance `tools/criteria-check.sh docs/NOT.md`."
+      ],
+      "ou": [
+        {
+          "nom": "README.md:127",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/README.md#L127",
+          "note": "la section Project status, à remplacer par un renvoi vers la page"
+        },
+        {
+          "nom": "docs/ARCHITECTURE.md:67",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/ARCHITECTURE.md#L67",
+          "note": "le seul tableau de limites mesurées du dépôt, avec sa méthode"
+        },
+        {
+          "nom": "internal/packages/orchestrator/http.go:52",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L52",
+          "note": "la surface de l'API au commit lu, pour le critère 15"
+        }
+      ],
+      "apres": "Le dépôt dit ce que fire2 ne fait pas et lequel des 15 critères du niveau d'E2B est rempli, avec une preuve rejouable pour chacun.",
+      "preuve": {
+        "commandes": "echo \"== page et derniers runs\"\ntools/criteria-check.sh docs/NOT.md\necho \"== une page qui contredit le JSON est refusée\"\nD=$(mktemp -d)\nawk -F'|' 'BEGIN{OFS=\"|\"} $2+0==1 { if ($4 ~ /not met/) $4=\" met \"; else $4=\" not met \" } {print}' docs/NOT.md > \"$D/NOT.md\"\ntools/criteria-check.sh \"$D/NOT.md\" >/dev/null 2>&1; echo refus_contradiction=$([ $? -ne 0 ] && echo oui || echo non)\necho \"== une preuve inventée est refusée\"\nawk -F'|' 'BEGIN{OFS=\"|\"} $2+0==15 {$5=\" TestQuiNExistePas \"} {print}' docs/NOT.md > \"$D/NOT-preuve.md\"\nR=$(tools/criteria-check.sh \"$D/NOT-preuve.md\" 2>&1); C=$?\necho refus_preuve_fausse=$([ $C -ne 0 ] && grep -q 'preuves_introuvables=1' <<<\"$R\" && echo oui || echo non)\necho \"== lien depuis le README\"\necho \"readme_lie=$(grep -c 'docs/NOT.md' README.md)\"",
+        "attendu": "La page couvre les 15 critères sans contradiction avec les quatre derniers JSON ni preuve introuvable, une page qui inverse le critère 1 est refusée, une page dont une preuve est un test qui n'existe pas aussi, et le README renvoie vers la page.",
+        "controles": [
+          {
+            "libelle": "les critères mesurables sont recalculés depuis le JSON",
+            "compte": "^critere_(1|2|3|4|5|6|7|9|10)=(met|not met|non_concluant)\\b",
+            "min": 9,
+            "aide": "Une des lignes `critere_N` manque : un des JSON (chaud, froid, charge ou heure) n'a pas la série correspondante."
+          },
+          {
+            "libelle": "la page couvre exactement 15 critères, sans contradiction ni preuve introuvable",
+            "motif": "^criteres_dans_la_page=15 contradictions=0 preuves_introuvables=0$",
+            "aide": "Un critère manque dans la page, la page dit autre chose que le JSON, ou une preuve citée n'existe pas dans le dépôt."
+          },
+          {
+            "libelle": "une page qui contredit le JSON est refusée",
+            "motif": "^refus_contradiction=oui$",
+            "aide": "`tools/criteria-check.sh` n'a pas vu que le critère 1 avait changé de statut."
+          },
+          {
+            "libelle": "une preuve inventée est refusée",
+            "motif": "^refus_preuve_fausse=oui$",
+            "aide": "`tools/criteria-check.sh` retrouve `TestQuiNExistePas` : il cherche la preuve dans la page elle-même, ou dans tout le dépôt au lieu des fonctions `func Test…(` des fichiers `_test.go`."
+          },
+          {
+            "libelle": "le README renvoie vers la page",
+            "motif": "^readme_lie=[1-9]",
+            "aide": "Ajoute le lien sous la première phrase du README."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi la page ne marque un critère `met` que s'il y a un chiffre ou un test rejouable derrière ?",
+        "points": [
+          "Un `met` sans preuve est une promesse : il suffit qu'un seul lecteur le teste pour que toute la page perde sa valeur. Le script refuse en plus un `met` sur 15 essais, qui ne concluent pas.",
+          "Le contrôle compare la page au dernier JSON : quand les mesures changent, la page ne peut pas rester fausse sans que ça se voie.",
+          "Un `not met` écrit avec ce qui manque se lit comme une feuille de route, pas comme un aveu."
+        ]
+      },
+      "indices": [
+        "Relis les 15 critères de la recherche 80 §4 et pour chacun demande-toi quelle commande du dépôt donnerait sa valeur.",
+        "Un critère `out of scope` n'est pas un critère raté : il dit que fire2 ne cherche pas à le remplir, avec la raison (par exemple l'échelle d'un cloud).",
+        "Quelle phrase de la page ferait renoncer quelqu'un qui cherche un clone d'E2B, et laquelle donnerait envie à quelqu'un qui cherche un outil simple pour agents de dev ?"
+      ],
+      "exemple_sortie": "== page et derniers runs\ncritere_1=met tti_p50=472 tti_p95=561\ncritere_2=met rafales=20 rafale=8/8 refus_ms=212\ncritere_3=met premier_exec_503=0 sur=1000\ncritere_4=met exec_p50=24 rtt_api_ms=1.4\ncritere_5=met resume_p50=356\ncritere_6=not met pause_p50=312\ncritere_7=met heure_s=3612 perdues=0 oom=0\ncritere_9=met scenario=10/10\ncritere_10=met restes=0 cycles=1000\nchiffres_8 iperf3_mbit=842.7 rtt_ajoute_ms=0.4\ncriteres_dans_la_page=15 contradictions=0 preuves_introuvables=0\n== une page qui contredit le JSON est refusée\nrefus_contradiction=oui\n== une preuve inventée est refusée\nrefus_preuve_fausse=oui\n== lien depuis le README\nreadme_lie=1",
+      "exemple_rate": "== page et derniers runs\ncritere_1=met tti_p50=472 tti_p95=561\ncritere_2=non_concluant rafales=3 rafale=8/6\ncritere_10=not met restes=3 cycles=1000\ncriteres_dans_la_page=12 contradictions=1 preuves_introuvables=2\n== une page qui contredit le JSON est refusée\nrefus_contradiction=non\n== une preuve inventée est refusée\nrefus_preuve_fausse=non\n== lien depuis le README\nreadme_lie=0"
+    },
+    {
+      "id": "17.14",
+      "titre": "Publier l'article et la release v1.0",
+      "minutes": 120,
+      "piece": "f.docs",
+      "deps": [
+        "17.13",
+        "17.8",
+        "17.10"
+      ],
+      "notions": [
+        "sha256",
+        "release",
+        "tti"
+      ],
+      "but": "Le tag `v1.0.0` et sa release GitHub existent avec leurs fichiers et leurs sha256, `CHANGELOG.md` et l'article `docs/article.md` sont écrits, et chaque durée de l'article est rendue depuis un JSON de `docs/mesures`.",
+      "pourquoi": "Sans v1.0, la dernière release reste la v0.1.0 de l'étape 11, et personne ne lit une page de mesures sans article qui y mène. Un chiffre d'article écrit à la main ne se rejoue pas : le seul chiffre de démarrage du README aujourd'hui, `~0.45 s`, ne dit ni sa machine ni son commit (`README.md:184`).",
+      "pas": [
+        {
+          "fais": "Écris d'abord `tools/article-render.sh` : il rend `docs/article.md.tmpl` sur la sortie standard, à partir des JSON de `docs/mesures`.",
+          "points": [
+            "Placeholders : `{{tti_p50_ms}}`, `{{tti_p95_ms}}`, `{{resume_p50_ms}}`, `{{pause_p50_ms}}`, `{{clone_api_p50_ms}}`, `{{machine}}`, `{{commit}}` et `{{date}}`.",
+            "Valeurs : celles de `stats` du dernier JSON chaud, sauf `{{resume_p50_ms}}` et `{{pause_p50_ms}}`, qui viennent du dernier JSON froid (le cache de pages y est vidé avant chaque reprise : un chiffre de reprise à chaud serait trop flatteur).",
+            "`{{commit}}` reçoit `commit` du JSON, entier ou abrégé à 7 caractères comme dans le nom du fichier.",
+            "Le script échoue sur un `{{inconnu}}` (message `placeholder inconnu: inconnu`) et sur une valeur `null`. N'écris `{{` que pour un placeholder."
+          ]
+        },
+        {
+          "fais": "Rédige `docs/article.md.tmpl` (en anglais, ou dans la langue de ton public), rends `docs/article.md` et commite-le.",
+          "points": [
+            "Contenu : ce qu'est fire2 en deux phrases, ce qui est mesuré avec la machine, la date et le commit, et comment relancer avec `make bench`.",
+            "Charge : rafales, cycles et restes sur l'hôte (`docs/mesures/charge/`), heure pleine et débit (`docs/mesures/charge/heure/`).",
+            "Limites : ce que fire2 n'est pas, avec un renvoi vers `docs/NOT.md`.",
+            "`~0.45 s` : la phrase du README (`grep -n '0.45 s' README.md`) est le boot jusqu'à l'agent. Relie-la à ce que mesure `tti_ms`, sans la remplacer."
+          ]
+        },
+        "Écris la section `1.0.0` de `CHANGELOG.md` : les capacités des étapes 1 à 16 que tu as livrées, en une ligne chacune, les erreurs JSON (routes d'origine, toutes les routes si tu as fait 17.9) et la clé d'idempotence de cette étape, et un renvoi vers `docs/NOT.md` pour les limites.",
+        {
+          "fais": "Relis `docs/NOT.md` et le README, puis pose le tag annoté `v1.0.0` sur le commit des mesures publiées et pousse-le : le tag rend le dépôt visible tel quel.",
+          "points": [
+            "Le pipeline de release (11.2) construit `fire2-<version>-linux-amd64.tar.gz` et `SHA256SUMS`. Attends la fin du workflow : `gh run list --limit 1`, puis `gh run watch` sur son identifiant.",
+            "Télécharge l'archive et `SHA256SUMS`, puis vérifie l'archive avec `sha256sum -c SHA256SUMS`."
+          ]
+        },
+        "Montre le README à une personne qui n'a jamais vu fire2, sans rien lui dire. Elle suit la page d'accueil jusqu'au banc ; note chaque endroit où elle s'arrête et corrige la page, pas ta réponse orale."
+      ],
+      "ou": [
+        {
+          "nom": "README.md:184",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/README.md#L184",
+          "note": "le seul chiffre de démarrage du README (boot jusqu'à l'agent), à garder avec sa machine à côté de `tti_ms`"
+        },
+        {
+          "nom": "cmd/mcp/main.go:28",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/main.go#L28",
+          "note": "la version posée à la compilation par -ldflags : le modèle pour la version de la release"
+        },
+        {
+          "nom": "Makefile:147",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/Makefile#L147",
+          "note": "la cible firecracker-smoke, une vérification rapide à lancer sur la release"
+        }
+      ],
+      "demo": "Une personne qui n'a jamais vu fire2 ouvre le README, relance le banc avec `make bench` et obtient un JSON complet et une sandbox qui répond, puis tout est supprimé sans résidu sur l'hôte. Tu la regardes sans parler et tu notes où elle hésite.",
+      "apres": "La v1.0.0 est publiée avec ses sha256, l'article se rend depuis les mesures publiées, et le banc se rejoue sans laisser de résidu sur l'hôte.",
+      "preuve": {
+        "commandes": "f2 inv avant >/dev/null\necho \"== release\"\ngh release view v1.0.0 --json tagName,isDraft,isPrerelease,assets --jq '\"tag=\\(.tagName) brouillon=\\(.isDraft) prerelease=\\(.isPrerelease) fichiers=\\(.assets | length) sha256=\\([.assets[].name | select(test(\"sha256|checksums\"; \"i\"))] | length)\"'\necho \"== article rendu depuis les JSON\"\nT=$(mktemp)\necho \"article_ok=$(tools/article-render.sh >\"$T\" 2>/dev/null && ! grep -q '{{' \"$T\" && echo oui || echo non)\"\nJ=$(ls docs/mesures/*-chaud.json | sort | tail -1)\necho \"article_champs=$(grep -o '{{[a-z0-9_]*}}' docs/article.md.tmpl | sort -u | wc -l)\"\necho \"article_commit=$(grep -c \"$(jq -r .commit \"$J\" | sed 's/-dirty$//' | cut -c1-7)\" \"$T\")\"\necho \"== le banc rejoué\"\nD=$(mktemp -d)\nmake bench BENCH_N=5 BENCH_DIR=\"$D\" BENCH_ARGS='-exec 20' API_HOST=\"$API_HOST\" 2>&1 | grep -E '^([a-z_]+_ms|echecs=|restes=)'\ntools/bench-check.sh \"$D\"\necho \"== une vraie sandbox\"\nID=$(f2 new)\nf2 run \"$ID\" 'echo bonjour'\nf2 clean\nf2 inv apres",
+        "avant": "API_HOST d'essai et `f2.sh` chargés, FIRE2_HOTE réglé (la machine d'essai déclarée en 1.7 par `f2 essai`), `gh` connecté, le tag `v1.0.0` poussé et le pipeline de release terminé.",
+        "attendu": "La release v1.0.0 est publiée avec des fichiers et un sha256, l'article se rend sans placeholder restant, le banc imprime les quatre durées, une sandbox répond puis disparaît, et l'hôte ne garde aucun résidu.",
+        "controles": [
+          {
+            "libelle": "la release v1.0.0 est publiée avec ses sha256",
+            "motif": "^tag=v1\\.0\\.0 brouillon=false prerelease=false fichiers=[1-9]\\d* sha256=[1-9]\\d*$",
+            "aide": "La release est un brouillon ou une pré-release, ou ses fichiers n'ont pas de sha256."
+          },
+          {
+            "libelle": "l'article se rend depuis les JSON sans placeholder restant",
+            "motif": "^article_ok=oui$",
+            "aide": "`tools/article-render.sh` échoue ou laisse un `{{…}}` dans la sortie."
+          },
+          {
+            "libelle": "le gabarit a au moins 8 champs",
+            "motif": "^article_champs=(\\d+)$",
+            "min": 8,
+            "aide": "Le gabarit n'a pas les 8 placeholders de `tools/article-render.sh`."
+          },
+          {
+            "libelle": "l'article contient le commit du dernier JSON",
+            "motif": "^article_commit=[1-9]",
+            "aide": "Le commit du JSON (ses 7 premiers caractères) n'apparaît pas dans l'article rendu : `{{commit}}` n'est pas rendu depuis le JSON, ou le texte a été écrit à la main."
+          },
+          {
+            "libelle": "le banc rejoué mesure les quatre durées",
+            "compte": "^(tti|pause|resume|clone_api)_ms p50=\\d+",
+            "min": 4,
+            "aide": "Une des quatre lignes manque : relis la sortie complète du banc."
+          },
+          {
+            "libelle": "le banc rejoué n'a aucun échec ni reste sur l'hôte",
+            "compte": "^(echecs=0 sur=\\d+|restes=0)$",
+            "min": 2,
+            "aide": "Le rejeu a des échecs (`echecs=` non nul) ou laisse des restes sur l'hôte : lis la sortie complète du banc."
+          },
+          {
+            "libelle": "le JSON du banc rejoué est complet",
+            "motif": "^bench_check fichiers=1 invalides=0$",
+            "aide": "Le banc n'a pas écrit de JSON valide dans le dossier temporaire."
+          },
+          {
+            "libelle": "une vraie sandbox répond",
+            "motif": "^exit=0$",
+            "aide": "Le `exec` n'a pas rendu `exit=0` : la création de la sandbox a échoué."
+          },
+          {
+            "libelle": "l'hôte ne garde aucun résidu",
+            "motif": "^residu=0$",
+            "aide": "Une VM, un volume, un netns ou une carte réseau reste sur l'hôte après `f2 clean`."
+          }
+        ],
+        "mesure": {
+          "cle": "v1_tti_p50",
+          "nom": "Création jusqu'à la première commande, médiane",
+          "unite": "ms",
+          "motif": "^tti_ms p50=(\\d+)",
+          "repere": {
+            "valeur": 450,
+            "libelle": "E2B, création jusqu'à une commande `echo`, médiane de 20 essais mesurée par un tiers (AIMultiple, mise à jour du 16/12/2026), gabarit 2 vCPU et 4 Gio, client aux États-Unis : autre machine, autre gabarit, à lire comme un ordre de grandeur",
+            "source": "https://aimultiple.com/ai-agent-sandbox"
+          }
+        }
+      },
+      "question": {
+        "q": "Pourquoi l'article se rend-il depuis un gabarit et un JSON au lieu d'être écrit à la main ?",
+        "points": [
+          "Chaque durée de l'article a une machine, un commit et une date, parce qu'elle vient d'un fichier daté.",
+          "Quand tu refais le banc, l'article se met à jour par une commande, sans recopier de chiffre.",
+          "Un `{{inconnu}}` ou une valeur `null` fait échouer le rendu : un chiffre inventé ne passe pas."
+        ]
+      },
+      "indices": [
+        "Regarde la phrase du README qui contient `~0.45 s` (`grep -n '0.45 s' README.md`) : le chiffre y est écrit à la main, sans date, et c'est le boot jusqu'à l'agent. Quel champ du JSON de `docs/mesures` donnerait `tti_ms` ?",
+        "Une release GitHub contient des fichiers que quelqu'un télécharge : le sha256 permet de vérifier que ce qu'il a reçu est ce que tu as publié.",
+        "À quel moment la personne qui lit le README pour la première fois cesse-t-elle de comprendre ce qu'elle doit taper, et que pourrait-on supprimer à cet endroit ?"
+      ],
+      "exemple_sortie": "== release\ntag=v1.0.0 brouillon=false prerelease=false fichiers=4 sha256=1\n== article rendu depuis les JSON\narticle_ok=oui\narticle_champs=8\narticle_commit=1\n== le banc rejoué\ntti_ms p50=472 p95=561 n=5 p99=n/a\npause_ms p50=312 p95=388 n=5 p99=n/a\nresume_ms p50=356 p95=470 n=5 p99=n/a\nclone_api_ms p50=421 p95=519 n=5 p99=n/a\nexec_chaud_ms p50=24 p95=41 n=20 p99=n/a\nechecs=0 sur=40\nrestes=0\nbench_check fichiers=1 invalides=0\n== une vraie sandbox\nbonjour\nexit=0\nsuppression http=202\napres vm=0\napres shim=0\napres volumes=0\napres netns=2\napres cartes=0\napres cgroups=0\nresidu=0",
+      "exemple_rate": "== release\ntag=v1.0.0 brouillon=true prerelease=false fichiers=0 sha256=0\n== article rendu depuis les JSON\narticle_ok=non\narticle_champs=0\narticle_commit=0\n== le banc rejoué\ntti_ms p50=472 p95=561 n=5 p99=n/a\n== une vraie sandbox\nbonjour\nexit=0\nsuppression http=202\npas rentré: netns +1\npas rentré: cartes +2\nresidu=3"
+    }
+  ],
+  "notions": {
+    "rtt": {
+      "titre": "RTT",
+      "texte": "Round-trip time : la durée d'un aller-retour entre deux machines, en ms. Elle s'ajoute à toute durée mesurée à distance."
+    },
+    "tti": {
+      "titre": "TTI (time to interactive)",
+      "texte": "Durée entre la demande de création d'une sandbox et la première commande qui réussit, vue du client. C'est l'intervalle que des tiers publient pour la création."
+    },
+    "regime": {
+      "titre": "Régime froid ou chaud",
+      "texte": "Froid : le worker est redémarré avant chaque cycle et le cache de pages de l'hôte (la mémoire où le noyau garde les fichiers déjà lus) est vidé avant chaque reprise et chaque clone, donc le fichier de mémoire est relu sur le disque. Chaud : le régime établi, après quelques cycles jetés, cache plein. Les deux se publient, aucun ne remplace l'autre."
+    },
+    "timer": {
+      "titre": "Minuteur systemd",
+      "texte": "Un fichier `.timer` lance un fichier `.service` à des dates données, avec `OnCalendar`. `Persistent=true` rattrape un lancement manqué quand la machine était éteinte.",
+      "lien": "https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html"
+    },
+    "release": {
+      "titre": "Release GitHub",
+      "texte": "Un tag git et des fichiers attachés (binaires, sha256) que quelqu'un télécharge sans cloner le dépôt. Un brouillon ou une pré-release ne compte pas comme publication."
+    },
+    "rafale": {
+      "titre": "Rafale",
+      "texte": "Autant de créations lancées au même instant que le parc a de places. Elle mesure ce que fire2 fait quand tout est plein : réussir pour toutes, puis refuser vite la suivante."
+    },
+    "reessai": {
+      "titre": "Erreur réessayable (retryable)",
+      "texte": "Une erreur est réessayable quand rejouer le même appel plus tard peut réussir sans effet en double : un parc plein (503), pas une erreur interne dont on ignore si elle a déjà agi."
+    },
+    "oom": {
+      "titre": "OOM killer",
+      "texte": "Quand la mémoire manque, le noyau tue un processus pour en libérer : c'est l'OOM killer (out of memory). Il compte ses victimes dans `oom_kill` de `/proc/vmstat`, sur l'hôte et dans chaque invité."
+    },
+    "iperf3": {
+      "titre": "iperf3",
+      "texte": "Outil qui mesure le débit TCP entre deux machines : un serveur lancé par `iperf3 -s`, un client lancé par `iperf3 -c <serveur>`. `-J` donne le résultat en JSON.",
+      "lien": "https://iperf.fr/iperf-doc.php"
+    }
+  }
+}

@@ -1,0 +1,196 @@
+{
+ "accueil": "Tu as devant toi fire2 vu de l’intérieur, éteint : chaque petite lampe est une tâche. Chacune finit par une commande à lancer dans ton clone de fire2. Colle sa sortie ici : si elle prouve ce qu’elle doit prouver, la lampe s’allume et la sortie est gardée dans ton carnet. Arrête-toi quand tu veux, rien ne s’éteint.",
+ "fin": "Toutes les lampes sont allumées, et chacune a sa preuve dans le carnet. Exporte le schéma et le carnet, puis écris ce que tu as appris : c’est la seule tâche qui n’est pas dans la liste.",
+ "remise": {
+  "pas": [
+   "Il te faut un clone de `fire2` et, à côté, celui de `fire2-roadmap`. Sans le second, enregistre `f2.sh` avec le bouton ci-dessous et charge-le depuis l’endroit où tu l’as mis.",
+   "`f2` parle à ton orchestrateur d’essai et refuse la production. `f2h` lance une commande en root sur la machine KVM qui porte ton worker d’essai ; il refuse une machine que tu n’as pas déclarée une fois avec `f2 essai`. `f2 e2e` lance là-bas un test qui démarre de vraies VM, worker arrêté puis relancé."
+  ],
+  "commandes": "export API_HOST=localhost:8081      # ton orchestrateur d'essai, jamais la production\nexport FIRE2_HOTE=local             # ou le nom ssh de ta machine KVM d'essai\n# export FIRE2_SRC=/chemin/du/clone   # si FIRE2_HOTE n'est pas local : ton clone de fire2 là-bas, pour f2 e2e\nsource ../fire2-roadmap/outils/f2.sh\nmake sandbox-token API_HOST=$API_HOST\nf2 api GET /api/sandboxes",
+  "note": "Si la dernière ligne imprimée est `http=200`, ton terminal est prêt. Avant la tâche 1.7, ta pile d’essai n’existe pas encore : les tâches 1.1 à 1.6 se font sans ce terminal."
+ },
+ "pile": "Cette preuve parle à ta pile d’essai : mets-la d’abord à la version de ton clone par `~/fire2-essai.sh` (tâche 1.8 : migrations, images, worker, puis API). Une variable que la tâche demande à l’API se met devant `bash ~/fire2-api-essai.sh`, lancé après.",
+ "notions": {},
+ "roadmap": {
+  "intro": [
+   "Le but : qu’un agent de dev puisse, avec l’API et le serveur MCP de fire2, cloner un vrai dépôt, l’installer, le tester, le servir, le mettre en pause et le reprendre, sur plusieurs machines faciles à installer. « Au niveau technique d’E2B » veut dire ici [15 critères mesurables](recherche/80-ecarts-fire2-e2b.md#4--au-niveau-technique-de2b---15-critères-mesurables). fire2 n’en remplit aucun en entier aujourd’hui, mais il est déjà devant E2B sur l’isolation par jailer, la survie des VM au redémarrage du worker et les tests de cohérence d’état.",
+   "Chaque étape finit par une démo. Chaque tâche dure de 1 à 2 h et finit par une commande dont la sortie prouve qu’elle est faite.",
+   "La même liste existe en jeu : ouvre [`fire2-quest.html`](fire2-quest.html) dans un navigateur, sans serveur ni connexion."
+  ],
+  "sections": [
+   {
+    "titre": "Pourquoi cet ordre",
+    "texte": [
+     "Le plan de départ était « réseau, puis snapshots ». Une dépendance lui donne raison : un snapshot enregistre le nom du TAP et l’adresse MAC, et Firecracker rouvre ce TAP par son nom à la restauration. Avec le transport MMIO de fire2, on n’ajoute pas de carte réseau après coup. Un snapshot pris sans carte n’en aura jamais ([doc 81](recherche/81-ordre-des-etapes.md)).",
+     "Le reste du plan change, sur cinq points :",
+     "| Ce qui bouge | Pourquoi |\n|---|---|\n| L’authentification entre machines passe avant la première carte réseau | Le gRPC du worker, qui tourne en root, n’a aucune authentification. Une VM qui a une adresse IP peut joindre celle de l’hôte ([doc 61](recherche/61-securite-egress-secrets.md)) |\n| La montée de Firecracker passe avant le réseau | La 1.16.1 n’est plus maintenue depuis le 03/12/2026, bloque la vsock après une pause suivie d’une reprise, et le format de snapshot change à presque chaque version. Tant qu’aucun snapshot n’existe, la montée ne casse rien ([doc 31](recherche/31-firecracker-snapshots.md)) |\n| Un snapshot pris à la main arrive dès l’étape 5 | Quelques heures d’essai en shell valident le schéma réseau avant de le coder dans le worker |\n| Flux, fichiers, image de dev et installation passent entre le réseau et les snapshots | Dans les traces d’un laboratoire (433 000 appels d’outils d’agents de code), 76 % sont des commandes shell. Un agent travaille sans snapshot, jamais sans `git clone` ([doc 60](recherche/60-besoins-agents-dev.md)) |\n| Le disque seul passe avant la mémoire | Il donne tout de suite un cache d’installation, et il oblige à régler la vie des volumes avant d’y ajouter la mémoire |",
+     "Cinq ordres ont été plaidés, attaqués, puis notés par quatre juges : tranches fines alternées 7,75 sur 10, réseau puis snapshots 6,4, agent utile d’abord 6,1, snapshots d’abord 4,4, socle d’abord 4,1. Cette feuille de route part du premier et reprend les corrections des autres. Le doc 81 donne aussi les conditions qui feraient changer d’avis.",
+     "Un point contre une idée courante : les snapshots n’accélèrent presque pas `create`. fire2 répond à sa première commande en 0,45 s environ (mesure de l’auteur, sans jailer), et une reprise chez E2B prend de 0,21 à 0,66 s (mesures tierces, [doc 33](recherche/33-performance-mesures.md)). Leur valeur est la pause, la reprise et le clone."
+    ]
+   },
+   {
+    "titre": "Avant de commencer : ta machine",
+    "texte": [
+     "Les premières tâches de l’étape 1 se font sur n’importe quel ordinateur. Dès la tâche 1.7, il te faut une machine Linux avec KVM, root, cgroup v2 et le module `dm_thin_pool` : c’est là que tourne ta pile d’essai, et presque toutes les preuves suivantes lui parlent. Fais ce contrôle avant de choisir :",
+     "```bash\ngrep -qw xsave /proc/cpuinfo && echo 'xsave : oui' || echo 'xsave : non'\nls -l /dev/kvm; uname -r\nstat -fc %T /sys/fs/cgroup          # cgroup2fs attendu\nsudo modprobe dm_thin_pool && echo 'dm-thin : oui'\nfree -m | awk '/Mem/{print $2 \" Mio de mémoire\"}'\n```",
+     "**Le processeur doit avoir XSAVE pour les snapshots.** Sans lui, Firecracker ne démarre pas tel quel. Avec un script de lancement qui contourne ce contrôle, prendre un snapshot réussirait et le restaurer échouerait : KVM accepte de lire les registres XCR (il en rend zéro) mais refuse de les écrire, et Firecracker les écrit toujours à la restauration. C’est une lecture du code du noyau et de Firecracker, à confirmer par un essai ([doc 31](recherche/31-firecracker-snapshots.md)). La machine d’essai actuelle de fire2 est un Atom sans XSAVE. Prévois donc une autre machine pour les étapes 5, 13, 14, 15 et 20, ou tu découvriras le problème après des dizaines d’heures.",
+     "| Machine | À partir de | Pour quoi |\n|---|---|---|\n| Une machine KVM à toi | tâche 1.7 | la pile d’essai : Postgres, un orchestrateur, un worker |\n| La même, avec XSAVE | étape 5 | restaurer un snapshot |\n| Une machine vierge, pour quelques heures | étape 11 | prouver qu’un inconnu peut installer fire2 |\n| Une seconde machine KVM | étape 16 | le deuxième worker, puis les snapshots qui voyagent (étape 20) |",
+     "Garde cette pile séparée de l’instance en ligne. Aucune tâche ne demande de toucher à la production."
+    ]
+   },
+   {
+    "titre": "Comment une preuve fonctionne",
+    "texte": [
+     "Chaque tâche donne une commande, ce que sa sortie doit montrer, et une liste de points à contrôler. Les commandes utilisent parfois `f2` et `f2h`, définis dans [`outils/f2.sh`](outils/f2.sh). Les tâches 1.1 à 1.6 s’en passent. À partir de la 1.7, qui monte ta pile d’essai, prépare ton terminal depuis ton clone de fire2 :",
+     "```bash\nexport API_HOST=localhost:8081      # ton orchestrateur d'essai, jamais la production\nexport FIRE2_HOTE=local             # ou le nom ssh de ta machine KVM d'essai\nsource ../fire2-roadmap/outils/f2.sh\nmake sandbox-token API_HOST=$API_HOST\nf2 api GET /api/sandboxes          # doit finir par http=200\nf2 essai                           # une seule fois par machine d'essai : tape « essai »\n```",
+     "`f2 new` crée une sandbox, `f2 run ID 'commande'` y lance une commande, `f2 clean` supprime celles que ce terminal a créées et attend la fin du nettoyage. `f2` refuse l’adresse que tu donnes dans `PROD_API_HOST` (terminal, `.env` ou `make/sandbox.mk`). `f2h` lance une commande en root sur ta machine d’essai, et refuse une machine que tu n’as pas déclarée une fois avec `f2 essai`.",
+     "Avec le jeu, copie la commande depuis le jeu, pas depuis ce document : elle commence par une ligne `echo` avec un jeton propre à ta partie, et la sortie collée est vérifiée motif par motif. Rien n’empêche de tricher : le jeu tourne chez toi et n’a pas de secret. Il attrape les oublis, les copies tronquées et les preuves d’une autre tâche. Une preuve juste mais refusée se valide à la main, avec une phrase d’explication."
+    ]
+   },
+   {
+    "titre": "Combien de temps",
+    "texte": [
+     "Les durées affichées sont celles d’une tâche qui se passe bien. L’historique de fire2 (94 commits, 26 jours actifs) permet une fourchette plus honnête : un coefficient de 1,0 à 1,4 quand tu as déjà fait un chantier comparable, de 1,3 à 1,9 quand la couche est nouvelle, de 1,6 à 2,4 quand rien n’est comparable ou que tu codes seul pour apprendre. Le [doc 12](recherche/12-fire2-exploitation.md) détaille le calcul.",
+     "Ces durées ne comptent que les {{t:21}} tâches essentielles. Les {{o:21}} tâches marquées « en option » ajoutent {{oh:21}} h si tu les fais toutes. Aucune démo n’en dépend : tu peux les sauter sans rien perdre du chemin.",
+     "| Jusqu’à | Prévu | Fourchette calibrée | À 10 h par mois | À 20 h par mois |\n|---|---|---|---|---|\n| Étape 3 : dépôt propre et sûr | {{h:3}} h | {{c:3}} h | {{m:3:10}} mois | {{m:3:20}} mois |\n| Étape 7 : une sandbox avec Internet | {{h:7}} h | {{c:7}} h | {{m:7:10}} mois | {{m:7:20}} mois |\n| Étape 9 : un vrai dépôt cloné et testé | {{h:9}} h | {{c:9}} h | {{m:9:10}} mois | {{m:9:20}} mois |\n| Étape 11 : installable par un inconnu | {{h:11}} h | {{c:11}} h | {{m:11:10}} mois | {{m:11:20}} mois |\n| Étape 14 : pause, reprise, clones | {{h:14}} h | {{c:14}} h | {{m:14:10}} mois | {{m:14:20}} mois |\n| Étape 17 : v1.0 | {{h:17}} h | {{c:17}} h | {{m:17:10}} mois | {{m:17:20}} mois |\n| Étape 21 : tout | {{h:21}} h | {{c:21}} h | {{m:21:10}} mois | {{m:21:20}} mois |",
+     "**Règle d’arrêt.** Si les étapes 1 à 3 te prennent plus de 1,5 fois le prévu (plus de {{seuil:3}} h), n’attaque pas l’étape 4 tout de suite. Calcule ton propre rapport entre réel et prévu, applique-le au reste, et retire d’abord les étapes 18 à 21."
+    ]
+   },
+   {
+    "titre": "Où t’arrêter",
+    "texte": [
+     "La roadmap est faite pour être quittée à cinq endroits, avec un projet qui tient debout :",
+     "- après l’étape 3 : un dépôt propre, testé en CI, dont le plan de contrôle est fermé ;\n- après l’étape 9 : une sandbox avec Internet, git, node et python, où tu clones et testes un vrai dépôt par l’API (l’agent qui lit, écrit et pousse vient à l’étape 10) ;\n- après l’étape 11 : une version qu’un inconnu installe en suivant le README ;\n- après l’étape 14 : pause, reprise et clones sur une machine ;\n- après l’étape 17 : la v1.0, sur plusieurs machines, mesurée.",
+     "Les étapes 18 à 21 sont à la carte : dans l’ordre que tu veux, ou jamais ; seule la 21 demande la 18. Le « pourquoi » de chacune dit le signe qui la rend utile. Sans ce signe, ne la prends pas."
+    ]
+   },
+   {
+    "titre": "Le chemin court",
+    "texte": [
+     "Si tu veux voir tôt ce qui t’attire, voici le minimum de tâches avant deux démos, en suivant les dépendances une à une.",
+     "**Une sandbox qui sort sur Internet (étape 7)** : {{chemin:7}}",
+     "**Une pause reprise au même endroit (étape 13)** : {{chemin:13}}"
+    ]
+   },
+   {
+    "titre": "Les snapshots, tu les codes toi-même",
+    "texte": [
+     "Les tâches marquées « à coder seul » (étapes 5, 12, 13, 14 et 20) donnent les notions, les étapes, les questions à se poser et trois indices gradués. Elles ne donnent ni les appels d’API dans l’ordre, ni le code. C’est voulu : dans un essai contrôlé de 2026, les développeurs qui apprenaient une bibliothèque avec un assistant ont eu 15,4 % de moins au test de compréhension, sans aller nettement plus vite ([doc 72](recherche/72-jeu-apprendre.md)).",
+     "Sur ces tâches, demande à l’IA d’expliquer, de questionner et de relire après coup. Écris ta prédiction avant de mesurer."
+    ]
+   },
+   {
+    "titre": "Ce qu’il ne faut pas copier d’E2B",
+    "texte": [
+     "E2B répond à des besoins de cloud : une équipe, des clients payants, une flotte. Le [doc 82](recherche/82-ne-pas-copier.md) donne pour chaque refus le signal qui ferait changer d’avis. L’essentiel :",
+     "- ses snapshots : Firecracker modifié, mémoire servie par userfaultfd, diffs et en-têtes. Un fichier mémoire chargé par `mmap` suffit ;\n- `envd` en entier : 17 264 lignes contre 676 pour ton agent. Prends son modèle de processus, pas son code ;\n- le pool de réseaux préparés et le proxy qui intercepte tout le TCP ;\n- Redis et le DNS joker comme seule voie d’entrée ;\n- les quelque 200 drapeaux de configuration à distance ;\n- l’orchestrateur qui tue toutes ses VM quand il redémarre : ton shim fait mieux ;\n- le lancement de Firecracker sans jailer : le tien est obligatoire, garde-le ;\n- la sortie réseau ouverte par défaut.",
+     "À copier sans hésiter : les constantes réseau identiques dans chaque VM, un contrôle d’hôte dont chaque erreur finit par `FIX:`, les versions épinglées par sha256, les erreurs JSON qui disent si on peut réessayer, la clé d’idempotence à la création."
+    ]
+   },
+   {
+    "titre": "Ce qui reste incertain",
+    "texte": [
+     "- **Aucune VM n’a tourné pendant cette recherche.** La machine utilisée n’a pas `/dev/kvm`. Tout ce qui touche au comportement de Firecracker, du réseau et des snapshots vient de la lecture du code et des documentations. Les contrôles des preuves ont été écrits sur des sorties construites, pas enregistrées : si une preuve juste est refusée, c’est peut-être le contrôle qui a tort. Valide-la à la main et corrige `outils/etapes/`.\n- **Les durées sont des estimations.** Tes premières étapes valent mieux que toute fourchette.\n- **Les chiffres d’E2B viennent de tiers** qui ne mesurent pas tous le même intervalle. L’étape 2 crée ton propre banc, l’étape 17 le publie.\n- **Firecracker bouge vite** : la branche principale est déjà au format de snapshot 14. Relis l’étape 4 si tu la commences dans plusieurs mois.",
+     "Le [résumé de la recherche](recherche/00-resume.md) liste les autres points ouverts."
+    ]
+   }
+  ]
+ },
+ "arcs": [
+  {
+   "titre": "Réparer et fermer",
+   "etapes": [
+    "1",
+    "2",
+    "3"
+   ]
+  },
+  {
+   "titre": "Donner une carte réseau",
+   "etapes": [
+    "4",
+    "5",
+    "6",
+    "7"
+   ]
+  },
+  {
+   "titre": "Travailler dedans",
+   "etapes": [
+    "8",
+    "9",
+    "10",
+    "11"
+   ]
+  },
+  {
+   "titre": "Figer, reprendre, cloner",
+   "etapes": [
+    "12",
+    "13",
+    "14"
+   ]
+  },
+  {
+   "titre": "Plusieurs machines",
+   "etapes": [
+    "15",
+    "16",
+    "17"
+   ]
+  },
+  {
+   "titre": "À la carte",
+   "etapes": [
+    "18",
+    "19",
+    "20",
+    "21"
+   ]
+  }
+ ],
+ "classes": {
+  "coefficients": {
+   "A": [
+    1.0,
+    1.4
+   ],
+   "B": [
+    1.3,
+    1.9
+   ],
+   "C": [
+    1.6,
+    2.4
+   ]
+  },
+  "etapes": {
+   "1": "A",
+   "2": "A",
+   "3": "B",
+   "4": "B",
+   "5": "C",
+   "6": "C",
+   "7": "B",
+   "8": "B",
+   "9": "B",
+   "10": "B",
+   "11": "B",
+   "12": "B",
+   "13": "C",
+   "14": "C",
+   "15": "B",
+   "16": "B",
+   "17": "B",
+   "18": "B",
+   "19": "C",
+   "20": "C",
+   "21": "B"
+  }
+ },
+ "guide": [
+  "Avant de commencer : ta machine",
+  "Où t’arrêter",
+  "Ce qui reste incertain"
+ ]
+}

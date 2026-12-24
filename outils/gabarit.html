@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:">
+<meta name="description" content="La feuille de route de fire2 en jeu : chaque preuve allume une pièce de la machine.">
+<title>fire2-quest</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230f2729'/%3E%3Crect x='4' y='3' width='8' height='10' rx='1' fill='%23ffcf4a'/%3E%3C/svg%3E">
+<!-- Fichier généré par outils/construire.mjs : ne pas modifier à la main.
+     Polices embarquées : Archivo et Red Hat Mono, licence SIL Open Font License 1.1. -->
+<style>/*POLICES*/</style>
+<style>/*CSS*/</style>
+</head>
+<body>
+<a class="saut" href="#panneau">Aller à la tâche</a>
+<div id="jeu">
+  <header class="bandeau">
+    <h1>fire2-quest</h1>
+    <nav aria-label="Vues">
+      <button type="button" data-act="vue" data-vue="machine">Machine</button>
+      <button type="button" data-act="vue" data-vue="plan">Plan</button>
+      <button type="button" data-act="vue" data-vue="carnet">Carnet</button>
+      <button type="button" data-act="vue" data-vue="instruments">Instruments</button>
+      <button type="button" data-act="vue" data-vue="notions">Notions</button>
+    </nav>
+    <div id="xp"></div>
+    <button type="button" class="bouton" data-act="donnees" title="Sauvegarde"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M4.500 6.800 8 10.300l3.500-3.500M2.500 13.500h11"/></svg><span>Sauvegarde</span></button>
+  </header>
+  <p id="alerte-memoire" role="alert" hidden>Ce navigateur refuse d’enregistrer ta progression. Ouvre « Sauvegarde » et exporte-la avant de fermer.</p>
+  <p id="alerte-illisible" role="alert" hidden>Ce navigateur contient une sauvegarde que le jeu ne sait pas lire. Elle n’a pas été touchée, et rien de nouveau n’est enregistré. <button type="button" class="lien" data-act="garder-illisible">Enregistrer cette sauvegarde</button>, puis importe la bonne ou efface tout dans « Sauvegarde ».</p>
+  <main id="vue"></main>
+  <aside id="panneau" tabindex="-1" aria-label="Tâche"></aside>
+  <div id="etages" role="group" aria-label="Étapes"></div>
+</div>
+<dialog id="dialogue" aria-labelledby="titre-dialogue"></dialog>
+<div id="annonce" class="sr" aria-live="polite"></div>
+<noscript>fire2-quest a besoin de JavaScript. Le même contenu se lit dans ROADMAP.md.</noscript>
+<script>/*DONNEES*/</script>
+<script>/*MACHINE*/</script>
+<script>/*JUGE*/</script>
+<script>/*MOTEUR*/</script>
+</body>
+</html>

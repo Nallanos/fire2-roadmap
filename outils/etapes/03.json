@@ -1,0 +1,1307 @@
+{
+  "id": "3",
+  "n": 9,
+  "titre": "Fermer le plan de contrôle",
+  "court": "Porte",
+  "scene": "garde",
+  "pourquoi": "Aujourd'hui tout hôte qui joint le port gRPC (appels entre processus, sur HTTP/2) de l'orchestrateur peut s'inscrire comme worker : `RegisterWorker` ne vérifie aucune identité (`event_grpc.go:124`), et un second appel sous le même id remplace l'adresse du vrai worker (`repository.go:118`). L'orchestrateur envoie ensuite à cette adresse les `exec` des utilisateurs. L'inscription HTTP est ouverte à tous (`auth_http.go:48`). Le réseau de l'étape 6 donnera une IP aux VM : fermer le plan de contrôle avant, pas après. Le jeton de chaque worker reste exigé quand l'étape 6 posera son pare-feu, qui jette ce qui arrive des VM vers l'hôte : deux barrières. Les plafonds par compte (3.4) restent en option, utiles dès qu'une deuxième personne a un compte.",
+  "capacite": "fire2 refuse tout appel gRPC sans le jeton du worker concerné, n'écoute plus hors réseau privé sans option explicite, ferme son inscription et accepte des clés d'API révocables pour les agents.",
+  "arret": "Après 3.1, 3.2, 3.3, 3.11 et 3.10, le plan de contrôle est fermé dans les deux sens ; 3.12 le prouve de bout en bout : le dépôt peut être annoncé sans qu'un hôte du réseau puisse prendre la place d'un worker. 3.4 (plafonds par compte) peut attendre.",
+  "taches": [
+    {
+      "id": "3.1",
+      "titre": "Refuser l'écoute hors adresse privée",
+      "minutes": 60,
+      "piece": "w.porte",
+      "but": "Le worker et l'API refusent de démarrer leur serveur gRPC sur une adresse qui n'est ni locale, ni privée, ni Tailscale, sauf si `FIRE2_ALLOW_PUBLIC_GRPC_BIND=1` est posé.",
+      "pourquoi": "Quand `tailscale ip -4` échoue, le worker retombe sur une écoute sur toutes les interfaces (`cmd/worker/main.go:66`) et l'API fait pareil (`internal/app/config.go:87`) : un serveur sans authentification, qui crée des VM et lance des commandes en root, devient joignable depuis Internet avec pour seule trace un avertissement dans le journal. Le jeton des tâches suivantes circule en clair dans gRPC : c'est cette tâche qui l'empêche de sortir du réseau privé.",
+      "pas": [
+        "Écris d'abord `TestCheckBind` dans `internal/packages/tailscale/bind_test.go`, un tableau de cas. Refusés : `\"\"`, `0.0.0.0`, `::`, `203.0.113.7`, `100.128.0.1`, `172.32.0.1`, `example.com`. Acceptés : `127.0.0.1`, `::1`, `10.1.2.3`, `172.16.0.9`, `192.168.0.5`, `100.64.0.1`, `100.127.255.254`, `fd7a:115c:a1e0::1`. Avec l'option explicite, tout passe. Le test échoue : la fonction n'existe pas.",
+        "Crée `internal/packages/tailscale/bind.go` avec `CheckBind(host string, allowAny bool) error`. Une adresse passe si `netip.ParseAddr` la lit et que `IsLoopback()`, `IsPrivate()` ou le préfixe `100.64.0.0/10` la contient. Le message d'erreur nomme la variable `FIRE2_ALLOW_PUBLIC_GRPC_BIND`.",
+        {
+          "fais": "Dans `cmd/worker/main.go`, appelle `CheckBind(grpcBindHost, os.Getenv(\"FIRE2_ALLOW_PUBLIC_GRPC_BIND\") == \"1\")` juste après le calcul de `grpcBindHost`, avant `sandboxmgr.ConfigFromEnv()`.",
+          "points": [
+            "Emplacement : lignes 66 à 69. En cas d'erreur, fais `slog.Error` puis `os.Exit(1)`.",
+            "Exception `-reap-all` : ne fais pas ce contrôle quand `*reapAll` est vrai. Ce mode se lance à la main, service arrêté, sans l'environnement de `worker.env`, et ne sert aucun port.",
+            "Adresse jointe : remplace `grpcBindHost+\":\"+workerPort` (ligne 131) par `net.JoinHostPort(grpcBindHost, workerPort)`. Avec `::1`, la concaténation donne `::1:0` et `net.Listen` répond « too many colons »."
+          ]
+        },
+        "Même contrôle dans `cmd/api/main.go` pour `cfg.OrchestratorGRPCBindHost`, juste après `app.ConfigFromEnv()` (ligne 24), donc avant toute connexion à la base, et même `net.JoinHostPort` à la ligne 76. Une phrase pour le développement local : la cible `sandbox-start` de `make/sandbox.mk` pose `127.0.0.1` pour `ORCHESTRATOR_GRPC_BIND_HOST` (API), `WORKER_GRPC_BIND_HOST` et `WORKER_ADVERTISED_HOST` (chaque worker), sinon rien ne démarre sans Tailscale (`make sandbox-smoke` n'est pas vérifié ici : il faut `/dev/kvm`)."
+      ],
+      "ou": [
+        {
+          "nom": "cmd/worker/main.go:66",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/worker/main.go#L66",
+          "note": "le repli sur toutes les interfaces quand l'adresse Tailscale manque"
+        },
+        {
+          "nom": "internal/app/config.go:87",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/config.go#L87",
+          "note": "le même repli côté API"
+        },
+        {
+          "nom": "cmd/api/main.go:75",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/api/main.go#L75",
+          "note": "la goroutine qui ouvre le gRPC de l'API"
+        },
+        {
+          "nom": "internal/packages/tailscale/tailscale.go:19",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/tailscale/tailscale.go#L19",
+          "note": "`IPv4()`, à côté de qui poser `bind.go`"
+        },
+        {
+          "nom": "make/sandbox.mk:40",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/make/sandbox.mk#L40",
+          "note": "`sandbox-start`, qui lance l'API et les workers en local"
+        },
+        {
+          "nom": "internal/packages/worker/monitoring.go:21",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/monitoring.go#L21",
+          "note": "`detectWorkerAddress` saute le loopback : d'où `WORKER_ADVERTISED_HOST`"
+        }
+      ],
+      "notions": [
+        "bind",
+        "cgnat"
+      ],
+      "prediction": "Sur ta machine de dev sans Tailscale, `go run ./cmd/worker` avec `WORKER_GRPC_BIND_HOST` vide écoute sur quelle adresse, et que dit le journal ? Écris ta réponse avant de relire `cmd/worker/main.go` de la ligne 51 à 69.",
+      "apres": "Le worker et l'API sortent en erreur plutôt que d'écouter partout ; le développement local passe par `127.0.0.1`, écrit dans `make/sandbox.mk`.",
+      "preuve": {
+        "commandes": "echo \"== règle d'adresse\"\ngo test -count=1 -v -run '^TestCheckBind$' ./internal/packages/tailscale/ 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== binaires lancés avec 0.0.0.0\"\nbin=$(mktemp -d)\ngo build -o \"$bin/worker\" ./cmd/worker && go build -o \"$bin/api\" ./cmd/api || echo \"build=echec\"\nsortie=$(WORKER_ID=essai-refus ORCHESTRATOR_GRPC_ADDR=127.0.0.1:1 WORKER_GRPC_BIND_HOST=0.0.0.0 FIRECRACKER_SANDBOX_DIR=\"$bin/sandboxes\" timeout 20 \"$bin/worker\" 2>&1); code=$?\necho \"worker_refuse_bind=$(grep -q FIRE2_ALLOW_PUBLIC_GRPC_BIND <<<\"$sortie\" && [ $code -ne 0 ] && echo oui || echo non)\"\nsortie=$(ORCHESTRATOR_GRPC_BIND_HOST=0.0.0.0 timeout 20 \"$bin/api\" 2>&1); code=$?\necho \"api_refuse_bind=$(grep -q FIRE2_ALLOW_PUBLIC_GRPC_BIND <<<\"$sortie\" && [ $code -ne 0 ] && echo oui || echo non)\"\nsortie=$(ORCHESTRATOR_GRPC_BIND_HOST=0.0.0.0 FIRE2_ALLOW_PUBLIC_GRPC_BIND=1 FIRE2_CONTROL_AUTH=off DATABASE_URL=postgresql://nobody@127.0.0.1:1/none timeout 20 \"$bin/api\" 2>&1)\necho \"api_option_lue=$(grep -qiE 'connection refused|failed to connect|river migrate' <<<\"$sortie\" && ! grep -q FIRE2_ALLOW_PUBLIC_GRPC_BIND <<<\"$sortie\" && echo oui || echo non)\"\nrm -rf \"$bin\"",
+        "attendu": "Le test de la règle passe, puis le worker et l'API, lancés avec `0.0.0.0`, sortent en erreur avec un message qui nomme `FIRE2_ALLOW_PUBLIC_GRPC_BIND`, sans avoir ouvert de port ; avec l'option posée, l'API ne refuse plus pour cette raison et échoue plus loin, sur la base inaccessible.",
+        "controles": [
+          {
+            "libelle": "le test de la règle d'adresse passe",
+            "motif": "^--- PASS: TestCheckBind \\(",
+            "aide": "Le test n'existe pas ou échoue : relis la liste des adresses refusées et acceptées."
+          },
+          {
+            "libelle": "le worker refuse d'écouter sur 0.0.0.0",
+            "motif": "^worker_refuse_bind=oui$",
+            "aide": "Le contrôle est absent de `cmd/worker/main.go`, placé après le verrou du dossier, ou son message ne nomme pas la variable."
+          },
+          {
+            "libelle": "l'API refuse d'écouter sur 0.0.0.0",
+            "motif": "^api_refuse_bind=oui$",
+            "aide": "Le contrôle manque dans `cmd/api/main.go`, ou il vient après la connexion à la base."
+          },
+          {
+            "libelle": "l'option explicite est lue : l'API ne refuse plus pour cette raison et va jusqu'à la base",
+            "motif": "^api_option_lue=oui$",
+            "aide": "La variable `FIRE2_ALLOW_PUBLIC_GRPC_BIND` n'est pas lue (le refus revient), ou l'API n'est pas allée jusqu'à la base : relis l'appel de `CheckBind` dans `cmd/api/main.go`."
+          },
+          {
+            "libelle": "rien n'a échoué ni paniqué",
+            "absent": "^--- FAIL|^FAIL[ \\t]|^build=echec|panic:",
+            "aide": "Un test ou une compilation a échoué : lis la ligne trouvée."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi `100.64.0.1` passe et `100.128.0.1` non, alors que ni l'une ni l'autre ne vient des plages privées classiques, et pourquoi refuser `localhost` au lieu de le résoudre ?",
+        "points": [
+          "`IsPrivate` couvre les plages privées de la RFC 1918 (10/8, 172.16/12, 192.168/16) et `fc00::/7`, pas `100.64.0.0/10` : Tailscale y numérote ses machines, donc le préfixe est écrit à part.",
+          "Un nom se résout par le DNS ou `/etc/hosts` au moment de l'écoute : l'adresse réelle échappe au contrôle. On exige une adresse littérale.",
+          "Un contrôle au démarrage qui sort en erreur arrête le service ; un avertissement dans un journal n'arrête rien."
+        ]
+      },
+      "indices": [
+        "Où regarder : `cmd/worker/main.go` de la ligne 51 à 69 pour le repli, et la documentation du paquet `net/netip` (`ParseAddr`, `IsPrivate`, `IsLoopback`, `Prefix.Contains`).",
+        "Notion : une écoute sur `0.0.0.0` ou sur une chaîne vide accepte les connexions de toutes les interfaces, publiques comprises ; Tailscale numérote ses machines dans `100.64.0.0/10`.",
+        "Écris les refus avant les acceptations : chaque refus est un cas où le service serait joignable de l'extérieur."
+      ],
+      "exemple_sortie": "== règle d'adresse\n--- PASS: TestCheckBind (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/tailscale\t0.004s\n== binaires lancés avec 0.0.0.0\nworker_refuse_bind=oui\napi_refuse_bind=oui\napi_option_lue=oui",
+      "exemple_rate": "== règle d'adresse\n--- PASS: TestCheckBind (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/tailscale\t0.004s\n== binaires lancés avec 0.0.0.0\nworker_refuse_bind=non\napi_refuse_bind=oui\napi_option_lue=oui",
+      "deps": [
+        "etape:2"
+      ]
+    },
+    {
+      "id": "3.2",
+      "titre": "Fermer l'inscription et le mot de passe public",
+      "minutes": 90,
+      "piece": "o.api",
+      "but": "`POST /api/auth/signup` répond 403 sans code d'invitation valide, `cmd/devtoken` exige un mot de passe, et `EnsureUser` refuse un compte existant dont le mot de passe diffère.",
+      "pourquoi": "Aujourd'hui une adresse avec `@` et 8 caractères suffisent pour créer un compte (`auth_http.go:53`). `cmd/devtoken` a une adresse et un mot de passe par défaut écrits dans le code (`cmd/devtoken/main.go:20`), et `EnsureUser` rend un jeton sans expiration pour un compte existant sans comparer le mot de passe (`service.go:92`).",
+      "pas": [
+        "Écris d'abord `TestSignupPolicy` dans `internal/packages/orchestrator/auth_http_test.go`, avec un faux `authpkg.Repository` en mémoire (les six méthodes de `repository_postgres.go:14`) : sans invitation configurée, 403 ; code faux, 403 ; code juste, 201 ; mode ouvert explicite, 201 sans code. Puis `TestEnsureUserRefusesAnotherPassword` dans `internal/packages/auth/service_test.go`.",
+        "Ajoute à `app.Config` et à `ConfigFromEnv` (`config.go:67`) `SIGNUP_INVITE_CODES` (liste séparée par des virgules) et `SIGNUP_OPEN=1`. Aucun code et pas d'ouverture explicite : inscription fermée.",
+        "`NewAuthHandlers` (`auth_http.go:21`) reçoit cette politique par une option ; `app.go:54` la lui passe. `signUp` (`auth_http.go:48`) la vérifie avant de lire l'e-mail et le mot de passe : champ `invite` du corps JSON, comparé à chaque code avec `subtle.ConstantTimeCompare`, sinon 403.",
+        "`EnsureUser` (`service.go:92`) : si l'e-mail existe, `bcrypt.CompareHashAndPassword` sur le mot de passe donné, et `ErrInvalidCreds` en cas d'écart.",
+        {
+          "fais": "Dans `cmd/devtoken/main.go`, retire le mot de passe par défaut et lis `-password` ou `FIRE2_DEV_PASSWORD`.",
+          "points": [
+            "Sans mot de passe : sors avec le code 2 et un message d'usage qui nomme `-password`, avant d'ouvrir la base.",
+            "`make/sandbox.mk`, cible `sandbox-token` (ligne 67) : échoue avec un message si `FIRE2_DEV_PASSWORD` est vide. Le Makefile exporte déjà le `.env`.",
+            "Compte de développement existant : il a le mot de passe par défaut que tu retires de `cmd/devtoken/main.go`. Mets cette ancienne valeur dans `FIRE2_DEV_PASSWORD` de ton `.env` : `make sandbox-token` appelle `devtoken` sans `-email`, donc toujours ce compte.",
+            "Si tu ne le fais pas, `make sandbox-token` échoue avec `ErrInvalidCreds` le jour où `.sandbox/token-local` est supprimé."
+          ]
+        },
+        {
+          "fais": "Documente les deux variables et le champ `invite` dans le `README.md` (tableau des routes) et dans `internal/app/CLAUDE.md`, puis relance l'API d'essai.",
+          "points": [
+            "Formulaire : `web/src/pages/Signup.tsx` n'envoie pas de code (`web/src/api/client.ts:67`). Il recevra 403 tant que tu ne l'adaptes pas : note-le.",
+            "Relance : `SIGNUP_INVITE_CODES=code-essai-3-2 bash ~/fire2-api-essai.sh`, sans `SIGNUP_OPEN`. `FIRE2_DEV_PASSWORD` vient du `.env`, que le script lit.",
+            "Vérification : `f2 api GET /health`. Sans relance, l'ancien binaire répond 201 à l'inscription sans code.",
+            "Le compte créé par la preuve reste dans la base d'essai."
+          ]
+        }
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/orchestrator/auth_http.go:48",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/auth_http.go#L48",
+          "note": "`signUp`, où poser la politique"
+        },
+        {
+          "nom": "internal/packages/auth/service.go:92",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/auth/service.go#L92",
+          "note": "`EnsureUser`, qui ne compare pas le mot de passe"
+        },
+        {
+          "nom": "cmd/devtoken/main.go:20",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/devtoken/main.go#L20",
+          "note": "les deux défauts publics"
+        },
+        {
+          "nom": "internal/app/config.go:67",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/config.go#L67",
+          "note": "`ConfigFromEnv`, où lire les variables"
+        },
+        {
+          "nom": "internal/packages/auth/repository_postgres.go:14",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/auth/repository_postgres.go#L14",
+          "note": "l'interface à simuler dans le test"
+        }
+      ],
+      "notions": [
+        "tempsconstant"
+      ],
+      "apres": "Sans code d'invitation valide, l'inscription répond 403 ; `devtoken` n'a plus de mot de passe public et `EnsureUser` ne rend plus un jeton pour le compte d'un autre.",
+      "preuve": {
+        "avant": "L'orchestrateur d'essai tourne avec le binaire de cette tâche, `SIGNUP_INVITE_CODES=code-essai-3-2` et sans `SIGNUP_OPEN`.",
+        "commandes": "source ../fire2-roadmap/outils/f2.sh\necho \"== inscription anonyme\"\nif f2 api GET /health | grep -q '^http=200'; then\n  anon() { curl -s -o /dev/null -w '%{http_code}' -X POST \"http://$API_HOST/api/auth/signup\" -H 'Content-Type: application/json' -d \"$1\"; }\n  echo \"signup_sans_invitation=$(anon '{\"email\":\"anonyme@exemple.test\",\"password\":\"motdepasse-essai\"}')\"\n  echo \"signup_mauvaise_invitation=$(anon '{\"email\":\"anonyme@exemple.test\",\"password\":\"motdepasse-essai\",\"invite\":\"code-faux\"}')\"\n  echo \"signup_bonne_invitation=$(anon '{\"email\":\"essai-'$$'-'$RANDOM'@exemple.test\",\"password\":\"motdepasse-essai\",\"invite\":\"code-essai-3-2\"}')\"\nelse\n  echo \"api_injoignable_ou_refusee\"\nfi\necho \"== tests\"\ngo test -count=1 -v -run '^(TestSignupPolicy|TestEnsureUserRefusesAnotherPassword)$' ./internal/packages/orchestrator/ ./internal/packages/auth/ 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== devtoken\"\nsortie=$(DATABASE_URL=postgresql://nobody@127.0.0.1:1/none FIRE2_DEV_PASSWORD= go run ./cmd/devtoken 2>&1); code=$?\necho \"devtoken_sans_mot_de_passe=$([ $code -ne 0 ] && grep -q -- '-password' <<<\"$sortie\" && echo refuse || echo accepte)\"",
+        "attendu": "Une inscription sans code et une avec un faux code répondent 403, une avec le bon code répond 201, les deux tests passent, et `devtoken` sans mot de passe sort en erreur en nommant `-password`. Le compte créé par l'essai reste dans la base d'essai.",
+        "controles": [
+          {
+            "libelle": "sans code et avec un faux code, l'inscription est refusée",
+            "compte": "^(signup_sans_invitation|signup_mauvaise_invitation)=403$",
+            "min": 2,
+            "aide": "201 veut dire que l'inscription est encore ouverte : l'orchestrateur d'essai n'a pas le nouveau binaire, la politique n'est pas branchée dans `app.go`, ou le champ `invite` n'est pas comparé."
+          },
+          {
+            "libelle": "le bon code d'invitation est accepté",
+            "motif": "^signup_bonne_invitation=201$",
+            "aide": "403 veut dire que `SIGNUP_INVITE_CODES` n'est pas lu, ou que la comparaison refuse le bon code."
+          },
+          {
+            "libelle": "les deux tests passent",
+            "compte": "^--- PASS: Test(SignupPolicy|EnsureUserRefusesAnotherPassword) \\(",
+            "min": 2,
+            "aide": "Un des deux tests manque ou échoue."
+          },
+          {
+            "libelle": "devtoken refuse de démarrer sans mot de passe",
+            "motif": "^devtoken_sans_mot_de_passe=refuse$",
+            "aide": "Le mot de passe par défaut est encore là, ou le message d'usage ne nomme pas `-password`."
+          },
+          {
+            "libelle": "rien n'a échoué et l'API répondait",
+            "absent": "^--- FAIL|^FAIL[ \\t]|api_injoignable|panic:",
+            "aide": "L'API d'essai ne répond pas, ou un test a échoué."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi `EnsureUser` doit-il comparer le mot de passe d'un compte existant, alors que `devtoken` tourne chez toi avec un accès direct à la base ?",
+        "points": [
+          "Un compte peut exister déjà sous l'adresse demandée, créé par quelqu'un d'autre ; sans comparaison, `devtoken` rend alors un jeton pour ce compte-là.",
+          "Le jeton rendu n'expire jamais (`CreateNonExpiringSession`) : l'accès à ce compte durerait aussi longtemps que la session reste en base.",
+          "L'échec doit être bruyant et arriver avant d'écrire le jeton : un jeton valide dans `.sandbox/token-local` serait pris pour le tien."
+        ]
+      },
+      "indices": [
+        "Où regarder : `auth_http.go` de la ligne 48 à 74 et `service.go` de la ligne 89 à 111.",
+        "Notion : comparer un code d'invitation avec `==` s'arrête au premier octet différent et laisse deviner le code par mesure de durée ; `crypto/subtle` compare en temps constant.",
+        "Que doit répondre `signUp` quand aucune politique n'est configurée : fermé ou ouvert ? Le choix par défaut est celui qu'un oubli de configuration produit."
+      ],
+      "exemple_sortie": "== inscription anonyme\nsignup_sans_invitation=403\nsignup_mauvaise_invitation=403\nsignup_bonne_invitation=201\n== tests\n--- PASS: TestSignupPolicy (0.01s)\n--- PASS: TestEnsureUserRefusesAnotherPassword (0.14s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.041s\nok  \tgithub/nallanos/fire2/internal/packages/auth\t0.153s\n== devtoken\ndevtoken_sans_mot_de_passe=refuse",
+      "exemple_rate": "== inscription anonyme\nsignup_sans_invitation=201\nsignup_mauvaise_invitation=403\nsignup_bonne_invitation=201\n== tests\n--- PASS: TestSignupPolicy (0.01s)\n--- PASS: TestEnsureUserRefusesAnotherPassword (0.14s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.041s\nok  \tgithub/nallanos/fire2/internal/packages/auth\t0.153s\n== devtoken\ndevtoken_sans_mot_de_passe=refuse",
+      "deps": []
+    },
+    {
+      "id": "3.3",
+      "titre": "Créer des clés d'API révocables",
+      "minutes": 105,
+      "piece": "o.cles",
+      "but": "Un agent appelle l'API avec l'en-tête `X-API-Key` ; la clé se crée par `POST /api/keys`, se révoque par `DELETE /api/keys/{id}`, et la base n'en garde que l'empreinte SHA-256.",
+      "pourquoi": "Un agent de dev (un client MCP, le protocole d'outils des agents, ou Claude Code) n'a aujourd'hui qu'une session : `cmd/devtoken` en fabrique une sans expiration (`service.go:116`) que seul son porteur peut fermer, et `sessions.token` est stocké en clair (`008_users_and_sessions.sql:13`). Une clé dédiée se révoque seule, et une fuite de la base ne donne rien d'utilisable.",
+      "pas": [
+        "Écris d'abord `TestAPIKeyLifecycle` (tag `integration`, comme `internal/app/app_integration_test.go`) : créer une clé, l'utiliser (200), la révoquer, la réutiliser (401), essayer une clé inconnue (401), vérifier qu'une clé ne crée pas de clé (403) et que la ligne en base ne contient pas la clé en clair.",
+        "Migration `internal/db/migrations/016_api_keys.sql` : table `api_keys` (`id`, `user_id` avec `ON DELETE CASCADE` vers `users`, `name`, `prefix`, `key_hash` unique, `created_at`, `last_used_at` et `revoked_at` nullables), index sur `user_id`, et la section `migrate:down`. Prends le premier numéro libre après celui de l'étape 2 (`015_sandbox_expires_at.sql`).",
+        {
+          "fais": "Dans `internal/packages/auth`, ajoute `CreateAPIKey`, `AuthenticateAPIKey` et `RevokeAPIKey(userID, id)`.",
+          "points": [
+            "`CreateAPIKey` : rend la clé en clair une seule fois (`f2k_` suivi de 32 octets aléatoires en hexadécimal, sur le modèle de `randomToken`, `service.go:148`). Elle stocke `prefix` (les 8 premiers caractères) et `sha256(clé)`.",
+            "`AuthenticateAPIKey` : hache la clé, la cherche, refuse une clé révoquée et met `last_used_at` à jour au plus une fois par minute.",
+            "Interface : ces méthodes entrent dans `authpkg.Repository`. Ajoute-les aussi au faux dépôt en mémoire de `TestSignupPolicy` (3.2), qui n'en a que six."
+          ]
+        },
+        {
+          "fais": "Ajoute les routes dans `app.go:56`, sous `RequireAuth` : `POST /api/keys`, `GET /api/keys` et `DELETE /api/keys/{id}`.",
+          "points": [
+            "`POST /api/keys` : corps `{\"name\":\"…\"}`, réponse 201 avec `id`, `name`, `prefix`, `key`. Elle répond 403 quand l'appel est authentifié par une clé.",
+            "`GET /api/keys` : jamais la clé. Un tableau JSON à la racine, sans objet qui l'enveloppe (la preuve lit le tableau directement), avec par clé `id`, `name`, `prefix`, `created_at`, `last_used_at`.",
+            "`DELETE /api/keys/{id}` : 204 ; 404 si la clé n'est pas à toi, comme `http.go:345`."
+          ]
+        },
+        "`RequireAuth` (`auth_http.go:143`) lit d'abord `X-API-Key`, sinon `Authorization: Bearer`, et note dans le contexte si une clé a servi : pose-le par une fonction `authedByAPIKey(ctx) bool`, que la création de clé (pas 4) lit et que l'étape 16 reprend sous ce nom. Ajoute `X-API-Key` à `AllowedHeaders` (`app.go:38`).",
+        {
+          "fais": "Branche la clé dans le serveur MCP (`cmd/mcp/main.go`), applique la migration, puis relance l'API d'essai.",
+          "points": [
+            "Variable : `FIRE2_API_KEY`, envoyée en `X-API-Key` au lieu de `Authorization` par `send` (`client.go:155`).",
+            "Gardes : celles qui sortent sans `FIRE2_TOKEN` ni e-mail et mot de passe (`main.go:40`, `client.go:120`) doivent accepter aussi une clé, sinon le serveur refuse de démarrer avec elle seule. Ajoute la variable au tableau du `README.md`, à côté de `FIRE2_TOKEN`.",
+            "Migration : `make sandbox-migrate`, comme en 2.6. `DATABASE_URL` (avec `sslmode=disable`) et `DBMATE_NO_DUMP_SCHEMA` viennent du `.env` de 1.7. Seule garde : `DATABASE_URL` non vide (`make/sandbox.mk:26`).",
+            "Base visée : affiche `DATABASE_URL` et vérifie qu'elle vise la base de l'orchestrateur d'essai, jamais la production.",
+            "Relance : `bash ~/fire2-api-essai.sh`. Sans elle, `POST /api/keys` répond 404 ou 500."
+          ]
+        }
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/auth/service.go:116",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/auth/service.go#L116",
+          "note": "`CreateNonExpiringSession`, la session sans expiration que remplace une clé"
+        },
+        {
+          "nom": "internal/db/migrations/008_users_and_sessions.sql:13",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/db/migrations/008_users_and_sessions.sql#L13",
+          "note": "`token` en clair comme clé primaire"
+        },
+        {
+          "nom": "internal/packages/orchestrator/auth_http.go:143",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/auth_http.go#L143",
+          "note": "`RequireAuth`, où lire le nouvel en-tête"
+        },
+        {
+          "nom": "internal/app/app.go:56",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/app.go#L56",
+          "note": "les routes de `/api` et leur middleware"
+        },
+        {
+          "nom": "cmd/mcp/client.go:155",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/client.go#L155",
+          "note": "l'envoi de `Authorization` par le serveur MCP"
+        },
+        {
+          "nom": "e2b-dev/infra packages/shared/pkg/keys/key.go:18",
+          "url": "https://github.com/e2b-dev/infra/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/shared/pkg/keys/key.go#L18",
+          "note": "E2B hache ses clés en SHA-256 et ne garde pas la clé"
+        }
+      ],
+      "notions": [
+        "empreinte",
+        "tempsconstant"
+      ],
+      "apres": "Un agent a sa propre clé, révocable sans toucher à ta session, et la base n'en garde que l'empreinte.",
+      "preuve": {
+        "avant": "Docker tourne. L'orchestrateur d'essai tourne avec le binaire de cette tâche, migration 016 appliquée (`make sandbox-migrate` en local).",
+        "commandes": "source ../fire2-roadmap/outils/f2.sh\ncode() { curl -s -o /dev/null -w '%{http_code}' \"$@\"; }\nif f2 api GET /health | grep -q '^http=200'; then\n  rep=$(f2 api POST /api/keys '{\"name\":\"essai-3-3\"}')\n  corps=$(grep -v '^http=' <<<\"$rep\")\n  cle=$(jq -r '.key // empty' <<<\"$corps\"); id=$(jq -r '.id // empty' <<<\"$corps\")\n  echo \"== création\"\n  echo \"creation_$(grep '^http=' <<<\"$rep\")\"\n  echo \"== usage\"\n  echo \"avec_cle=$(code -H \"X-API-Key: $cle\" \"http://$API_HOST/api/sandboxes\")\"\n  echo \"cle_inconnue=$(code -H 'X-API-Key: f2k_inconnue' \"http://$API_HOST/api/sandboxes\")\"\n  echo \"cle_ne_cree_pas_de_cle=$(code -X POST -H \"X-API-Key: $cle\" -H 'Content-Type: application/json' -d '{\"name\":\"x\"}' \"http://$API_HOST/api/keys\")\"\n  echo \"liste_sans_secret=$(f2 api GET /api/keys | grep -v '^http=' | jq -r 'if length > 0 and all(.[]; has(\"key\") | not) then \"oui\" else \"non\" end')\"\n  echo \"== révocation\"\n  f2 api DELETE \"/api/keys/$id\" | grep '^http=' | sed 's/^/revocation_/'\n  echo \"apres_revocation=$(code -H \"X-API-Key: $cle\" \"http://$API_HOST/api/sandboxes\")\"\nelse\n  echo \"api_injoignable_ou_refusee\"\nfi\necho \"== test\"\ngo test -tags integration -count=1 -v -run '^TestAPIKeyLifecycle$' ./internal/app/ 2>&1 | grep -E '^(--- |ok|FAIL)'",
+        "attendu": "La clé créée ouvre la liste des sandboxes, ne peut pas créer d'autre clé, n'apparaît pas dans la liste des clés, cesse de marcher dès qu'elle est révoquée, et le test d'intégration confirme que la base ne contient pas la clé en clair.",
+        "controles": [
+          {
+            "libelle": "la clé ouvre l'API",
+            "motif": "^avec_cle=200$",
+            "aide": "`RequireAuth` ne lit pas `X-API-Key`, ou la clé est hachée autrement à la création et à la lecture."
+          },
+          {
+            "libelle": "une clé ne crée pas de clé",
+            "motif": "^cle_ne_cree_pas_de_cle=403$",
+            "aide": "La création ne regarde pas comment l'appel s'est authentifié."
+          },
+          {
+            "libelle": "création en 201, inconnue refusée, liste sans secret, révocation en 204",
+            "compte": "^(creation_http=201|cle_inconnue=401|liste_sans_secret=oui|revocation_http=204)$",
+            "min": 4,
+            "aide": "Une de ces quatre lignes manque ou porte une autre valeur ; pour la création, la route n'est pas montée ou la migration 016 n'est pas appliquée."
+          },
+          {
+            "libelle": "la clé révoquée est refusée",
+            "motif": "^apres_revocation=401$",
+            "aide": "La révocation ne pose pas `revoked_at`, ou `AuthenticateAPIKey` ne le lit pas."
+          },
+          {
+            "libelle": "le cycle de vie des clés passe, base comprise",
+            "motif": "^--- PASS: TestAPIKeyLifecycle \\(",
+            "aide": "Le test manque ou échoue : relis le contrôle sur la ligne en base."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi la création d'une clé exige une session et refuse une clé, alors que lister et révoquer sont permis aux deux ?",
+        "points": [
+          "Une clé volée qui pourrait créer des clés se renouvellerait elle-même : révoquer la première ne couperait plus l'accès du voleur.",
+          "Lister et révoquer ne donnent aucun pouvoir nouveau : un agent peut se couper lui-même sans risque.",
+          "L'empreinte SHA-256 suffit parce que la clé est aléatoire sur 256 bits : un sel ou bcrypt ne servent qu'aux mots de passe choisis par des humains."
+        ]
+      },
+      "indices": [
+        "Où regarder : `auth_http.go` de la ligne 129 à 160 (lecture du jeton et contexte) et `repository_postgres.go` pour le modèle d'accès à la base.",
+        "Notion : on stocke `sha256(clé)` ; à l'usage on hache la clé reçue et on cherche la ligne par égalité sur l'empreinte, ce qui évite de comparer des secrets en Go.",
+        "Que doit voir l'utilisateur de `GET /api/keys` pour reconnaître une clé sans pouvoir la rejouer ? Pense à ce que `prefix` permet."
+      ],
+      "exemple_sortie": "== création\ncreation_http=201\n== usage\navec_cle=200\ncle_inconnue=401\ncle_ne_cree_pas_de_cle=403\nliste_sans_secret=oui\n== révocation\nrevocation_http=204\napres_revocation=401\n== test\n--- PASS: TestAPIKeyLifecycle (1.42s)\nok  \tgithub/nallanos/fire2/internal/app\t1.980s",
+      "exemple_rate": "== création\ncreation_http=201\n== usage\navec_cle=200\ncle_inconnue=401\ncle_ne_cree_pas_de_cle=403\nliste_sans_secret=oui\n== révocation\nrevocation_http=204\napres_revocation=200\n== test\n--- PASS: TestAPIKeyLifecycle (1.42s)\nok  \tgithub/nallanos/fire2/internal/app\t1.980s",
+      "deps": [
+        "etape:2"
+      ]
+    },
+    {
+      "id": "3.4",
+      "titre": "Plafonner les sandboxes et le TTL",
+      "minutes": 90,
+      "piece": "o.cles",
+      "but": "Un compte ne peut pas avoir plus de `SANDBOX_MAX_PER_USER` sandboxes actives (429 au-delà) ni demander un `ttl` au-dessus de `SANDBOX_MAX_TTL` (400), à la création comme à la prolongation. Tâche facultative : elle devient utile dès qu'une deuxième personne a un compte.",
+      "pourquoi": "Le `ttl` accepte n'importe quel entier positif (`http.go:121`) et rien ne compte les sandboxes d'un compte : une boucle de `POST` suffit à remplir toutes les places de la flotte pour des années. Les clés de la tâche précédente rendent cette boucle facile à écrire pour un agent.",
+      "pas": [
+        "Écris d'abord `TestCreateSandboxRefusesOverQuotaAndTTL` (tag `integration`, dans `internal/app`, avec les assistants de `app_integration_test.go`) : quota de 2, la troisième création répond 429 ; `ttl` au-dessus du plafond, 400 ; 20 créations simultanées avec un quota de 3, exactement 3 réussissent. Pose explicitement les deux plafonds dans la `Config` du test.",
+        "Ajoute `SANDBOX_MAX_PER_USER` (entier, défaut 10) et `SANDBOX_MAX_TTL` (durée Go, défaut `24h`) à `app.Config` et `ConfigFromEnv`, avec `durationFromEnv` (`config.go:121`) ; passe-les à `NewHTTPHandlers` (`http.go:38`). Une valeur à `0` veut dire sans plafond : le banc (`test/divergence/cluster.go:116`) et `app_integration_test.go:69` construisent `Config` par un littéral, donc à 0, et leurs `POST` (ttl 3600 par défaut) doivent continuer à passer.",
+        "Dans `createSandbox`, juste après le calcul du TTL (`http.go:121`), refuse `body.TTL` au-dessus du plafond en 400 avec le plafond dans le message : l'agent apprend la limite au lieu de recevoir une durée tronquée.",
+        {
+          "fais": "Ajoute `CountActiveByUser` à `sandbox.Repository` (`repository_postgres.go:17`, une seule implémentation) et applique le quota dans la transaction de `createSandbox`.",
+          "points": [
+            "Statuts comptés : ceux de `ClaimTTLExpired` (`repository_reconcile.go:80`), plus `pausing`, `paused` et `resuming` dès que l'étape 15 les crée. Une sandbox en pause garde sa place ; sans cela, un compte contourne le quota en mettant en pause puis en recréant.",
+            "Verrou : dans la transaction ouverte à `http.go:178`, avant le `Create` de la ligne 186, prends `pg_advisory_xact_lock(hashtext(<id du compte>))`, puis compte.",
+            "Refus : au-delà du quota, 429 avec un message qui donne le compte et le maximum.",
+            "Code d'erreur : le refus passe par `writeError` avec le code `quota_exceeded`, non réessayable, dès que 17.8 est faite."
+          ]
+        },
+        "Applique la même fonction de plafond à `POST /api/sandboxes/{id}/timeout` créée à l'étape 2 (non vérifié ici : son code n'existe pas au commit épinglé), avant l'appel à `ExtendExpiry` : un `ttl` trop grand doit rendre 400, pas 409.",
+        "Documente les deux variables, dont le sens de `0`, dans `internal/app/CLAUDE.md` et le `README.md`.",
+        {
+          "fais": "Avant la preuve, relance l'orchestrateur d'essai avec les deux plafonds : `SANDBOX_MAX_PER_USER=2 SANDBOX_MAX_TTL=1h bash ~/fire2-api-essai.sh`, puis vérifie `f2 api GET /health`.",
+          "points": [
+            "Sans cette relance, la preuve reçoit 201 au lieu de 400 et de 429.",
+            "Après la preuve : relance sans les deux variables (défauts). Avec un quota de 2, les démos qui gardent plusieurs sandboxes vivantes recevraient un 429 : la mesure de l'étape 7 en crée cinq, et la rafale de l'étape 17 (`-charge`) en crée autant que de places."
+          ]
+        }
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/orchestrator/http.go:121",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L121",
+          "note": "le TTL accepté sans borne"
+        },
+        {
+          "nom": "internal/packages/orchestrator/http.go:178",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L178",
+          "note": "la transaction de création, où compter sous verrou"
+        },
+        {
+          "nom": "internal/packages/sandbox/repository_reconcile.go:80",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/sandbox/repository_reconcile.go#L80",
+          "note": "la liste des statuts non terminaux"
+        },
+        {
+          "nom": "internal/app/config.go:121",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/config.go#L121",
+          "note": "`durationFromEnv`"
+        },
+        {
+          "nom": "internal/packages/orchestrator/http.go:345",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L345",
+          "note": "le 404 donné à un sandbox qui n'est pas à toi, modèle de réponse"
+        }
+      ],
+      "notions": [
+        "verrouconsultatif"
+      ],
+      "prediction": "Sans verrou, 20 créations simultanées avec un quota de 3 : combien passent ? Écris un nombre avant de lancer le test, puis compare.",
+      "apres": "Un compte ne peut plus tenir plus de `SANDBOX_MAX_PER_USER` sandboxes ni demander plus de `SANDBOX_MAX_TTL`.",
+      "preuve": {
+        "avant": "Docker tourne. L'orchestrateur d'essai tourne avec le binaire de cette tâche, `SANDBOX_MAX_PER_USER=2` et `SANDBOX_MAX_TTL=1h`.",
+        "commandes": "source ../fire2-roadmap/outils/f2.sh\ncode() { sed -n 's/^http=//p'; }\necho \"== course\"\ngo test -tags integration -count=1 -v -run '^TestCreateSandboxRefusesOverQuotaAndTTL$' ./internal/app/ 2>&1 | grep -E '^(--- |ok|FAIL)'\nif f2 api GET /health | grep -q '^http=200'; then\n  echo \"== plafond de durée\"\n  rep=$(f2 api POST /api/sandboxes '{\"runtime\":\"node\",\"ttl\":7200}')\n  echo \"ttl_trop_long=$(code <<<\"$rep\")\"\n  [ \"$(code <<<\"$rep\")\" = 201 ] && f2 rm \"$(grep -v '^http=' <<<\"$rep\" | jq -r .id)\" >/dev/null\n  echo \"== quota\"\n  ids=\"\"; refus=\"\"\n  for i in 1 2 3 4 5; do\n    rep=$(f2 api POST /api/sandboxes '{\"runtime\":\"node\",\"ttl\":300}')\n    c=$(code <<<\"$rep\")\n    if [ \"$c\" = 201 ]; then ids=\"$ids $(grep -v '^http=' <<<\"$rep\" | jq -r .id)\"; else refus=$c; break; fi\n  done\n  echo \"crees_avant_refus=$(wc -w <<<\"$ids\" | tr -d ' ')\"\n  echo \"refus_quota=$refus\"\n  premier=$(cut -d' ' -f2 <<<\"$ids\")\n  echo \"prolongation_trop_longue=$(f2 api POST \"/api/sandboxes/$premier/timeout\" '{\"ttl\":86400000}' | code)\"\n  for id in $ids; do f2 rm \"$id\" >/dev/null; done\nelse\n  echo \"api_injoignable_ou_refusee\"\nfi",
+        "attendu": "Un `ttl` de 2 heures donne 400 à la création et un `ttl` démesuré à la prolongation, au plus 2 sandboxes sont créées avant un 429, et le test des 20 créations simultanées passe.",
+        "controles": [
+          {
+            "libelle": "un TTL au-dessus du plafond est refusé à la création",
+            "motif": "^ttl_trop_long=400$",
+            "aide": "Le plafond n'est pas appliqué dans `createSandbox`, ou `SANDBOX_MAX_TTL` n'est pas lu."
+          },
+          {
+            "libelle": "au plus 2 sandboxes avant le refus",
+            "motif": "^crees_avant_refus=(\\d+)$",
+            "min": 1,
+            "max": 2,
+            "aide": "Plus de 2 : le quota n'est pas appliqué. 0 : des sandboxes du compte occupent déjà les places, supprime-les."
+          },
+          {
+            "libelle": "le refus de quota est un 429",
+            "motif": "^refus_quota=429$",
+            "aide": "Vide veut dire que 5 créations ont réussi ; un autre code, que le refus passe par une autre erreur."
+          },
+          {
+            "libelle": "la prolongation au-delà du plafond est refusée",
+            "motif": "^prolongation_trop_longue=400$",
+            "aide": "La route `timeout` de l'étape 2 n'utilise pas la même fonction de plafond."
+          },
+          {
+            "libelle": "le test de quota et de course passe",
+            "motif": "^--- PASS: TestCreateSandboxRefusesOverQuotaAndTTL \\(",
+            "aide": "Le test manque ou échoue : relis le cas des 20 créations simultanées avec un quota de 3."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi compter et insérer dans la même transaction, sous un verrou par compte, plutôt qu'un `SELECT COUNT` avant l'insertion ?",
+        "points": [
+          "Deux requêtes simultanées lisent toutes deux `quota - 1` actifs puis insèrent chacune : le quota est dépassé sans qu'aucune des deux ait un bug visible.",
+          "`pg_advisory_xact_lock` sérialise les créations d'un même compte sans verrouiller de ligne et se relâche au commit ou au rollback.",
+          "Refuser un TTL trop long en 400 plutôt que le tronquer en silence : l'agent sait quelle limite il a touchée."
+        ]
+      },
+      "indices": [
+        "Où regarder : `http.go` de la ligne 101 à 200 (création) et la documentation de Postgres sur les verrous consultatifs (`pg_advisory_xact_lock`).",
+        "Notion : un verrou consultatif est un verrou que l'application nomme par un entier ; Postgres garantit seulement l'exclusion entre ceux qui demandent le même entier.",
+        "Quelle valeur de `Retry-After` donnerais-tu à un 429 de quota ? Réponds avant de coder : la bonne réponse est peut-être de ne pas en mettre."
+      ],
+      "exemple_sortie": "== course\n--- PASS: TestCreateSandboxRefusesOverQuotaAndTTL (3.10s)\nok  \tgithub/nallanos/fire2/internal/app\t3.600s\n== plafond de durée\nttl_trop_long=400\n== quota\ncrees_avant_refus=2\nrefus_quota=429\nprolongation_trop_longue=400",
+      "exemple_rate": "== course\n--- PASS: TestCreateSandboxRefusesOverQuotaAndTTL (3.10s)\nok  \tgithub/nallanos/fire2/internal/app\t3.600s\n== plafond de durée\nttl_trop_long=400\n== quota\ncrees_avant_refus=5\nrefus_quota=\nprolongation_trop_longue=400",
+      "deps": [],
+      "option": true
+    },
+    {
+      "id": "3.5",
+      "titre": "Calculer le jeton de chaque worker",
+      "minutes": 75,
+      "piece": "w.pouls",
+      "but": "Un paquet `internal/packages/controlauth` calcule le jeton d'un worker à partir d'une graine et de son id ; `cmd/workertoken` imprime le jeton d'un id. Rien n'est encore branché.",
+      "pourquoi": "Aucun appel gRPC ne porte d'identité aujourd'hui (`worker_pool.go:84`, `event_grpc.go:344`). L'orchestrateur doit présenter au worker un jeton qu'il peut produire : un hash stocké en base ne se renvoie pas. Un jeton `HMAC(graine, id)` se recalcule des deux côtés, est lié à l'id par construction et ne demande aucune table.",
+      "pas": [
+        "Écris d'abord `TestWorkerTokenIsBoundToItsID` dans `internal/packages/controlauth/controlauth_test.go` : même graine et même id donnent le même jeton ; un autre id ou une autre graine, un autre jeton ; 64 caractères hexadécimaux ; `ParseSeed` refuse une graine de moins de 32 octets. Il échoue : le paquet n'existe pas.",
+        "`WorkerToken(seed []byte, workerID string) string` rend l'hexadécimal de HMAC-SHA256 de la graine sur `\"fire2/worker/v1\\x00\" + workerID`. `ParseSeed(hex string)` refuse moins de 32 octets.",
+        "`cmd/workertoken/main.go` : `-worker-id` obligatoire, graine lue dans `FIRE2_CONTROL_SEED`, jeton seul sur la sortie standard, code de sortie non nul sans graine, comme `cmd/devtoken`."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/orchestrator/worker_pool.go:84",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/worker_pool.go#L84",
+          "note": "la connexion de l'orchestrateur vers un worker, en clair"
+        },
+        {
+          "nom": "internal/packages/orchestrator/event_grpc.go:344",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/event_grpc.go#L344",
+          "note": "la connexion d'un worker vers l'orchestrateur, en clair"
+        },
+        {
+          "nom": "cmd/devtoken/main.go:45",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/devtoken/main.go#L45",
+          "note": "modèle d'une commande qui imprime un secret seul"
+        }
+      ],
+      "notions": [
+        "hmac"
+      ],
+      "apres": "Le jeton d'un worker se recalcule à partir de la graine et de son id ; la commande qui le produit refuse de tourner sans graine.",
+      "preuve": {
+        "commandes": "echo \"== tests\"\ngo test -count=1 -v -run '^TestWorkerTokenIsBoundToItsID$' ./internal/packages/controlauth/ 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== jetons\"\ngraine=$(printf 'ab%.0s' $(seq 32))\na1=$(FIRE2_CONTROL_SEED=$graine go run ./cmd/workertoken -worker-id essai-a)\na2=$(FIRE2_CONTROL_SEED=$graine go run ./cmd/workertoken -worker-id essai-a)\nb=$(FIRE2_CONTROL_SEED=$graine go run ./cmd/workertoken -worker-id essai-b)\necho \"meme_id_meme_jeton=$([ -n \"$a1\" ] && [ \"$a1\" = \"$a2\" ] && echo oui || echo non)\"\necho \"ids_differents_jetons_differents=$([ -n \"$b\" ] && [ \"$a1\" != \"$b\" ] && echo oui || echo non)\"\necho \"longueur_jeton=${#a1}\"\necho \"sans_graine_refuse=$(FIRE2_CONTROL_SEED= go run ./cmd/workertoken -worker-id essai-a >/dev/null 2>&1 && echo non || echo oui)\"",
+        "attendu": "Le test passe ; deux appels sur le même id donnent le même jeton de 64 caractères, un autre id en donne un autre, et la commande refuse de produire un jeton sans graine.",
+        "controles": [
+          {
+            "libelle": "le test du jeton passe",
+            "motif": "^--- PASS: TestWorkerTokenIsBoundToItsID \\(",
+            "aide": "Le test manque ou échoue : relis les cas de graine et d'id différents."
+          },
+          {
+            "libelle": "le jeton est stable pour un id",
+            "motif": "^meme_id_meme_jeton=oui$",
+            "aide": "Le calcul dépend de l'heure ou d'un tirage au sort, ou la commande n'imprime rien."
+          },
+          {
+            "libelle": "deux ids donnent deux jetons",
+            "motif": "^ids_differents_jetons_differents=oui$",
+            "aide": "L'id n'entre pas dans le calcul."
+          },
+          {
+            "libelle": "le jeton fait 64 caractères",
+            "motif": "^longueur_jeton=(\\d+)$",
+            "min": 64,
+            "max": 64,
+            "aide": "Le jeton n'est pas l'hexadécimal d'un HMAC-SHA256 complet."
+          },
+          {
+            "libelle": "sans graine, la commande refuse",
+            "motif": "^sans_graine_refuse=oui$",
+            "aide": "`cmd/workertoken` produit un jeton avec une graine vide."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi un jeton calculé avec une graine plutôt qu'un hash stocké en base, et que perd-on avec ce choix ?",
+        "points": [
+          "L'orchestrateur doit présenter le jeton au worker : un hash ne se renvoie pas, un HMAC se recalcule.",
+          "Le jeton est lié à l'id par construction : celui de B ne produit jamais le jeton de A, et aucune table n'est à tenir à jour.",
+          "On perd la révocation d'un seul worker : on change la graine, puis on redéploie tous les jetons, et une graine volée donne tous les jetons."
+        ]
+      },
+      "indices": [
+        "Où regarder : la documentation de `crypto/hmac` et de `encoding/hex`, et `cmd/devtoken/main.go` pour une commande qui imprime un secret seul.",
+        "Notion : un HMAC mélange une clé secrète et un message ; ici le message est l'id du worker, donc le jeton de B n'est jamais celui de A.",
+        "Que doit faire `ParseSeed` d'une graine trop courte : refuser, ou compléter ? Une graine devinable donne tous les jetons."
+      ],
+      "exemple_sortie": "== tests\n--- PASS: TestWorkerTokenIsBoundToItsID (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/controlauth\t0.031s\n== jetons\nmeme_id_meme_jeton=oui\nids_differents_jetons_differents=oui\nlongueur_jeton=64\nsans_graine_refuse=oui",
+      "exemple_rate": "== tests\n--- PASS: TestWorkerTokenIsBoundToItsID (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/controlauth\t0.031s\n== jetons\nmeme_id_meme_jeton=oui\nids_differents_jetons_differents=non\nlongueur_jeton=64\nsans_graine_refuse=oui",
+      "deps": []
+    },
+    {
+      "id": "3.6",
+      "titre": "Poser les intercepteurs gRPC des deux sens",
+      "minutes": 90,
+      "piece": "w.pouls",
+      "but": "`controlauth` fournit les intercepteurs gRPC unaire et de flux des deux services et l'option de connexion qui porte le jeton, testés sur un vrai serveur gRPC. Rien n'est encore branché.",
+      "pourquoi": "Sans intercepteur, chaque méthode gRPC (`RegisterWorker`, `ExecInSandbox`…) devrait vérifier le jeton elle-même, et une méthode ajoutée à l'étape 8 sans cette vérification resterait ouverte. L'intercepteur est l'endroit unique du contrôle.",
+      "pas": [
+        "Écris d'abord dans `controlauth_test.go` `TestOrchestratorInterceptorRefuses` : vrai serveur gRPC sur `127.0.0.1:0` qui sert `OrchestratorService` ; sans jeton, `Unauthenticated` ; jeton d'un autre id, `Unauthenticated` ; bon jeton mais `worker_id` du corps différent de l'en-tête, `PermissionDenied` ; bon jeton, succès ; jeton calculé avec une ancienne graine, accepté. Puis `TestWorkerInterceptorRefuses` : même chose pour `WorkerService`.",
+        "Côté appelant : `DialOption(workerID, token)` pose `authorization: Bearer <jeton>` et `x-fire2-worker-id` par `grpc.WithPerRPCCredentials`. `RequireTransportSecurity()` répond `false` : sans cela gRPC refuse d'envoyer des credentials sur un canal en clair, ce qu'est `insecure.NewCredentials()` ici.",
+        {
+          "fais": "Côté serveur, écris `OrchestratorServerOptions(seeds ...[]byte)` et `WorkerServerOptions(workerID, token string)`, qui rendent chacun un intercepteur unaire et un intercepteur de flux.",
+          "points": [
+            "Flux : les `.proto` de contrôle n'en ont aucun aujourd'hui, mais 8.10 ajoute `FollowProcessLog` et 18.x `TunnelPort` côté worker. L'intercepteur de flux écrit ici les couvre dès leur création.",
+            "Pose-les avec `grpc.ChainUnaryInterceptor` et `grpc.ChainStreamInterceptor`, jamais avec `grpc.UnaryInterceptor` : un serveur qui en a déjà un (celui de `simworker.go:127`) paniquerait à la construction (« already set and may not be reset »).",
+            "Comparaison du jeton avec `hmac.Equal`.",
+            "Orchestrateur : compare aussi l'id de l'en-tête au `GetWorkerId()` de la requête, par une petite interface locale."
+          ]
+        },
+        {
+          "fais": "Écris dans `docs/ARCHITECTURE.md` une section « Authentification du plan de contrôle ».",
+          "points": [
+            "Contenu : le schéma, l'ordre de déploiement, la rotation, et ce qui n'est pas couvert (révoquer un seul worker).",
+            "Ordre de déploiement : chaque côté envoie avant que l'autre exige, parce que gRPC ignore les métadonnées qu'il ne connaît pas.",
+            "Rotation : nouvelle graine, puis nouveaux jetons à redéployer. `FIRE2_CONTROL_SEED_PREVIOUS` ne couvre que les appels des workers vers l'orchestrateur.",
+            "Piège : un worker n'accepte qu'un seul jeton, donc une rotation coupe les appels de l'orchestrateur vers les workers pas encore redéployés.",
+            "Garde la graine précédente jusqu'à ce que tous les workers aient leur nouveau jeton. Sinon leurs heartbeats sont refusés pour de bon et ils sortent en 78 après 10 minutes, que systemd ne relance pas."
+          ]
+        }
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/orchestrator/worker_pool.go:84",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/worker_pool.go#L84",
+          "note": "la connexion de l'orchestrateur vers un worker, en clair"
+        },
+        {
+          "nom": "internal/packages/orchestrator/event_grpc.go:344",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/event_grpc.go#L344",
+          "note": "la connexion d'un worker vers l'orchestrateur, en clair"
+        },
+        {
+          "nom": "internal/packages/worker/grpc_client.go:216",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/grpc_client.go#L216",
+          "note": "le serveur du worker et sa chaîne d'intercepteurs"
+        },
+        {
+          "nom": "proto/orchestrator/v1/orchestrator.proto:11",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/proto/orchestrator/v1/orchestrator.proto#L11",
+          "note": "les trois appels que l'orchestrateur reçoit"
+        }
+      ],
+      "notions": [
+        "intercepteur",
+        "perrpc",
+        "tempsconstant"
+      ],
+      "apres": "Les intercepteurs des deux sens existent et refusent sans jeton, avec le jeton d'un autre id, et avec un `worker_id` qui ne correspond pas ; rien n'est encore branché.",
+      "preuve": {
+        "commandes": "echo \"== tests\"\ngo test -count=1 -v -run '^(TestOrchestratorInterceptorRefuses|TestWorkerInterceptorRefuses)$' ./internal/packages/controlauth/ 2>&1 | grep -E '^(--- |ok|FAIL)'",
+        "attendu": "Les deux tests passent : chaque intercepteur refuse sans jeton, avec le jeton d'un autre id et avec un `worker_id` qui ne correspond pas, et laisse passer le bon.",
+        "controles": [
+          {
+            "libelle": "l'intercepteur de l'orchestrateur refuse et accepte comme prévu",
+            "motif": "^--- PASS: TestOrchestratorInterceptorRefuses \\(",
+            "aide": "Le test manque ou échoue : relis les cinq cas, dont le `worker_id` du corps différent de l'en-tête."
+          },
+          {
+            "libelle": "l'intercepteur du worker refuse et accepte comme prévu",
+            "motif": "^--- PASS: TestWorkerInterceptorRefuses \\(",
+            "aide": "Le test manque ou échoue : relis les cas de refus du worker."
+          },
+          {
+            "libelle": "rien n'a échoué",
+            "absent": "^--- FAIL|^FAIL[ \\t]|panic:",
+            "aide": "Un test a échoué : lis la ligne trouvée."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi `RequireTransportSecurity` répond `false`, et pourquoi l'orchestrateur compare-t-il l'id de l'en-tête au `worker_id` du corps ?",
+        "points": [
+          "Les connexions de contrôle sont en clair (`insecure.NewCredentials()`) : gRPC refuse d'y envoyer des credentials par appel si on ne le déclare pas.",
+          "Sans la comparaison, le jeton valide de B servirait à parler au nom de A.",
+          "Le jeton voyage en clair : il protège de l'inscription anonyme, pas d'une écoute du réseau privé. Le transport chiffré n'est pas couvert ici."
+        ]
+      },
+      "indices": [
+        "Où regarder : la documentation de `google.golang.org/grpc/credentials` (`PerRPCCredentials`) et de `grpc.ChainUnaryInterceptor`, `grpc.ChainStreamInterceptor`.",
+        "Notion : un intercepteur lit les métadonnées de la requête (`metadata.FromIncomingContext`) avant d'appeler le vrai handler ; il refuse en renvoyant une erreur `status`.",
+        "Écris le test du bon jeton avec le mauvais `worker_id` dans le corps : c'est le cas où un jeton valide sert à parler au nom d'un autre."
+      ],
+      "exemple_sortie": "== tests\n--- PASS: TestOrchestratorInterceptorRefuses (0.02s)\n--- PASS: TestWorkerInterceptorRefuses (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/controlauth\t0.071s",
+      "exemple_rate": "== tests\n--- FAIL: TestOrchestratorInterceptorRefuses (0.02s)\n--- PASS: TestWorkerInterceptorRefuses (0.01s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/controlauth\t0.071s",
+      "deps": [
+        "3.5"
+      ]
+    },
+    {
+      "id": "3.7",
+      "titre": "Exiger le jeton côté orchestrateur",
+      "minutes": 120,
+      "piece": "w.pouls",
+      "but": "L'orchestrateur refuse `RegisterWorker`, `ReportWorkerHeartbeat` et `IngestSandboxEvent` sans le jeton du worker nommé ; les workers simulés du banc l'envoient ; les scénarios F1 à F3 (à écrire dans `scenarios_control_test.go`) sont verts et les autres scénarios du banc aussi.",
+      "pourquoi": "`RegisterWorker` accepte n'importe quel appelant (`event_grpc.go:124`) et son `ON CONFLICT (id) DO UPDATE` remplace l'adresse du worker existant et monte son jeton de fencing (`repository.go:118`) : un hôte quelconque détourne les `exec` d'un worker, et le vrai processus est écarté comme périmé.",
+      "pas": [
+        "Rouge d'abord : dans `test/divergence/scenarios_control_test.go`, écris `TestF1_RegisterWithoutATokenIsRefused`, `TestF2_AnotherWorkersTokenCannotRegisterUnderThatID` et `TestF3_ATokenForOneIDCannotSpeakForAnother` (jeton valide de B, en-tête B, corps au nom de A : `PermissionDenied`, et la ligne `worker` de A garde son adresse et son jeton de fencing). Ajoute `Cluster.OrchestratorAs(id)` à côté de `Orchestrator()` (`cluster.go:324`), qui porte le jeton d'un id. Lance-les : ils échouent, c'est le trou.",
+        {
+          "fais": "Dans `app.Config`, ajoute `ControlSeeds [][]byte`, lu par `ConfigFromEnv` dans `FIRE2_CONTROL_SEED` et `FIRE2_CONTROL_SEED_PREVIOUS`.",
+          "points": [
+            "`FIRE2_CONTROL_SEED_PREVIOUS` : facultative.",
+            "`FIRE2_CONTROL_AUTH=off` : désactive seulement l'exigence ; un processus qui a un jeton l'envoie quand même.",
+            "Graine : fabrique-la une fois par `openssl rand -hex 32` (64 caractères hexadécimaux), puis mets `FIRE2_CONTROL_SEED=<graine>` dans le `.env` : `~/fire2-essai.sh` et le script de l'API d'essai le lisent tous les deux.",
+            "Sans graine et sans `off` : `cmd/api` sort en erreur en nommant les deux variables, juste après `ConfigFromEnv` et le `CheckBind` de 3.1.",
+            "Preuve de 3.1 : relancée plus tard, elle voit encore son message, parce que sa troisième commande pose `FIRE2_CONTROL_AUTH=off` pour atteindre la base."
+          ]
+        },
+        "Côté serveur : `cmd/api/main.go:78` passe `controlauth.OrchestratorServerOptions(cfg.ControlSeeds...)` à `ServeEventGRPC` (`event_grpc.go:327`, qui accepte déjà des `grpc.ServerOption`), et `cluster.go:149` fait de même avec une graine de test commune (`testutil.ControlSeed`).",
+        "Banc : `simworker.go:111` et `legacy.go:48` dialent avec `DialOption(id, WorkerToken(seed, id))` (le `LegacyWorker` de A3 doit envoyer le sien pour que son refus reste celui que A3 attend). `TestD2_DuplicatedAndMisorderedEvents` (`scenarios_lifecycle_test.go:192`) envoie ses `IngestSandboxEvent` avec `c.Orchestrator()`, sans jeton : remplace-le par `c.OrchestratorAs(\"w1\")`, sinon il reçoit `Unauthenticated` au lieu du `FailedPrecondition` qu'il attend. `Orchestrator()` reste pour F1.",
+        {
+          "fais": "Pour l'état local, relance l'API d'essai par `FIRE2_CONTROL_AUTH=off bash ~/fire2-api-essai.sh` (le script de 1.7).",
+          "points": [
+            "Raison : les vrais workers n'envoient pas encore de jeton (3.8). Sans graine l'API refuse de démarrer, et avec une graine elle refuserait le worker d'essai.",
+            "`sandbox-start` pose lui aussi `FIRE2_CONTROL_AUTH=off` pour l'API.",
+            "`docs/ARCHITECTURE.md` : note l'ordre, workers d'abord, orchestrateur ensuite.",
+            "Flotte qui tourne : l'état entre 3.7 et 3.8 ne se déploie pas tel quel ; fais 3.8 avant de poser une graine en ligne."
+          ]
+        },
+        "Lance les six scénarios de la preuve, puis la suite complète du banc : les 21 scénarios existants passent avec le contrôle actif."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/orchestrator/event_grpc.go:124",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/event_grpc.go#L124",
+          "note": "`RegisterWorker`, sans aucune identité"
+        },
+        {
+          "nom": "internal/packages/worker/repository.go:118",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/repository.go#L118",
+          "note": "le `ON CONFLICT` qui remplace l'adresse"
+        },
+        {
+          "nom": "internal/packages/worker/heartbeat.go:109",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/heartbeat.go#L109",
+          "note": "`refusedForGood` : `Unauthenticated` et `PermissionDenied` y sont déjà des refus définitifs"
+        },
+        {
+          "nom": "test/divergence/cluster.go:149",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/test/divergence/cluster.go#L149",
+          "note": "le serveur gRPC de l'orchestrateur dans le banc"
+        },
+        {
+          "nom": "test/divergence/legacy.go:48",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/test/divergence/legacy.go#L48",
+          "note": "le client du worker d'ancienne génération"
+        },
+        {
+          "nom": "test/divergence/scenarios_lifecycle_test.go:192",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/test/divergence/scenarios_lifecycle_test.go#L192",
+          "note": "D2, qui appelle l'orchestrateur sans jeton"
+        }
+      ],
+      "notions": [
+        "fencing",
+        "perrpc"
+      ],
+      "prediction": "Avant de lancer F1, F2 et F3 sur le code d'aujourd'hui : lesquels échouent, et un d'eux échoue-t-il pour une autre raison que l'absence de contrôle ?",
+      "apres": "L'orchestrateur n'accepte plus d'inscription, de heartbeat ni d'événement sans le jeton du worker nommé ; le banc de divergence passe avec le contrôle actif.",
+      "preuve": {
+        "avant": "Docker tourne (le banc démarre un Postgres par scénario).",
+        "commandes": "echo \"== scénarios du plan de contrôle et trois anciens\"\ngo test -tags integration -timeout 20m -count=1 -v -run 'TestF[123]_|TestA1_|TestB3_|TestD2_' ./test/divergence/ 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== démarrage sans graine\"\nbin=$(mktemp -d)\ngo build -o \"$bin/api\" ./cmd/api || echo \"build=echec\"\nsortie=$(ORCHESTRATOR_GRPC_BIND_HOST=127.0.0.1 FIRE2_CONTROL_SEED= FIRE2_CONTROL_AUTH= timeout 20 \"$bin/api\" 2>&1); code=$?\necho \"api_sans_graine_refuse=$(grep -q FIRE2_CONTROL_SEED <<<\"$sortie\" && [ $code -ne 0 ] && echo oui || echo non)\"\nrm -rf \"$bin\"",
+        "attendu": "Les scénarios F1, F2 et F3 passent avec A1, B3 et D2 (un worker qui redémarre se réinscrit avec son jeton, un événement hors ordre garde son refus), et l'API refuse de démarrer sans graine.",
+        "controles": [
+          {
+            "libelle": "les six scénarios passent",
+            "compte": "^--- PASS: Test(F[123]|A1|B3|D2)_",
+            "min": 6,
+            "aide": "Un scénario manque : F1 à F3 sont à écrire dans `scenarios_control_test.go`, et D2 doit utiliser `OrchestratorAs`."
+          },
+          {
+            "libelle": "aucun scénario ni aucune compilation n'échoue",
+            "absent": "^--- FAIL|^FAIL[ \\t]|^build=echec|panic:",
+            "aide": "Un scénario rouge : relis la ligne `TROU` qu'il imprime et le jeton envoyé par le client du banc."
+          },
+          {
+            "libelle": "l'API refuse de démarrer sans graine",
+            "motif": "^api_sans_graine_refuse=oui$",
+            "aide": "Le contrôle manque, vient après la connexion à la base, ou son message ne nomme pas `FIRE2_CONTROL_SEED`."
+          }
+        ]
+      },
+      "question": {
+        "q": "Le heartbeat d'un worker légitime porte son id dans le corps et dans l'en-tête. Pourquoi l'intercepteur compare-t-il les deux, et pourquoi le jeton de fencing ne suffit-il pas à prouver qui appelle ?",
+        "points": [
+          "Sans comparaison, le jeton valide de B servirait à parler au nom de A : un worker compromis agirait pour tous les autres.",
+          "Le jeton de fencing sépare les incarnations d'un même worker, il ne prouve pas l'identité : `RegisterWorker` prend `GREATEST(base, présenté) + 1`, donc n'importe quel appelant peut présenter un nombre plus haut.",
+          "`Unauthenticated` (pas de jeton valide) et `PermissionDenied` (jeton valide, mauvais id) sont deux causes ; le worker traite les deux en refus définitif (`refusedForGood`) et sort en 78 après 10 minutes."
+        ]
+      },
+      "indices": [
+        "Où regarder : `event_grpc.go` de la ligne 124 à 175, et `heartbeat.go` de la ligne 105 à 119 pour ce que le worker fait d'un refus.",
+        "Notion : le jeton de fencing sépare un processus de son remplaçant, le jeton d'authentification prouve qui parle ; ce sont deux questions et deux champs.",
+        "Pour chaque scénario rouge, relis la ligne de la table `worker` de A avant et après l'appel de l'intrus : c'est elle qui prouve le détournement."
+      ],
+      "exemple_sortie": "== scénarios du plan de contrôle et trois anciens\n--- PASS: TestF1_RegisterWithoutATokenIsRefused (1.84s)\n--- PASS: TestF2_AnotherWorkersTokenCannotRegisterUnderThatID (1.91s)\n--- PASS: TestF3_ATokenForOneIDCannotSpeakForAnother (1.88s)\n--- PASS: TestA1_WorkerCrashesAndComesBack (4.62s)\n--- PASS: TestB3_StaleProcessCannotModifyAnything (3.37s)\n--- PASS: TestD2_DuplicatedAndMisorderedEvents (2.10s)\nok  \tgithub/nallanos/fire2/test/divergence\t12.214s\n== démarrage sans graine\napi_sans_graine_refuse=oui",
+      "exemple_rate": "== scénarios du plan de contrôle et trois anciens\n--- PASS: TestF1_RegisterWithoutATokenIsRefused (1.84s)\n--- FAIL: TestF2_AnotherWorkersTokenCannotRegisterUnderThatID (1.91s)\n--- PASS: TestF3_ATokenForOneIDCannotSpeakForAnother (1.88s)\n--- PASS: TestA1_WorkerCrashesAndComesBack (4.62s)\n--- PASS: TestB3_StaleProcessCannotModifyAnything (3.37s)\n--- PASS: TestD2_DuplicatedAndMisorderedEvents (2.10s)\nFAIL\nFAIL\tgithub/nallanos/fire2/test/divergence\t12.214s\n== démarrage sans graine\napi_sans_graine_refuse=oui",
+      "deps": [
+        "3.1",
+        "3.6"
+      ]
+    },
+    {
+      "id": "3.8",
+      "titre": "Envoyer le jeton depuis chaque worker",
+      "minutes": 90,
+      "piece": "w.pouls",
+      "but": "Le worker envoie son jeton à l'orchestrateur et sort en erreur sans lui ; le déploiement Ansible donne à chaque hôte son propre jeton.",
+      "pourquoi": "Tant que les vrais workers n'envoient rien, l'orchestrateur ne peut pas exiger le jeton sur une flotte. Le jeton est lié à l'id : `worker-vm-1` et `worker-vm-2` (`ansible/inventory/hosts.yml`) ont deux jetons, jamais un seul partagé.",
+      "pas": [
+        "Écris d'abord `TestNewEventClientPassesItsDialOptions` dans `internal/packages/orchestrator/event_grpc_test.go` : un `grpc.NewServer` avec `OrchestratorServerOptions(seed)` qui sert `UnimplementedOrchestratorServiceServer` ; `NewEventClient` avec `DialOption(id, WorkerToken(seed, id))` reçoit `Unimplemented` (le contrôle a laissé passer), sans l'option `Unauthenticated`. Il ne compile pas : `NewEventClient` n'accepte pas d'options.",
+        {
+          "fais": "Fais accepter des `grpc.DialOption` à `NewEventClient` (`event_grpc.go:343`), et passe-lui `controlauth.DialOption(workerID, os.Getenv(\"WORKER_TOKEN\"))` dans `cmd/worker/main.go:114`.",
+          "points": [
+            "Sans `WORKER_TOKEN` et sans `FIRE2_CONTROL_AUTH=off` : le worker sort en erreur en nommant `WORKER_TOKEN`.",
+            "Place du contrôle : juste après le `CheckBind` de 3.1 (lignes 66 à 69), donc avant `sandboxmgr.ConfigFromEnv()` et `Validate()` (ligne 77), qui sortent sans jailer installé avec un message qui ne nomme pas `WORKER_TOKEN`. Il vient aussi avant le verrou du dossier (ligne 86).",
+            "`*reapAll` : saute le contrôle, car `-reap-all` se lance à la main, service arrêté, sans l'environnement du fichier `worker.env`."
+          ]
+        },
+        {
+          "fais": "Dans Ansible, fais calculer `worker_token` par `lookup('pipe', ...)` dans `ansible/roles/fire2_worker/defaults/main.yml`, puis donne-le à `worker.env.j2`.",
+          "points": [
+            "Commande : `cd {{ playbook_dir }}/.. && go run ./cmd/workertoken -worker-id {{ worker_id }}`, lancée sur le poste qui exécute Ansible, avec `FIRE2_CONTROL_SEED` lue dans son environnement.",
+            "Le `cd` est nécessaire : `lookup('pipe')` s'exécute dans `ansible/`, non à la racine du dépôt (code du plugin `pipe`, `cwd=self._templar.basedir`, non essayé ici faute d'Ansible).",
+            "`worker.env.j2` reçoit `WORKER_TOKEN={{ worker_token }}` ; la graine n'est jamais copiée sur un worker.",
+            "Un `assert` dans `tasks/main.yml:3` exige un `worker_token` de 64 caractères.",
+            "Même fichier de défauts : fixe `worker_port` à `7002` au lieu de `0` (port tiré au hasard). L'étape 16 demande d'ouvrir le port `7002` de la machine du worker, et l'orchestrateur le lit de toute façon dans le heartbeat."
+          ]
+        },
+        "`ansible/roles/fire2_orchestrator/templates/api.env.j2` reçoit `FIRE2_CONTROL_SEED`, lue dans l'environnement du poste comme `tailscale_authkey` (`group_vars/all.yml:12`) ; `tasks/main.yml` de ce rôle gagne un `assert` : `lookup('env','FIRE2_CONTROL_SEED') | length == 64`, avec un `fail_msg` qui nomme la variable (sans lui, un `ansible-playbook` lancé sans la variable rend `FIRE2_CONTROL_SEED=` vide et l'API sort en erreur au redémarrage). `sandbox-start` pose `FIRE2_CONTROL_AUTH=off` pour chaque worker local.",
+        "Dans la section de `docs/ARCHITECTURE.md` écrite à la tâche 3.6, ajoute l'ordre de ce changement : workers d'abord (ils envoient un jeton que l'ancien orchestrateur ignore, ce que `grpc-go` 1.79.1, la version de `go.mod`, accepte : un serveur sans intercepteur ignore `authorization` et `x-fire2-worker-id`, essayé à blanc), orchestrateur ensuite."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/orchestrator/event_grpc.go:343",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/event_grpc.go#L343",
+          "note": "`NewEventClient`, sans options"
+        },
+        {
+          "nom": "cmd/worker/main.go:114",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/worker/main.go#L114",
+          "note": "le client vers l'orchestrateur"
+        },
+        {
+          "nom": "cmd/worker/main.go:86",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/worker/main.go#L86",
+          "note": "le verrou du dossier, avant lequel poser le contrôle"
+        },
+        {
+          "nom": "cmd/worker/main.go:19",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/worker/main.go#L19",
+          "note": "`-reap-all`, à laisser sortir sans jeton"
+        },
+        {
+          "nom": "ansible/roles/fire2_worker/defaults/main.yml:23",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/defaults/main.yml#L23",
+          "note": "`worker_id`, d'où le jeton se calcule"
+        },
+        {
+          "nom": "ansible/group_vars/all.yml:12",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/group_vars/all.yml#L12",
+          "note": "`tailscale_authkey`, le modèle d'un secret lu dans l'environnement du poste"
+        },
+        {
+          "nom": "ansible/roles/fire2_worker/defaults/main.yml:13",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/ansible/roles/fire2_worker/defaults/main.yml#L13",
+          "note": "`worker_port: 0`, le port tiré au hasard"
+        }
+      ],
+      "notions": [
+        "perrpc"
+      ],
+      "prediction": "Si le worker envoie son jeton mais que l'orchestrateur n'exige rien (`FIRE2_CONTROL_AUTH=off`), que se passe-t-il, et pourquoi est-ce le bon état intermédiaire d'un déploiement ?",
+      "apres": "Les workers envoient leur jeton, un worker sans jeton ne démarre pas, et Ansible calcule un jeton par hôte.",
+      "preuve": {
+        "commandes": "echo \"== test\"\ngo test -count=1 -v -run '^TestNewEventClientPassesItsDialOptions$' ./internal/packages/orchestrator/ 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== worker sans jeton\"\nbin=$(mktemp -d)\ngo build -o \"$bin/worker\" ./cmd/worker || echo \"build=echec\"\nsortie=$(WORKER_ID=essai-refus ORCHESTRATOR_GRPC_ADDR=127.0.0.1:1 WORKER_GRPC_BIND_HOST=127.0.0.1 WORKER_TOKEN= FIRE2_CONTROL_AUTH= FIRECRACKER_SANDBOX_DIR=\"$bin/sandboxes\" timeout 20 \"$bin/worker\" 2>&1); code=$?\necho \"worker_sans_jeton_refuse=$(grep -q WORKER_TOKEN <<<\"$sortie\" && [ $code -ne 0 ] && echo oui || echo non)\"\necho \"worker_sans_jeton_dossier=$([ -e \"$bin/sandboxes\" ] && echo cree || echo intact)\"\nrm -rf \"$bin\"",
+        "attendu": "Le test passe, et un worker lancé sans `WORKER_TOKEN` sort en erreur en nommant la variable, même sans jailer installé, sans avoir pris le verrou ni créé son dossier.",
+        "controles": [
+          {
+            "libelle": "le client d'événements porte les options de connexion",
+            "motif": "^--- PASS: TestNewEventClientPassesItsDialOptions \\(",
+            "aide": "Le test manque, ne compile pas, ou `NewEventClient` ignore ses options."
+          },
+          {
+            "libelle": "le worker refuse de démarrer sans jeton",
+            "motif": "^worker_sans_jeton_refuse=oui$",
+            "aide": "Le contrôle manque, vient après `sandboxCfg.Validate()` (qui sort d'abord sans jailer installé), ou son message ne nomme pas `WORKER_TOKEN`."
+          },
+          {
+            "libelle": "le refus vient avant le verrou du dossier",
+            "motif": "^worker_sans_jeton_dossier=intact$",
+            "aide": "Le contrôle vient après `LockBaseDir` (`main.go:86`), qui a créé le dossier."
+          },
+          {
+            "libelle": "rien n'a échoué",
+            "absent": "^--- FAIL|^FAIL[ \\t]|^build=echec|panic:",
+            "aide": "Un test ou une compilation a échoué : lis la ligne trouvée."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi le jeton se calcule-t-il par hôte dans Ansible, sans copier la graine sur les workers ?",
+        "points": [
+          "Le jeton est `HMAC(graine, worker_id)` : chaque hôte a son id, donc son jeton ; une valeur unique partagée ne marcherait que pour un seul id.",
+          "Un worker qui détient la graine pourrait produire le jeton de n'importe quel autre : la graine reste sur le poste et l'orchestrateur.",
+          "`-reap-all` se lance à la main, hors du service : lui exiger le jeton bloquerait la commande de maintenance pour rien."
+        ]
+      },
+      "indices": [
+        "Où regarder : `cmd/worker/main.go` de la ligne 14 à 112 pour l'ordre de démarrage, et `ansible/roles/fire2_worker/templates/worker.env.j2`.",
+        "Notion : un `lookup('pipe', …)` Ansible s'exécute sur le poste qui lance Ansible, pas sur l'hôte cible.",
+        "Que doit afficher le worker, et à quel moment, pour qu'on comprenne la cause sans lire le code ?"
+      ],
+      "exemple_sortie": "== test\n--- PASS: TestNewEventClientPassesItsDialOptions (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.092s\n== worker sans jeton\nworker_sans_jeton_refuse=oui\nworker_sans_jeton_dossier=intact",
+      "exemple_rate": "== test\n--- PASS: TestNewEventClientPassesItsDialOptions (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.092s\n== worker sans jeton\nworker_sans_jeton_refuse=oui\nworker_sans_jeton_dossier=cree",
+      "deps": [
+        "3.1",
+        "3.7"
+      ]
+    },
+    {
+      "id": "3.9",
+      "titre": "Présenter le jeton de l'orchestrateur à chaque worker",
+      "minutes": 90,
+      "piece": "w.porte",
+      "but": "L'orchestrateur présente à chaque appel vers un worker le jeton de ce worker, lié à son id. Un ancien worker l'ignore : rien ne casse à ce stade.",
+      "pourquoi": "Le worker, root sur sa machine, sert `CreateSandbox`, `RemoveSandbox` et `ExecInSandbox` à quiconque joint son port (`worker/grpc_client.go:204`). Avant que le worker exige un jeton (3.11), l'orchestrateur doit déjà l'envoyer, sinon le déploiement coupe les `exec` entre les deux. `WorkerClient` ne reçoit aujourd'hui que l'adresse : il ne sait pas pour quel worker il diale.",
+      "pas": [
+        "Rouge d'abord : `TestWorkerClientPresentsTheWorkerToken` dans `worker_pool_test.go`. Un faux serveur de worker installe `controlauth.WorkerServerOptions(\"w1\", WorkerToken(seed, \"w1\"))` (de 3.6). Un client ouvert pour `w1` appelle `GetWorkerInfo` et réussit ; un client ouvert pour `w2` sur la même adresse reçoit `Unauthenticated`. Le test ne compile pas : le pool ne prend pas d'id de worker.",
+        "Orchestrateur : `WorkerClient(ctx, address)` (`worker_pool.go:56`) devient `WorkerClient(ctx, workerID, address)`. Les cinq appelants ont la ligne `worker` sous la main : `remove_sandbox.go:32`, `http.go:386`, `http.go:562`, `create_sandbox_worker.go:266` et `:390`. `NewClient` (`orchestrator/grpc_client.go:32`) prend les credentials ; modifie ses appelants des lignes 91 et 114 de `grpc_client.go` et de `worker_pool_test.go:103`. `DestroySandboxOnWorker` (ligne 126, qui l'appelle ligne 127) n'a pas d'id de worker et personne ne l'appelle : après `grep -rn DestroySandboxOnWorker .`, supprime-la.",
+        "La clé du pool (`worker_pool.go:45`, `conns map[string]*pooledConn`) devient le couple (id du worker, adresse), et `clientPool.get(address)` (ligne 60) devient `get(workerID, address)` : la boucle d'éviction et les `delete` comptent par cette clé. Sans cela, la connexion en cache garde le jeton du premier worker venu pour cette adresse. Mets à jour les cinq appels `pool.get` de `worker_pool_test.go` (lignes 137, 138, 139, 165 et 180).",
+        "La connexion (`worker_pool.go:83`) ajoute `controlauth.DialOption(workerID, WorkerToken(seed, workerID))` ; la graine arrive par `orchestrator.SetWorkerAuth(seeds)`, appelé une fois par `cmd/api` quand `ControlSeeds` n'est pas vide. Sans graine (`FIRE2_CONTROL_AUTH=off`), aucun jeton n'est envoyé. Les appelants de `NewClient` dans le scheduler (lignes 91 et 114) ont `worker.ID` et `selected.Worker.ID` : ils présentent eux aussi `DialOption(id, WorkerToken(seed, id))` avec la graine de `SetWorkerAuth`.",
+        {
+          "fais": "Dans la section de `docs/ARCHITECTURE.md` écrite à la tâche 3.6, note l'ordre de ce changement : orchestrateur d'abord, workers ensuite (3.11).",
+          "points": [
+            "Raison : l'orchestrateur envoie un jeton que l'ancien worker ignore.",
+            "Règle pour la suite, champ ajouté à ce que le worker envoie : l'orchestrateur d'abord.",
+            "Règle pour la suite, nouvel appel de l'orchestrateur vers le worker : les workers d'abord.",
+            "Règle pour la suite, version ou protocole minimum : à relever en dernier, quand tous les workers annoncent le nouveau niveau."
+          ]
+        }
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/orchestrator/worker_pool.go:83",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/worker_pool.go#L83",
+          "note": "la connexion vers un worker, où ajouter les credentials"
+        },
+        {
+          "nom": "internal/packages/worker/grpc_client.go:216",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/grpc_client.go#L216",
+          "note": "le serveur du worker et ses intercepteurs"
+        },
+        {
+          "nom": "internal/packages/orchestrator/http.go:562",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/http.go#L562",
+          "note": "l'appel d'`exec` vers le worker"
+        }
+      ],
+      "notions": [
+        "perrpc"
+      ],
+      "apres": "L'orchestrateur présente le jeton de chaque worker à chaque appel ; l'ancien worker l'ignore, et tout marche comme avant.",
+      "preuve": {
+        "avant": "Docker tourne si tu veux relancer la suite du banc ensuite ; cette preuve n'en a pas besoin.",
+        "commandes": "echo \"== test du pool\"\ngo test -count=1 -v -run '^TestWorkerClientPresentsTheWorkerToken$' ./internal/packages/orchestrator/ 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== compilation et paquets\"\ngo build ./... 2>&1 && echo \"compilation=oui\" || echo \"compilation=non\"\ngo test -count=1 ./internal/packages/orchestrator/ ./internal/packages/controlauth/ 2>&1 | grep -E '^(ok|FAIL|---)'\n",
+        "attendu": "Le test du pool passe : un client au nom du bon worker réussit, un client au nom d'un autre reçoit `Unauthenticated`. Tout le dépôt compile avec la nouvelle signature de `WorkerClient`.",
+        "controles": [
+          {
+            "libelle": "le pool présente le jeton du worker nommé",
+            "motif": "^--- PASS: TestWorkerClientPresentsTheWorkerToken \\(",
+            "aide": "Le test manque, ne compile pas, ou le pool ne pose pas `DialOption` avec l'id du worker."
+          },
+          {
+            "libelle": "tout le dépôt compile",
+            "motif": "^compilation=oui$",
+            "aide": "Un appelant de `WorkerClient` ou de `NewClient` n'a pas la nouvelle signature : relis la sortie de `go build`."
+          },
+          {
+            "libelle": "les paquets de l'orchestrateur et de `controlauth` passent",
+            "compte": "^ok[ \\t]",
+            "min": 3,
+            "aide": "Un paquet échoue : lis la première ligne `FAIL`."
+          },
+          {
+            "libelle": "rien n'a échoué",
+            "absent": "^--- FAIL|^FAIL[ \\t]|panic:",
+            "aide": "Lis la première ligne en échec."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi `WorkerClient` prend-il l'id du worker en plus de l'adresse, et que se passe-t-il si l'orchestrateur est livré après les workers ?",
+        "points": [
+          "Le jeton est lié à l'id : sans lui, le pool ne sait pas quel jeton calculer pour cette connexion.",
+          "Les credentials par appel sont fixés à l'ouverture de la connexion, donc avec l'id du worker qui l'a ouverte.",
+          "Orchestrateur d'abord : l'ancien worker ignore le jeton, rien ne casse. Workers d'abord (3.11) : ils exigent un jeton que l'orchestrateur n'envoie pas encore, et `CreateSandbox` et `ExecInSandbox` reviennent `Unauthenticated`."
+        ]
+      },
+      "indices": [
+        "Où regarder : `worker_pool.go` en entier (50 lignes utiles) et les cinq appelants de `WorkerClient` (`grep -n 'WorkerClient(' -r internal`).",
+        "Notion : la connexion du pool est partagée par adresse ; les credentials par appel sont fixés à la création de la connexion, donc avec l'id du worker qui l'a ouverte.",
+        "Si deux workers se retrouvent un jour sur la même adresse, quel jeton la connexion gardée en cache porte-t-elle ?"
+      ],
+      "exemple_sortie": "== test du pool\n--- PASS: TestWorkerClientPresentsTheWorkerToken (0.02s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.350s\n== compilation et paquets\ncompilation=oui\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.612s\nok  \tgithub/nallanos/fire2/internal/packages/controlauth\t0.066s",
+      "exemple_rate": "== test du pool\n--- FAIL: TestWorkerClientPresentsTheWorkerToken (0.02s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/orchestrator\t0.350s\n== compilation et paquets\ncompilation=oui\nFAIL\tgithub/nallanos/fire2/internal/packages/orchestrator\t0.612s\nok  \tgithub/nallanos/fire2/internal/packages/controlauth\t0.066s",
+      "deps": [
+        "3.8"
+      ],
+      "prediction": "Si l'orchestrateur envoie un jeton à un worker qui n'a pas encore l'intercepteur de 3.11, l'appel réussit-il ? Écris ta réponse avant de relire `grpc.NewServer` dans `ServeGRPC`."
+    },
+    {
+      "id": "3.10",
+      "titre": "Lister les workers sans adresse",
+      "minutes": 60,
+      "piece": "w.porte",
+      "but": "`GET /api/workers` rend, derrière une session, l'id, le statut, la capacité et le dernier heartbeat de chaque worker, sans adresse ni port.",
+      "pourquoi": "L'étape 11 y lit le `status` d'un worker et l'étape 16 y ajoute version et sandboxes. L'adresse d'un worker est une cible : la route ne doit pas la rendre (`repository.go:118` montre ce qu'un hôte peut en faire).",
+      "pas": [
+        "Rouge d'abord : `TestListWorkers_Minimal` (tag `integration`, dans `internal/app/app_integration_test.go`, avec ses assistants) : sans session, 401 ; avec une session, un tableau d'objets qui portent `id`, `status`, `capacity` et `last_heartbeat`, sans `address` ni `port`.",
+        "Ajoute `GET /api/workers` dans `app.go:56`, sous `RequireAuth`, par `workerRepo.List` (`repository.go:237`), avec une structure de réponse qui ne copie que ces quatre champs.",
+        "Ajoute une ligne `GET /api/workers` au `README.md` : session requise, champs rendus, pas d'adresse."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/worker/repository.go:129",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/repository.go#L129",
+          "note": "la montée du jeton de fencing qu'un `RegisterWorker` accepté provoquerait"
+        },
+        {
+          "nom": "internal/packages/worker/repository.go:237",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/repository.go#L237",
+          "note": "`List`, la lecture de tous les workers"
+        }
+      ],
+      "notions": [],
+      "apres": "`GET /api/workers` demande une session et ne rend aucune adresse de worker.",
+      "preuve": {
+        "avant": "Docker tourne (le test d'intégration démarre un Postgres).",
+        "commandes": "echo \"== route\"\ngo test -tags integration -count=1 -v -run '^TestListWorkers_Minimal$' ./internal/app/ 2>&1 | grep -E '^(--- |ok|FAIL)'\n",
+        "attendu": "Le test passe : 401 sans session, quatre champs avec une session, aucun `address` ni `port`.",
+        "controles": [
+          {
+            "libelle": "la liste demande une session et cache les adresses",
+            "motif": "^--- PASS: TestListWorkers_Minimal \\(",
+            "aide": "Le test manque ou échoue : relis les champs attendus et la présence de `RequireAuth`."
+          },
+          {
+            "libelle": "rien n'a échoué",
+            "absent": "^--- FAIL|^FAIL[ \\t]|panic:",
+            "aide": "Lis la première ligne en échec."
+          }
+        ]
+      },
+      "question": {
+        "q": "Pourquoi la liste des workers ne rend-elle pas l'adresse, alors que l'orchestrateur la connaît ?",
+        "points": [
+          "Une session d'utilisateur n'a pas besoin de l'adresse pour savoir si un worker est vivant.",
+          "L'adresse est la cible des `exec` : la rendre aide un hôte qui voudrait l'usurper ou la joindre.",
+          "Une structure de réponse dédiée évite qu'un champ ajouté plus tard à la ligne `worker` fuite sans que personne le décide."
+        ]
+      },
+      "indices": [
+        "Où regarder : `app.go:56` pour les routes sous `RequireAuth`, `repository.go:237` pour `List`.",
+        "Notion : une structure de réponse explicite ne rend que ce qu'elle déclare, contrairement à la ligne de base copiée telle quelle.",
+        "Quel champ de la ligne `worker` ajouté à l'étape 16 voudrais-tu ne jamais rendre ?"
+      ],
+      "exemple_sortie": "== route\n--- PASS: TestListWorkers_Minimal (1.20s)\nok  \tgithub/nallanos/fire2/internal/app\t3.410s",
+      "exemple_rate": "== route\n    app_integration_test.go:412: champ address présent\n--- FAIL: TestListWorkers_Minimal (1.20s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/app\t3.410s",
+      "deps": [
+        "3.2"
+      ]
+    },
+    {
+      "id": "3.11",
+      "titre": "Exiger le jeton de l'orchestrateur côté worker",
+      "minutes": 105,
+      "piece": "w.porte",
+      "but": "Le worker refuse tout appel de `WorkerService` qui ne porte pas son jeton, sauf avec `FIRE2_CONTROL_AUTH=off` ; les six serveurs de worker des bancs de test installent le même contrôle.",
+      "pourquoi": "Le worker, root sur sa machine, sert `CreateSandbox`, `RemoveSandbox` et `ExecInSandbox` à quiconque joint son port (`worker/grpc_client.go:204`). Le code le dit en commentaire (`worker/grpc_client.go:33`) et ne s'appuie que sur l'adresse d'écoute : une fois le jeton exigé, joindre le port ne suffit plus. L'étape 6 posera un pare-feu sur ce port : le jeton reste exigé quand même, une règle mal écrite ne doit pas suffire à ouvrir `ExecInSandbox`.",
+      "pas": [
+        "Rouge d'abord : `TestF4_WorkerRefusesCallsWithoutTheOrchestratorToken` dans `scenarios_control_test.go`. Après `AddWorker`, appelle directement le port du worker (`SimWorker.Port()`, `simworker.go:188`) sans jeton puis avec le jeton d'un autre id : `Unauthenticated` les deux fois ; puis `c.Create()` par l'API réussit, parce que l'orchestrateur porte le bon jeton.",
+        "Worker : `cmd/worker/main.go:131` passe `controlauth.WorkerServerOptions(workerID, os.Getenv(\"WORKER_TOKEN\"))` à `ServeGRPC` (qui accepte déjà des `grpc.ServerOption`, `grpc_client.go:204`) ; la chaîne qui contient `TimingInterceptor` (`grpc_client.go:216`) reste. Avec `FIRE2_CONTROL_AUTH=off`, `cmd/worker` ne passe aucune option : c'est l'état intermédiaire du déploiement, le worker envoie son jeton (3.8) sans exiger celui de l'orchestrateur.",
+        {
+          "fais": "Ajoute `controlauth.AnyWorkerServerOptions(seed)`, qui accepte le jeton valide de n'importe quel id, et installe-le dans les faux serveurs des bancs.",
+          "points": [
+            "Pourquoi : les faux serveurs ne connaissent pas leur id.",
+            "Où l'installer : `testutil/fakeworker.go:161`, `app_integration_test.go:277`, `test/minimal_config_test.go:52` et `worker_pool_test.go:175`.",
+            "`simworker.go:127` et `legacy.go:54` : ils connaissent leur id et prennent `WorkerServerOptions`.",
+            "`simworker.go:127` construit aujourd'hui son serveur avec `grpc.UnaryInterceptor(w.intercept)` : passe `w.intercept` par `grpc.ChainUnaryInterceptor`, après le contrôle d'authentification. En `grpc.UnaryInterceptor` il s'exécuterait avant le contrôle et simulerait la partition, le délai ou la réponse perdue avant tout refus.",
+            "`TestMain` : chaque paquet de test qui passe par `WorkerClient` appelle `SetWorkerAuth(testutil.ControlSeed)`, et `newCluster` aussi. Le paquet `test/` passe par `CreateSandboxOnLeastUsedWorkerWithScheduler` (`minimal_config_test.go`), donc par `NewClient` (3.9) et n'a pas de `TestMain` : crée-en un qui appelle aussi `SetWorkerAuth`."
+          ]
+        },
+        "Dans la section de `docs/ARCHITECTURE.md` écrite à la tâche 3.6, ajoute que ce changement vient en dernier : workers ensuite, une fois l'orchestrateur de 3.9 déployé. Pour livrer 3.8 et 3.11 ensemble sur une flotte qui tourne, passe par l'état intermédiaire avec `FIRE2_CONTROL_AUTH=off` côté worker, puis retire-le."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/worker/grpc_client.go:216",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/grpc_client.go#L216",
+          "note": "le serveur du worker et ses intercepteurs"
+        },
+        {
+          "nom": "internal/packages/worker/grpc_client.go:33",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/grpc_client.go#L33",
+          "note": "le commentaire qui dit que l'API n'est pas authentifiée"
+        },
+        {
+          "nom": "test/divergence/simworker.go:127",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/test/divergence/simworker.go#L127",
+          "note": "le serveur gRPC du worker simulé"
+        },
+        {
+          "nom": "internal/testutil/fakeworker.go:161",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/testutil/fakeworker.go#L161",
+          "note": "le faux worker partagé des tests"
+        }
+      ],
+      "notions": [
+        "perrpc",
+        "intercepteur"
+      ],
+      "apres": "Les deux sens du plan de contrôle sont authentifiés, y compris dans les serveurs des bancs de test.",
+      "preuve": {
+        "avant": "Docker tourne (le banc démarre un Postgres par scénario).",
+        "commandes": "echo \"== banc de divergence\"\ngo test -tags integration -timeout 20m -count=1 -v -run 'TestF4_|TestA1_|TestB3_|TestC1_' ./test/divergence/ 2>&1 | grep -E '^(--- |ok|FAIL)'\necho \"== paquets sans Docker\"\ngo test -count=1 ./internal/packages/orchestrator/ ./internal/packages/worker/ ./internal/packages/controlauth/ ./test/ 2>&1 | grep -E '^(ok|FAIL|---)'\n",
+        "attendu": "F4 passe avec A1, B3 et C1 (création, redémarrage, remplacement), et les paquets de l'orchestrateur, du worker et de `controlauth` passent avec les faux serveurs authentifiés.",
+        "controles": [
+          {
+            "libelle": "F4 et les trois scénarios anciens passent",
+            "compte": "^--- PASS: Test(F4|A1|B3|C1)_",
+            "min": 4,
+            "aide": "F4 manque ou un ancien scénario casse : un faux serveur de worker n'a pas le contrôle, ou l'orchestrateur n'envoie pas de jeton."
+          },
+          {
+            "libelle": "les paquets sans Docker passent",
+            "compte": "^ok[ \\t]",
+            "min": 5,
+            "aide": "Un paquet ne compile plus (signature de `WorkerClient`) ou échoue avec `Unauthenticated` : `SetWorkerAuth` manque dans un `TestMain`."
+          },
+          {
+            "libelle": "rien n'a échoué",
+            "absent": "^--- FAIL|^FAIL[ \\t]|panic:",
+            "aide": "Lis la première ligne en échec."
+          }
+        ]
+      },
+      "question": {
+        "q": "Dans quel ordre déployer 3.8, 3.9 puis 3.11 sur une flotte qui tourne, et que voit-on si on inverse l'ordre pour 3.11 ?",
+        "points": [
+          "3.8 : workers d'abord (ils envoient un jeton que l'ancien orchestrateur ignore), orchestrateur ensuite.",
+          "3.9 : orchestrateur d'abord (il envoie un jeton que l'ancien worker ignore), workers ensuite avec 3.11.",
+          "À l'envers, le worker exige un jeton que l'orchestrateur n'envoie pas : les heartbeats passent encore, mais `CreateSandbox` et `ExecInSandbox` reviennent `Unauthenticated`.",
+          "`FIRE2_CONTROL_AUTH=off` côté worker donne l'état intermédiaire : il envoie sans exiger."
+        ]
+      },
+      "indices": [
+        "Où regarder : `ServeGRPC` (`worker/grpc_client.go:204`) et les six `grpc.NewServer` des bancs (`grep -rn 'RegisterWorkerServiceServer' .`).",
+        "Notion : `FIRE2_CONTROL_AUTH=off` retire l'exigence côté serveur seulement ; l'envoi du jeton de 3.8 reste.",
+        "Pourquoi un faux serveur de test qui ne connaît pas son id peut-il vérifier quand même le jeton ? Que garde-t-il de la vérification réelle ?"
+      ],
+      "exemple_sortie": "== banc de divergence\n--- PASS: TestF4_WorkerRefusesCallsWithoutTheOrchestratorToken (2.05s)\n--- PASS: TestA1_WorkerCrashesAndComesBack (4.71s)\n--- PASS: TestB3_StaleProcessCannotModifyAnything (3.42s)\n--- PASS: TestC1_LostCreateResponseBootsOneVM (3.96s)\nok  \tgithub/nallanos/fire2/test/divergence\t9.870s\n== paquets sans Docker\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.612s\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.804s\nok  \tgithub/nallanos/fire2/internal/packages/controlauth\t0.066s\nok  \tgithub/nallanos/fire2/test\t0.210s",
+      "exemple_rate": "== banc de divergence\n--- PASS: TestF4_WorkerRefusesCallsWithoutTheOrchestratorToken (2.05s)\n--- FAIL: TestA1_WorkerCrashesAndComesBack (4.71s)\n--- PASS: TestB3_StaleProcessCannotModifyAnything (3.42s)\n--- FAIL: TestC1_LostCreateResponseBootsOneVM (3.96s)\nFAIL\nFAIL\tgithub/nallanos/fire2/test/divergence\t9.870s\n== paquets sans Docker\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.612s\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.804s\nok  \tgithub/nallanos/fire2/internal/packages/controlauth\t0.066s\nok  \tgithub/nallanos/fire2/test\t0.210s",
+      "deps": [
+        "3.9"
+      ]
+    },
+    {
+      "id": "3.12",
+      "titre": "Rejouer trois refus et le chemin qui marche",
+      "minutes": 105,
+      "piece": "w.porte",
+      "but": "Une commande montre trois refus (sans jeton, jeton d'un autre worker, inscription anonyme), une sandbox créée et utilisée avec les bons jetons, la liste des workers sans leur adresse, puis les 25 scénarios du banc de divergence au vert.",
+      "pourquoi": "Chaque tâche de l'étape a sa preuve, mais aucune ne montre le plan de contrôle fermé de bout en bout sur la vraie machine. Sans cette démo, un jeton mal posé dans Ansible se découvre le jour où un worker ne s'inscrit plus.",
+      "pas": [
+        {
+          "fais": "Écris `cmd/ctlprobe/main.go`, une sonde d'une cinquantaine de lignes, avec les options `-addr`, `-worker-id` et `-token` (vide permis).",
+          "points": [
+            "Appel : un `RegisterWorker` d'un worker fictif, avec `controlauth.DialOption` quand un jeton est donné.",
+            "Sortie : une ligne `code=<nom du code gRPC>`, soit `code=OK` si l'appel passe.",
+            "Id : prends toujours un id fictif, jamais celui du worker d'essai ni son jeton. Un `RegisterWorker` accepté sous le vrai id écraserait son adresse (`repository.go:118`) et monterait son jeton de fencing (`repository.go:129`), donc écarterait le vrai processus."
+          ]
+        },
+        "Rassemble dans le tableau du `README.md` toutes les variables de l'étape : `FIRE2_ALLOW_PUBLIC_GRPC_BIND`, `FIRE2_CONTROL_SEED`, `FIRE2_CONTROL_SEED_PREVIOUS`, `FIRE2_CONTROL_AUTH`, `WORKER_TOKEN`, `SIGNUP_INVITE_CODES`, `SIGNUP_OPEN`, `FIRE2_DEV_PASSWORD`, `FIRE2_API_KEY`. Si tu as fait 3.4, ajoute `SANDBOX_MAX_PER_USER` et `SANDBOX_MAX_TTL`.",
+        {
+          "fais": "Redéploie la pile d'essai par `~/fire2-essai.sh` (1.8) : le worker d'abord, puis l'API, avec `FIRE2_CONTROL_SEED` dans le `.env` et sans `FIRE2_CONTROL_AUTH`.",
+          "points": [
+            "Ordre : celui de `docs/ARCHITECTURE.md`, valable ici parce que la pile d'essai ne garde aucune sandbox pendant le redéploiement. Sur une flotte qui tourne, passe par l'état intermédiaire de 3.11.",
+            "Graine : exporte-la aussi dans le terminal de la démo, qui en tire le jeton de l'intrus : `export FIRE2_CONTROL_SEED=$(sed -n 's/^FIRE2_CONTROL_SEED=//p' .env)`.",
+            "Exporte `ORCH_GRPC` : `127.0.0.1:7001` pour cette pile."
+          ]
+        },
+        "Lance la commande, colle la sortie, puis relis la ligne `sans_jeton` : le code doit venir de l'intercepteur (`Unauthenticated`), pas d'une connexion refusée (`Unavailable`). `f2 clean` attend jusqu'à 60 s la fin du nettoyage, puis `f2 inv apres` compte ce qui reste sur la machine du worker."
+      ],
+      "ou": [
+        {
+          "nom": "internal/packages/worker/repository.go:129",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/repository.go#L129",
+          "note": "la montée du jeton de fencing qu'un `RegisterWorker` accepté provoquerait"
+        },
+        {
+          "nom": "internal/packages/orchestrator/auth_http.go:48",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/orchestrator/auth_http.go#L48",
+          "note": "`signUp`, la porte HTTP"
+        },
+        {
+          "nom": "test/divergence/CLAUDE.md:1",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/test/divergence/CLAUDE.md#L1",
+          "note": "comment lancer la suite et lire un scénario rouge"
+        },
+        {
+          "nom": "docs/state-divergence.md:20",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/docs/state-divergence.md#L20",
+          "note": "la commande de la suite complète"
+        },
+        {
+          "nom": "internal/packages/worker/repository.go:237",
+          "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/packages/worker/repository.go#L237",
+          "note": "`List`, la lecture de tous les workers"
+        }
+      ],
+      "demo": "Tu lances la commande : trois appels sont refusés (sans jeton, avec le jeton d'un autre worker, inscription anonyme), une sandbox se crée et répond avec les bons jetons, la liste des workers ne montre aucune adresse, les 25 scénarios du banc de divergence passent, et rien ne reste sur la machine du worker.",
+      "apres": "Le plan de contrôle est fermé : trois refus, un chemin qui marche et 25 scénarios de divergence verts.",
+      "preuve": {
+        "avant": "Dans ce terminal, `ORCH_GRPC` (adresse gRPC de l'orchestrateur d'essai, avec son port) et `FIRE2_CONTROL_SEED` (sa graine) sont exportées, ainsi que `API_HOST` et `FIRE2_HOTE` de `f2.sh`. Docker tourne, la pile d'essai est redéployée comme au pas 3 (avec jetons), et la machine du worker est déclarée machine d'essai (`f2 essai`, fait en 1.7).",
+        "commandes": "source ../fire2-roadmap/outils/f2.sh\nf2 inv avant >/dev/null\nid=essai-sonde-$$\nsonde() { go run ./cmd/ctlprobe -addr \"$ORCH_GRPC\" -worker-id \"$id\" \"$@\" 2>&1 | grep -m1 '^code='; }\necho \"== trois refus\"\necho \"sans_jeton: $(sonde)\"\nintrus=$(go run ./cmd/workertoken -worker-id intrus 2>/dev/null)\necho \"jeton_autre_worker: $([ -n \"$intrus\" ] && sonde -token \"$intrus\" || echo code=jeton_non_calcule)\"\necho \"inscription_anonyme: $(curl -s -o /dev/null -w '%{http_code}' -X POST \"http://$API_HOST/api/auth/signup\" -H 'Content-Type: application/json' -d '{\"email\":\"anonyme@exemple.test\",\"password\":\"motdepasse-essai\"}')\"\necho \"== avec les bons jetons\"\nsb=$(f2 new) && f2 run \"$sb\" 'echo bonjour'\nf2 clean\necho \"workers_sans_session=$(curl -s -o /dev/null -w '%{http_code}' \"http://$API_HOST/api/workers\")\"\necho \"workers_liste=$(f2 api GET /api/workers | grep -v '^http=' | jq -r 'if type == \"array\" and length > 0 and all(.[]; has(\"id\") and has(\"status\") and has(\"capacity\") and has(\"last_heartbeat\") and (has(\"address\") | not) and (has(\"port\") | not)) then \"oui\" else \"non\" end' 2>/dev/null)\"\nf2 inv apres | tail -n 1\necho \"== banc de divergence\"\ngo test -tags integration -timeout 30m -count=1 -v ./test/divergence/ 2>&1 | grep -E '^(--- |ok|FAIL)'\n",
+        "attendu": "Les trois refus portent un code d'authentification (ou 403), la sandbox répond `bonjour` avec `exit=0`, `GET /api/workers` demande une session et rend les workers sans adresse, le worker n'a aucun résidu, et le banc de divergence affiche 25 scénarios au vert.",
+        "controles": [
+          {
+            "libelle": "les trois refus sont là",
+            "compte": "^(sans_jeton|jeton_autre_worker): code=(Unauthenticated|PermissionDenied)$|^inscription_anonyme: 403$",
+            "min": 3,
+            "aide": "`code=OK` veut dire qu'un appel sans identité passe ; `Unavailable`, que ORCH_GRPC est mal réglée ; 201, que l'inscription est ouverte."
+          },
+          {
+            "libelle": "la sandbox répond avec les bons jetons",
+            "compte": "^(bonjour|exit=0)$",
+            "min": 2,
+            "aide": "La création ou l'exec échoue : le jeton du worker d'essai ne correspond pas à la graine de l'orchestrateur."
+          },
+          {
+            "libelle": "la liste des workers demande une session et cache leurs adresses",
+            "compte": "^(workers_sans_session=401|workers_liste=oui)$",
+            "min": 2,
+            "aide": "401 manque : la route n'est pas sous `RequireAuth` ; `workers_liste=non` : la liste est vide, un champ manque, ou `address` et `port` sont encore rendus."
+          },
+          {
+            "libelle": "rien ne reste sur la machine du worker",
+            "motif": "^residu=(\\d+)$",
+            "min": 0,
+            "max": 0,
+            "aide": "`f2 inv apres` liste ce qui n'est pas rentré."
+          },
+          {
+            "libelle": "les 25 scénarios passent",
+            "compte": "^--- PASS: Test[A-F]\\d+_",
+            "min": 25,
+            "aide": "Un scénario manque ou un ancien casse : relance-le seul avec `-run`."
+          },
+          {
+            "libelle": "aucun scénario n'échoue",
+            "absent": "^--- FAIL|^FAIL[ \\t]|^build=echec|panic:",
+            "aide": "Lis la première ligne `--- FAIL` : elle nomme le scénario."
+          }
+        ]
+      },
+      "question": {
+        "q": "Que prouve chacun des trois refus que les deux autres ne prouvent pas ?",
+        "points": [
+          "Sans jeton : l'intercepteur existe et l'anonyme ne passe pas.",
+          "Jeton d'un autre worker : le jeton est lié à l'id, il ne suffit pas d'en avoir un valide.",
+          "Inscription anonyme : la porte HTTP est fermée aussi, ce que le gRPC ne couvre pas.",
+          "Le chemin qui marche prouve que les deux sens portent leurs jetons : sans cela les trois refus pourraient venir d'un système cassé."
+        ]
+      },
+      "indices": [
+        "Où regarder : `cmd/devtoken/main.go` pour le modèle d'une petite commande Go, et `controlauth.DialOption` pour poser le jeton sur l'appel.",
+        "Notion : `Unavailable` veut dire qu'aucun intercepteur n'a répondu ; seul `Unauthenticated` ou `PermissionDenied` prouve que le contrôle a eu lieu.",
+        "Relance l'orchestrateur d'essai avec `FIRE2_CONTROL_AUTH=off`, sur lui seul : `sans_jeton` doit alors rendre `code=OK`, sinon la sonde ne teste rien. L'id fictif ne touche aucun vrai worker. Remets ensuite la configuration normale."
+      ],
+      "exemple_sortie": "== trois refus\nsans_jeton: code=Unauthenticated\njeton_autre_worker: code=Unauthenticated\ninscription_anonyme: 403\n== avec les bons jetons\nbonjour\nexit=0\nsuppression http=202\nworkers_sans_session=401\nworkers_liste=oui\nresidu=0\n== banc de divergence\n--- PASS: TestA1_WorkerCrashesAndComesBack (1.00s)\n--- PASS: TestA2_MachineLost (1.90s)\n--- PASS: TestA3_WorkerReplacedByARefusedOldBinary (2.80s)\n--- PASS: TestA4_TTLExpiresDuringAPartition (3.70s)\n--- PASS: TestA5_ShortPartitionChangesNothing (4.60s)\n--- PASS: TestA6_OrchestratorOutageKillsNothing (5.50s)\n--- PASS: TestB1_VMsDieWhileTheWorkerIsDown (6.40s)\n--- PASS: TestB2_UnknownVMIsRemoved (1.00s)\n--- PASS: TestB3_StaleProcessCannotModifyAnything (1.90s)\n--- PASS: TestB4_WorkerRecoversFromALostFencingToken (2.80s)\n--- PASS: TestB5_HeartbeatsWithoutAnInventory (3.70s)\n--- PASS: TestC1_LostCreateResponseBootsOneVM (4.60s)\n--- PASS: TestC2_CreateJobExhaustsItsAttemptsAfterBooting (5.50s)\n--- PASS: TestC3_WorkerRefusesTheCreate (6.40s)\n--- PASS: TestC4_DeleteWhileTheWorkerIsUnreachable (1.00s)\n--- PASS: TestC5_SandboxFailedUnderItsCreateJobIsNotReportedCreated (1.90s)\n--- PASS: TestD1_LostDeathEventIsCaughtByTheInventory (2.80s)\n--- PASS: TestD2_DuplicatedAndMisorderedEvents (3.70s)\n--- PASS: TestD3_StalledCreationIsFailedByTheCreateTimeout (4.60s)\n--- PASS: TestE1_VanishedVMFreesItsSlotAfterReconciliation (5.50s)\n--- PASS: TestE2_CapacityBelowWhatIsHosted (6.40s)\n--- PASS: TestF1_RegisterWithoutATokenIsRefused (1.00s)\n--- PASS: TestF2_AnotherWorkersTokenCannotRegisterUnderThatID (1.90s)\n--- PASS: TestF3_ATokenForOneIDCannotSpeakForAnother (2.80s)\n--- PASS: TestF4_WorkerRefusesCallsWithoutTheOrchestratorToken (3.70s)\nok  \tgithub/nallanos/fire2/test/divergence\t41.870s",
+      "exemple_rate": "== trois refus\nsans_jeton: code=Unauthenticated\njeton_autre_worker: code=OK\ninscription_anonyme: 201\n== avec les bons jetons\nbonjour\nexit=0\nsuppression http=202\nworkers_sans_session=200\nworkers_liste=non\nresidu=0\n== banc de divergence\n--- PASS: TestA1_WorkerCrashesAndComesBack (1.00s)\n--- PASS: TestA2_MachineLost (1.90s)\n--- PASS: TestA3_WorkerReplacedByARefusedOldBinary (2.80s)\n--- PASS: TestA4_TTLExpiresDuringAPartition (3.70s)\n--- PASS: TestA5_ShortPartitionChangesNothing (4.60s)\n--- PASS: TestA6_OrchestratorOutageKillsNothing (5.50s)\n--- PASS: TestB1_VMsDieWhileTheWorkerIsDown (6.40s)\n--- PASS: TestB2_UnknownVMIsRemoved (1.00s)\n--- PASS: TestB3_StaleProcessCannotModifyAnything (1.90s)\n--- PASS: TestB4_WorkerRecoversFromALostFencingToken (2.80s)\n--- PASS: TestB5_HeartbeatsWithoutAnInventory (3.70s)\n--- PASS: TestC1_LostCreateResponseBootsOneVM (4.60s)\n--- PASS: TestC2_CreateJobExhaustsItsAttemptsAfterBooting (5.50s)\n--- PASS: TestC3_WorkerRefusesTheCreate (6.40s)\n--- PASS: TestC4_DeleteWhileTheWorkerIsUnreachable (1.00s)\n--- PASS: TestC5_SandboxFailedUnderItsCreateJobIsNotReportedCreated (1.90s)\n--- PASS: TestD1_LostDeathEventIsCaughtByTheInventory (2.80s)\n--- PASS: TestD2_DuplicatedAndMisorderedEvents (3.70s)\n--- PASS: TestD3_StalledCreationIsFailedByTheCreateTimeout (4.60s)\n--- PASS: TestE1_VanishedVMFreesItsSlotAfterReconciliation (5.50s)\n--- PASS: TestE2_CapacityBelowWhatIsHosted (6.40s)\nok  \tgithub/nallanos/fire2/test/divergence\t36.410s",
+      "deps": [
+        "3.1",
+        "3.2",
+        "3.3",
+        "3.11",
+        "3.10"
+      ]
+    }
+  ],
+  "notions": {
+    "bind": {
+      "titre": "Adresse d'écoute (bind)",
+      "texte": "L'adresse locale sur laquelle un serveur accepte des connexions. `0.0.0.0` ou une chaîne vide veut dire toutes les interfaces, publiques comprises ; `127.0.0.1` veut dire cette machine seulement.",
+      "lien": "https://pkg.go.dev/net#Listen"
+    },
+    "cgnat": {
+      "titre": "Plage 100.64.0.0/10",
+      "texte": "Plage d'adresses réservée au partage d'adresses des opérateurs, que Tailscale utilise pour numéroter ses machines. Elle ne fait pas partie des plages privées de la RFC 1918 (10/8, 172.16/12, 192.168/16), donc un test d'adresse privée doit la nommer."
+    },
+    "tempsconstant": {
+      "titre": "Comparaison à temps constant",
+      "texte": "Comparer deux secrets en s'arrêtant au premier octet différent laisse deviner le secret par mesure de durée. `subtle.ConstantTimeCompare` et `hmac.Equal` prennent le même temps quelle que soit la différence.",
+      "lien": "https://pkg.go.dev/crypto/subtle#ConstantTimeCompare"
+    },
+    "empreinte": {
+      "titre": "Empreinte d'une clé",
+      "texte": "Le SHA-256 de la clé. On stocke l'empreinte, pas la clé : une fuite de la base ne donne pas de clé utilisable. Une clé aléatoire de 128 bits ou plus n'a besoin ni de sel ni de bcrypt, qui servent aux mots de passe choisis par des humains."
+    },
+    "verrouconsultatif": {
+      "titre": "Verrou consultatif Postgres",
+      "texte": "Verrou que l'application nomme elle-même, ici par un hash de l'id du compte, et que Postgres garantit exclusif. `pg_advisory_xact_lock` le tient jusqu'à la fin de la transaction : il sérialise « compter puis insérer » pour un même compte sans verrouiller de ligne.",
+      "lien": "https://www.postgresql.org/docs/current/explicit-locking.html#ADVISORY-LOCKS"
+    },
+    "hmac": {
+      "titre": "HMAC",
+      "texte": "Code d'authentification fait d'un hash et d'une clé secrète, la graine : sans elle, impossible de produire le code d'un id. Même graine et même id donnent toujours le même code, d'où un jeton qu'on recalcule au lieu de le stocker. Comparer deux codes se fait en temps constant, avec `hmac.Equal`.",
+      "lien": "https://pkg.go.dev/crypto/hmac"
+    },
+    "intercepteur": {
+      "titre": "Intercepteur gRPC",
+      "texte": "Fonction qui s'exécute autour de chaque appel gRPC, côté serveur ou côté client. C'est l'endroit unique où vérifier ou ajouter un jeton, sans toucher aux méthodes.",
+      "lien": "https://pkg.go.dev/google.golang.org/grpc#UnaryServerInterceptor"
+    },
+    "perrpc": {
+      "titre": "Credentials par appel",
+      "texte": "Objet que gRPC interroge avant chaque appel pour obtenir les métadonnées à envoyer, ici le jeton. Par défaut gRPC refuse de les envoyer sur une connexion en clair : `RequireTransportSecurity` doit répondre `false`.",
+      "lien": "https://pkg.go.dev/google.golang.org/grpc/credentials#PerRPCCredentials"
+    },
+    "fencing": {
+      "titre": "Jeton de fencing",
+      "texte": "Entier que l'orchestrateur donne à chaque nouvelle incarnation d'un worker (à chaque inscription) et qui ne fait que monter : les appels qui portent un jeton plus ancien que celui de la base sont refusés, ce qui écarte un ancien processus resté vivant. Il ne prouve pas qui appelle : c'est le rôle du jeton d'authentification."
+    },
+    "plandecontrole": {
+      "titre": "Plan de contrôle",
+      "texte": "Les échanges entre l'API et les workers par gRPC : inscription, heartbeat, création et exec de sandbox. Les VM et leurs utilisateurs n'en font pas partie."
+    },
+    "banc": {
+      "titre": "Banc de divergence",
+      "texte": "`test/divergence` : des scénarios qui font tourner le vrai code de l'orchestrateur contre de faux workers, sous Docker, sans KVM."
+    }
+  }
+}
