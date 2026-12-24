@@ -284,6 +284,8 @@ const sansLiens = s => s.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
 function bloc(s) {
   if (s.startsWith('```')) return { code: s.replace(/^```\w*\n|\n```$/g, '') };
   if (/^- /.test(s)) return { liste: s.split(/\n(?=- )/).map(x => x.slice(2)) };
+  /* Un tableau devient une liste : trois colonnes ne tiennent pas dans le panneau d'un téléphone. */
+  if (s.startsWith('|')) return { liste: s.split('\n').slice(2).map(l => { const [a, b, ...c] = l.split('|').slice(1, -1).map(x => x.trim()); return `**${a}**, ${b} : ${c.join(', ')}`; }) };
   return { p: s };
 }
 

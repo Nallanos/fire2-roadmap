@@ -3,7 +3,7 @@
   "titre": "Une image de dev et des tailles",
   "court": "Image",
   "scene": "requete",
-  "pourquoi": "Le champ `image` est lu par l'API puis jeté : `worker/sandbox.go:27` ne le passe pas au gestionnaire, et le pool ne garde qu'un volume de base. Une sandbox refuse aussi tout ce qui dépasse 1 vCPU (cœur de processeur virtuel) et 256 Mio (`monitoring.go:69`), et l'image n'a ni git ni node d'après la recherche (non vérifié sur l'image réellement déployée). Avec le réseau de l'étape 7, c'est ce qui sépare « la VM répond » de « un agent de dev travaille ». Le placement selon la taille (9.12) et le refus `422` (9.13) sont en option : ils servent quand les workers du parc n'ont pas la même taille.",
+  "pourquoi": "Le champ `image` est lu par l'API puis jeté : `worker/sandbox.go:27` ne le passe pas au gestionnaire, et le pool ne garde qu'un volume de base. Une sandbox refuse aussi tout ce qui dépasse 1 vCPU (cœur de processeur virtuel) et 256 Mio (`monitoring.go:69`), et l'image n'a ni git ni node d'après la recherche (non vérifié sur l'image réellement déployée). Avec le réseau de l'étape 7, c'est ce qui sépare « la VM répond » de « on y clone et teste un vrai dépôt ». Le placement selon la taille (9.12) et le refus `422` (9.13) sont en option : ils servent quand les workers du parc n'ont pas la même taille.",
   "capacite": "fire2 démarre une sandbox de 2 vCPU et 1 Gio sur une image de dev nommée, et son worker refuse vite une sandbox trop grosse pour lui.",
   "arret": "Après 9.8, des sandboxes démarrent sur une image outillée choisie par son nom, encore limitées à 1 vCPU et 256 Mio ; après 9.11, le worker compte ses tailles en cœurs et en mémoire et refuse vite ce qui ne tient pas.",
   "taches": [

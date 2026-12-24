@@ -410,15 +410,15 @@ const fmt = n => n.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
 function cadran(t) {
   const m = t.preuve.mesure, ms = etat.preuves[t.id]?.mesures || [];
   const u = echap(m.unite);
-  if (!ms.length) return `<article class="cadran eteint"><h3>${echap(m.nom)}</h3><p>Pas encore mesuré. C’est la tâche <button type="button" class="lien" data-act="tache" data-id="${t.id}">${t.id}</button>.</p>${m.repere ? `<p class="repere-txt">Repère, ${fmt(m.repere.valeur)} ${u} : ${riche(m.repere.libelle.replace(/\.$/, ''))}.</p>` : ''}</article>`;
+  if (!ms.length) return `<article class="cadran eteint"><h3>${riche(m.nom)}</h3><p>Pas encore mesuré. C’est la tâche <button type="button" class="lien" data-act="tache" data-id="${t.id}">${t.id}</button>.</p>${m.repere ? `<p class="repere-txt">Repère, ${fmt(m.repere.valeur)} ${u} : ${riche(m.repere.libelle.replace(/\.$/, ''))}.</p>` : ''}</article>`;
   const vals = ms.map(x => x.v), der = vals[vals.length - 1];
   const haut = Math.max(...vals, m.repere?.valeur ?? 0) * 1.15 || 1;
   const L = 300, H = 110, G = 8, B = 14;
   const x = i => G + (vals.length === 1 ? (L - 2 * G) / 2 : i * (L - 2 * G) / (vals.length - 1));
   const y = v => H - B - (v / haut) * (H - B - 12);
-  return `<article class="cadran"><h3>${echap(m.nom)}</h3>
+  return `<article class="cadran"><h3>${riche(m.nom)}</h3>
     <p class="cadran-val">${fmt(der)} <small>${u}</small></p>
-    <svg viewBox="0 0 ${L} ${H}" role="img" aria-label="${echap(m.nom)} : ${vals.map(fmt).join(', ')} ${u}">
+    <svg viewBox="0 0 ${L} ${H}" role="img" aria-label="${echap(m.nom.replace(/`/g, ''))} : ${vals.map(fmt).join(', ')} ${u}">
       <line x1="${G}" x2="${L - G}" y1="${H - B}" y2="${H - B}" class="axe"/>
       ${m.repere ? `<line x1="${G}" x2="${L - G}" y1="${y(m.repere.valeur)}" y2="${y(m.repere.valeur)}" class="repere"/>` : ''}
       ${vals.length > 1 ? `<polyline points="${vals.map((v, i) => `${x(i)},${y(v)}`).join(' ')}" class="courbe"/>` : ''}
@@ -607,11 +607,11 @@ function celebrer(t, premiere, nouveauPalier) {
   const boite = document.createElement('section');
   boite.className = `succes${demo ? ' etape-finie' : ''}`;
   boite.innerHTML = `<h2>${titre}</h2>
-    ${demo ? `<p class="capacite">${riche(e.capacite)}</p>` : ''}
+    ${demo && !reste ? `<p class="capacite">${riche(e.capacite)}</p>` : ''}
     <p>${riche(premiere ? t.apres || t.but : 'La nouvelle sortie remplace l’ancienne dans le carnet.')}</p>
-    ${demo ? `<p>${dates.length} preuves, ${a === b ? `le ${a}` : `du ${a} au ${b}`}.${reste ? ` Il reste ${reste} ${reste > 1 ? 'tâches' : 'tâche'} dans l’étape.` : ''}</p>` : ''}
+    ${demo ? `<p>${dates.length} ${dates.length > 1 ? 'preuves' : 'preuve'}, ${a === b ? `le ${a}` : `du ${a} au ${b}`}.${reste ? ` Il reste ${reste} ${reste > 1 ? 'tâches' : 'tâche'} dans l’étape.` : ''}</p>` : ''}
     ${premiere ? `<p class="gain">+${xpDe(t)} XP</p>${nouveauPalier ? `<p>Nouveau palier : <b>${nouveauPalier}</b>.</p>` : ''}` : ''}
-    ${demo && e.arret ? `<p>Tu peux t’arrêter ici : ${riche(minuscule(e.arret))}</p>` : ''}
+    ${demo && !reste && e.arret ? `<p>Tu peux t’arrêter ici : ${riche(minuscule(e.arret))}</p>` : ''}
     ${suite && suite.id !== t.id ? `<button type="button" class="bouton${demo ? '' : ' principal'}" data-act="prendre" data-id="${suite.id}">${icone('suite')}Ensuite : ${suite.id} ${riche(suite.titre)}</button>` : ''}`;
   p.prepend(boite);
   p.scrollTop = 0;

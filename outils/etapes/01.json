@@ -215,7 +215,7 @@
           "points": [
             "Hôte local : `localhost:*` ou `127.0.0.1:*` garde `cmd/devtoken`, comme aujourd'hui.",
             "Autre hôte : écris `PROD_TOKEN` (il est dans ton `.env`) dans le fichier de jeton, ou échoue en le nommant.",
-            "Commentaire : mets à jour celui de la ligne 62 (`.gitignore` ignore déjà `.sandbox/`).",
+            "Commentaires : mets à jour celui de la ligne 62 (`.gitignore` ignore déjà `.sandbox/`), et ceux qui disent que la production est la valeur par défaut (`make/sandbox.mk:12-14` et `:115-116`, `Makefile:100`).",
             "`FC_HOST` : mets `FC_HOST ?=` vide, sans adresse, et fais échouer `firecracker-smoke` en nommant `FC_HOST` quand elle est vide. Sans cela, la preuve de 1.4 compte encore cette adresse."
           ]
         },

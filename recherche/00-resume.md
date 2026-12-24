@@ -1,6 +1,6 @@
 # Résumé : amener fire2 au niveau technique d'E2B
 
-Recherche faite le 23/12/2026 sur fire2 (commit `3ab2f45`), le code public d'E2B, celui de projets voisins (microsandbox, CubeSandbox, OpenSandbox, flintlock et d'autres), Firecracker 1.16.1 à 1.19.0 et des articles de recherche. Trente documents détaillés suivent, chaque fait y porte sa source. **Aucune machine virtuelle n'a tourné** : pas de `/dev/kvm` ici. Ce qui concerne le comportement des VM vient de la lecture du code. fire2 a seulement été compilé et testé sans VM : `go build` et `go vet` passent, 189 tests réussissent, aucun n'échoue, et ceux qui demandent root, KVM ou Docker n'ont pas été lancés ([12](12-fire2-exploitation.md)).
+Recherche faite le 23/12/2026 sur fire2 (commit `3ab2f45`), le code public d'E2B, celui de projets voisins (microsandbox, CubeSandbox, OpenSandbox, flintlock et d'autres), Firecracker 1.16.1 à 1.19.0 et des articles de recherche. Trente et un documents détaillés suivent, chaque fait y porte sa source. **Aucune machine virtuelle n'a tourné** : pas de `/dev/kvm` ici. Ce qui concerne le comportement des VM vient de la lecture du code. fire2 a seulement été compilé et testé sans VM : `go build` et `go vet` passent, 189 tests réussissent, aucun n'échoue, et ceux qui demandent root, KVM ou Docker n'ont pas été lancés ([12](12-fire2-exploitation.md)).
 
 ## La réponse
 
@@ -29,7 +29,7 @@ Ce qui le corrige :
 4. **Mettre flux, fichiers, image de dev et installation entre les deux.** Dans les traces publiées par un laboratoire, 76 % des appels d'outils d'agents de code sont des commandes shell ([60](60-besoins-agents-dev.md)).
 5. **Commencer par le disque seul**, puis disque et mémoire.
 
-Les snapshots n'accélèrent presque pas la création : fire2 démarre en 0,45 s environ, une reprise chez E2B prend de 0,21 à 0,66 s. Ils valent pour la pause, la reprise et le clone ([33](33-performance-mesures.md)).
+Les snapshots n'accélèrent presque pas la création : fire2 démarre en 0,45 s environ (mesure de l'auteur, avant le jailer et sur une machine sans XSAVE), une reprise chez E2B prend de 0,21 à 0,66 s (mesures de tiers). Les deux chiffres ne se comparent pas au centième, mais ils sont du même ordre. Les snapshots valent pour la pause, la reprise et le clone ([33](33-performance-mesures.md)).
 
 **À savoir avant tout achat ou location** : la machine KVM de l'auteur est un Atom sans XSAVE. D'après le code du noyau et de Firecracker, prendre un snapshot y réussirait, le restaurer y échouerait. Les étapes de snapshot demandent une autre machine ([31](31-firecracker-snapshots.md)).
 
@@ -49,7 +49,7 @@ Le détail et les signaux qui feraient changer d'avis sont dans [82](82-ne-pas-c
 
 ## Le jeu
 
-`fire2-quest.html` montre fire2 en coupe, éteint. Chaque preuve allume une lampe et, à la fin d'une étape, la machine fait tourner la nouvelle capacité. Huit concepts ont été écrits, critiqués et notés par cinq juges. Les choix viennent des études ([70](70-jeu-motivation.md), [71](71-jeu-mecaniques.md), [72](72-jeu-apprendre.md)) : un retour sur la compétence motive, une récompense attendue use l'envie, un compteur de jours fait travailler pour le compteur. Donc XP sur preuve seulement, aucune série, aucune pénalité, et une reprise qui rappelle où l'on en était.
+`fire2-quest.html` montre fire2 en coupe, éteint. Chaque preuve allume une lampe et, à la fin d'une étape, la machine fait tourner la nouvelle capacité. Huit concepts ont été écrits, critiqués, puis notés par cinq juges, tous des IA ([73](73-jeu-concepts.md)). Les choix viennent des études ([70](70-jeu-motivation.md), [71](71-jeu-mecaniques.md), [72](72-jeu-apprendre.md)) : un retour sur la compétence motive, une récompense attendue use l'envie, un compteur de jours fait travailler pour le compteur. Donc XP sur preuve seulement, aucune série, aucune pénalité, et une reprise qui rappelle où l'on en était.
 
 ## Ce qui reste incertain
 
@@ -70,5 +70,5 @@ Le détail et les signaux qui feraient changer d'avis sont dans [82](82-ne-pas-c
 | Ce que permet Firecracker | [30](30-firecracker-reseau.md) réseau, [31](31-firecracker-snapshots.md) snapshots, [32](32-firecracker-securite-prod.md) sécurité, [33](33-performance-mesures.md) mesures |
 | Ce que font les autres | [40](40-microsandbox-cubesandbox.md), [41](41-opensandbox-agent-sandbox-daytona-beta9.md), [42](42-lignee-firecracker.md), [43](43-vmm-et-plateformes.md), [50](50-papiers.md) papiers |
 | Ce qu'il faut à un agent, à l'hôte, au projet | [60](60-besoins-agents-dev.md) besoins, [61](61-securite-egress-secrets.md) sortie et secrets, [62](62-installation-multi-machines.md) installation, [63](63-projet-maintenu-portfolio.md) maintenance |
-| Le jeu | [70](70-jeu-motivation.md) motivation, [71](71-jeu-mecaniques.md) mécaniques, [72](72-jeu-apprendre.md) apprendre |
+| Le jeu | [70](70-jeu-motivation.md) motivation, [71](71-jeu-mecaniques.md) mécaniques, [72](72-jeu-apprendre.md) apprendre, [73](73-jeu-concepts.md) concepts |
 | Les décisions | [80](80-ecarts-fire2-e2b.md) écarts, [81](81-ordre-des-etapes.md) ordre, [82](82-ne-pas-copier.md) refus, [83](83-architecture-cible.md) architecture |

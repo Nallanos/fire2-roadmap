@@ -41,6 +41,9 @@ code { overflow-wrap: anywhere; }
 
 /* ---------- ossature ---------- */
 #jeu { display: grid; grid-template: auto auto auto minmax(0, 1fr) auto / minmax(0, 1fr) clamp(380px, 33vw, 500px); height: 100dvh; }
+/* Repère des textes `.sr` : sans lui, ils sortent des cadres défilants et la page gagne des milliers de pixels vides. */
+#vue, #panneau, #etages { position: relative; }
+#annonce { top: 0; }
 .bandeau { grid-row: 1; } #alerte-memoire { grid-row: 2; } #alerte-illisible { grid-row: 3; } #vue, #panneau { grid-row: 4; } #etages { grid-row: 5; }
 .bandeau { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px 28px; padding: 10px 20px; background: var(--fond); }
 .bandeau h1 { font-size: 1.12rem; font-weight: 760; font-stretch: 118%; letter-spacing: -.01em; }

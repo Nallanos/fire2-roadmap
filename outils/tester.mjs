@@ -308,6 +308,8 @@ for (const [largeur, hauteur] of [[320, 640], [390, 844], [768, 1024], [1280, 72
       vrai(trop <= 0, `vue ${vue} : ${trop} px de trop`);
       const coupes = await page.evaluate(() => [...document.querySelectorAll('#panneau, #vue')].filter(e => getComputedStyle(e).overflowX !== 'visible' && e.scrollWidth > e.clientWidth + 1).map(e => `${e.id} ${e.scrollWidth - e.clientWidth} px`));
       egal(coupes.join(', '), '', `vue ${vue}, défilement horizontal`);
+      const vide = largeur > 1000 ? await page.evaluate(() => document.documentElement.scrollHeight - innerHeight) : 0;
+      vrai(vide <= 0, `vue ${vue} : la page défile de ${vide} px sous le jeu`);
     }
   }, { viewport: { width: largeur, height: hauteur } });
 }
