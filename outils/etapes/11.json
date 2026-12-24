@@ -716,7 +716,7 @@
         {
           "fais": "Écris d'abord les cinq tests.",
           "points": [
-            "`TestInstallPinsMatchAnsible` : `deploy/pins.env` et `defaults/main.yml` du rôle worker donnent la même version de Firecracker et les mêmes sommes du tarball, de `firecracker` et de `jailer` ; `dbmate` se compare à `defaults/main.yml` du rôle orchestrateur.",
+            "`TestInstallPinsMatchAnsible` : `deploy/pins.env` et `defaults/main.yml` du rôle worker donnent la même version de Firecracker et les mêmes sommes du tarball, de `firecracker` et de `jailer`. `dbmate` s'y ajoute en 11.9.",
             "`TestInstallPoolBeforeWorker` : l'enregistreur voit le pool avant le worker.",
             "`TestInstallBuildSetsAgentBin` : la fonction qui prépare la commande de construction porte `AGENT_BIN=<--from>/bin/agent`, que le test lit sans l'exécuter. Le mode `--offline` ne passe pas par elle.",
             "`TestInstallRefusesAWrongSum` : une somme fausse est refusée, rien n'est posé.",
@@ -985,6 +985,7 @@
           "fais": "Installe `dbmate` à somme épinglée (`DBMATE_VERSION` et `DBMATE_SHA256` de `deploy/pins.env`), copie `deploy/compose.yaml`, `Dockerfile.api` et `bin/api` dans `/opt/fire2/deploy`, puis lance la pile dans l'ordre.",
           "points": [
             "Ordre : `docker compose up -d --wait postgres`, `dbmate --migrations-dir … --no-dump-schema up`, `docker compose up -d --wait api`, et seulement ensuite la partie worker.",
+            "Étends `TestInstallPinsMatchAnsible` (11.7) : `DBMATE_VERSION` et `DBMATE_SHA256` sont ceux de `fire2_orchestrator/defaults/main.yml`.",
             "`--no-dump-schema` : sans cette option, `dbmate` appelle `pg_dump`, absent d'une machine vierge.",
             "En racine factice, `docker` et `dbmate` sont remplacés par l'enregistreur.",
             "`--offline DIR` doit aussi fournir `dbmate` : complète `test/install/fausses-entrees.sh` pour qu'il crée un `dbmate` factice et sa somme dans le `pins.env` de `DIR`, vérifiés comme le reste."

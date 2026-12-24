@@ -407,7 +407,7 @@
     {
      "fais": "Écris d'abord, rouge, `TestJailerCheckpointConsistent` (étiquette `jailer_e2e`), près de `TestJailerCreateExecDeleteLoop`.",
      "points": [
-      "Worker : `fire2-worker` doit être arrêté sur le worker d'essai pendant le test, car son audit de 30 s détruit toute sandbox du dossier qu'il ne suit pas ; relance le service après le test.",
+      "Worker : `fire2-worker` doit être arrêté pendant le test, car son audit de 30 s détruit toute sandbox du dossier qu'il ne suit pas. `f2 e2e` l'arrête, puis le relance.",
       "Déroulé : le test crée une sandbox, écrit dans l'invité un fichier de contenu connu, prend le checkpoint et le rouvre dans un volume temporaire.",
       "Vérifications : il lance `e2fsck -fn` sur ce volume, relit le fichier avec `debugfs -R cat`, puis vérifie que la sandbox répond encore à un `exec`.",
       "Journal : il journalise `checkpoint: fsck_gelee=0 fichier=ok sandbox_repond=oui`."

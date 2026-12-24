@@ -612,7 +612,8 @@
             "Recommandé : un bucket compatible S3 (le protocole d'Amazon, parlé par MinIO, R2 de Cloudflare ou Backblaze), qui arrive en 20.8. Cette tâche écrit d'abord la version dossier, qui sert aux tests.",
             "SFTP (transfert de fichiers par SSH) ou rsync : un dossier partagé est plus simple, mais la machine 1 doit être vivante pour que la machine 2 reprenne. Prends-le seulement si survivre à la perte d'une machine n'est pas ton but.",
             "Sans compression : la mémoire et l'état sont envoyés tels quels (seul le disque est compressé, en 20.7). Le chiffrement de 20.12 se teste sur des octets connus et le fichier se relit par blocs.",
-            "Variable : le stockage se choisit par `FIRE2_SNAPSHOT_STORE=dir:<chemin>` dans `worker.env.j2`, rendue seulement si elle est définie. L'installateur n'a pas cette clé (11.11) : ajoute-la à la liste des clés facultatives que `TestWorkerEnvKeysMatchAnsible` (11.6) ignore côté Ansible."
+            "Variable : `FIRE2_SNAPSHOT_STORE=dir:<chemin>` dans `worker.env.j2`, rendue seulement si la variable Ansible `fire2_snapshot_store` est définie. Mets `-e fire2_snapshot_store=dir:<chemin>` dans `~/fire2-essai.sh` : une ligne ajoutée à la main dans `worker.env` disparaît au déploiement suivant.",
+            "L'installateur n'a pas cette clé (11.11) : ajoute-la à la liste des clés facultatives que `TestWorkerEnvKeysMatchAnsible` (11.6) ignore côté Ansible."
           ]
         },
         "Écris `TestEnvoiInterrompuNeRendPasLeSnapshotVisible` avant le code d'envoi : un `Store` factice qui échoue au milieu du fichier mémoire, et ce qu'un autre worker voit à cet instant. Le test dit à quel moment exact un snapshot devient visible.",
@@ -678,7 +679,7 @@
       "apres": "Un snapshot existe maintenant hors du dossier du worker, avec une empreinte par fichier qui permet de dire s'il est arrivé intact, et une pause envoie aussi.",
       "preuve": {
         "commandes": "rdy() { local i; for i in $(seq 1 60); do [ \"$(f2 api GET \"/api/snapshots/$1\" | sed -n 1p | jq -r '.status // .state // empty')\" = ready ] && return 0; sleep 2; done; return 1; }\natt() { local i; for i in $(seq 1 60); do [ \"$(f2 api GET \"/api/snapshots/$1\" | sed -n 1p | jq -r '.stockage // empty')\" = \"${2:-partage}\" ] && return 0; sleep 2; done; return 1; }\nsup() { local i; for i in $(seq 1 30); do f2 api DELETE \"/api/snapshots/$1\" >/dev/null; [ \"$(f2 api GET \"/api/snapshots/$1\" | tail -n 1)\" = http=404 ] && return 0; sleep 2; done; return 1; }\nlieu() { f2h \"$(printf 'SNAP=%s\\n%s' \"$1\" \"$(cat test/snapshots/lieux.sh)\")\" | sed -n \"s/^$2=//p\" | head -n 1; }\necho \"== tests de l'envoi\"\ngo test -count=1 -v -run 'TestEnvoiInterrompuNeRendPasLeSnapshotVisible|TestEnvoiRejoueApresPause' ./internal/... 2>&1 | grep -E '^(--- (PASS|FAIL|SKIP): TestEnvoi|FAIL|panic:)'\necho \"== envoi d'un checkpoint\"\nID=$(f2 new)\nf2 run \"$ID\" 'echo avant > /tmp/etat; sync' >/dev/null\nSNAP=$(f2 api POST \"/api/sandboxes/$ID/checkpoints\" '{\"memory\":true}' | sed -n 1p | jq -r '.snapshot_id // empty')\nrdy \"$SNAP\"\natt \"$SNAP\" partiel\necho \"stockage=$(f2 api GET \"/api/snapshots/$SNAP\" | sed -n 1p | jq -r '.stockage // \"absent\"')\"\necho \"== objets dans le stockage\"\nbash test/snapshots/stockage.sh lister \"$SNAP\"\necho \"== empreintes relues dans le stockage, fichier local ecarte\"\nfor k in memoire etat; do\n  p=$(lieu \"$SNAP\" $k)\n  a=$(f2h \"sha256sum '$p'\" | cut -c1-64)\n  f2h \"mv '$p' '$p.ecarte'\"\n  b=$(bash test/snapshots/stockage.sh sha \"$SNAP\" \"$k\" | cut -c1-64)\n  e=$(f2h \"[ ! -e '$p' ] && echo oui || echo non\")\n  f2h \"mv '$p.ecarte' '$p'\"\n  echo \"sha_$k=$([ -n \"$a\" ] && [ \"$a\" = \"$b\" ] && [ \"$e\" = oui ] && echo oui || echo non)\"\ndone\necho \"== une pause envoie aussi\"\nSP=$(f2 api POST \"/api/sandboxes/$ID/pause\" | sed -n 1p | jq -r '.snapshot_id // empty')\natt \"$SP\" partiel\necho \"stockage_pause=$(f2 api GET \"/api/snapshots/$SP\" | sed -n 1p | jq -r '.stockage // \"absent\"') copie_locale_pause=$(f2h \"[ -e '$(lieu \"$SP\" memoire)' ] && echo oui || echo non\")\"\nf2 clean >/dev/null\nsup \"$SP\"; sup \"$SNAP\"",
-        "avant": "Une machine KVM de test avec le worker de l'étape 15, `FIRE2_SNAPSHOT_STORE=dir:<dossier>` posé sur le worker, `lieux.sh` de 20.1. Les tests d'envoi n'ont pas besoin de KVM.",
+        "avant": "Une machine KVM de test avec le worker de l'étape 15, `FIRE2_SNAPSHOT_STORE=dir:<dossier>` posé par `~/fire2-essai.sh` (pas 1), `lieux.sh` de 20.1. Les tests d'envoi n'ont pas besoin de KVM.",
         "attendu": "Les deux tests passent, l'API dit `stockage=partiel` pour un checkpoint et pour une pause, deux objets sont listés, et les empreintes relues dans le stockage, fichier local écarté, valent celles des fichiers locaux. Après la pause, la copie locale est encore là.",
         "controles": [
           {
@@ -828,7 +829,13 @@
       "but": "Le `Store` a une version S3 qui parle à MinIO ; le worker l'utilise quand `FIRE2_SNAPSHOT_STORE` vaut `s3:<bucket>`, il refuse de démarrer si l'adresse du stockage sort du réseau privé (tant que rien n'est chiffré), et l'envoi de 20.7 marche à l'identique contre ce stockage.",
       "pourquoi": "Un dossier local ne se partage pas entre deux machines sans dépendre de la première. Un bucket S3 reste lisible quand une machine disparaît ; c'est ce que la reprise ailleurs de 20.10 suppose.",
       "pas": [
-        "Lance MinIO pour l'essai sur une machine que les deux workers atteignent par le réseau privé : avec la commande de `avant` (le `docker-compose.yml` de fire2 ne lance que Postgres : n'y ajoute rien). L'adresse et les identifiants du stockage vont dans `worker.env.j2` et dans les variables Ansible chiffrées, jamais dans le dépôt.",
+        {
+          "fais": "Lance MinIO pour l'essai sur une machine que les deux workers atteignent par le réseau privé, avec la commande de `avant`, et donne son adresse au worker.",
+          "points": [
+            "Le `docker-compose.yml` de fire2 ne lance que Postgres : n'y ajoute rien.",
+            "L'adresse et les identifiants du stockage passent par des variables Ansible lues par `worker.env.j2`. Mets-les dans un fichier 0600 hors du dépôt, que `~/fire2-essai.sh` passe en `-e @<fichier>`."
+          ]
+        },
         {
           "fais": "Écris `TestStoreS3AllerRetour` d'abord : écrire, relire, lister et supprimer un objet contre MinIO.",
           "points": [
@@ -1048,7 +1055,14 @@
             "`network` et `allow_domains` : l'orchestrateur les lit sur la ligne `snapshots` (15.13, 19.2) et les passe dans l'appel, avec de quoi écrire la marque de la machine 2 (13.3, lue en 14.4). L'origine peut avoir été supprimée. Un clone d'une sandbox fermée reste fermé."
           ]
         },
-        "Lance la preuve avec deux machines enrôlées : un snapshot avec mémoire, repris sur la machine 2."
+        {
+          "fais": "Mets les deux machines à la version de cette tâche, puis lance la preuve : un snapshot avec mémoire, repris sur la machine 2.",
+          "points": [
+            "Machine 1 : `~/fire2-essai.sh`, qui ne touche pas la machine 2.",
+            "Machine 2 : copie-y `dist/worker` et `dist/fire2-shim` par `scp` dans `/tmp`, puis `FIRE2_HOTE=$FIRE2_HOTE_2 f2h 'install -m 0755 /tmp/worker /tmp/fire2-shim /opt/fire2/ && systemctl restart fire2-worker'`. Refais-le à chaque tâche jusqu'à 20.13.",
+            "Stockage : ajoute à la main, dans le `worker.env` de la machine 2, les lignes que 20.8 a données à la machine 1. Rien n'y réécrit ce fichier."
+          ]
+        }
       ],
       "ou": [
         {
@@ -1198,7 +1212,10 @@
       "apres": "Un snapshot s'efface seulement quand plus rien ne s'en sert, et la suppression laisse zéro objet dans le stockage et zéro fichier sur les deux machines.",
       "preuve": {
         "commandes": "att() { local i; for i in $(seq 1 60); do [ \"$(f2 api GET \"/api/snapshots/$1\" | sed -n 1p | jq -r '.stockage // empty')\" = \"${2:-partage}\" ] && return 0; sleep 2; done; return 1; }\nsup() { local i; for i in $(seq 1 30); do f2 api DELETE \"/api/snapshots/$1\" >/dev/null; [ \"$(f2 api GET \"/api/snapshots/$1\" | tail -n 1)\" = http=404 ] && return 0; sleep 2; done; return 1; }\nW1=${FIRE2_ID_1:-$(f2h 'hostname')}\nW2=${FIRE2_ID_2:-$(FIRE2_HOTE=\"$FIRE2_HOTE_2\" f2h 'hostname')}\nchem() { local h s k p; for h in \"$FIRE2_HOTE\" \"$FIRE2_HOTE_2\"; do for s in \"$S\"; do for k in memoire etat; do p=$(FIRE2_HOTE=\"$h\" f2h \"$(printf 'SNAP=%s\\n%s' \"$s\" \"$(cat test/snapshots/lieux.sh)\")\" | sed -n \"s/^$k=//p\" | head -n 1); echo \"$h|$p\"; done; done; done; }\nnfich() { local l; for l in $1; do FIRE2_HOTE=\"${l%%|*}\" f2h \"[ -e '${l#*|}' ]\" && echo 1; done | wc -l; }\nnobj() { bash test/snapshots/stockage.sh lister \"$S\" | grep -c '^objet='; }\necho \"== test des references\"\ngo test -count=1 -v -run TestSuppressionParReferences ./internal/... 2>&1 | grep -E '^(--- (PASS|FAIL|SKIP): TestSuppression|FAIL)'\nf2 inv avant >/dev/null\nID=$(f2 new \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":600,\\\"worker\\\":\\\"$W1\\\"}\")\nf2 run \"$ID\" 'echo a > /tmp/a' >/dev/null\nS=$(f2 api POST \"/api/sandboxes/$ID/checkpoints\" '{\"memory\":true}' | sed -n 1p | jq -r '.snapshot_id // empty')\natt \"$S\"\nC=$(f2 new \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":600,\\\"from\\\":\\\"$S\\\",\\\"worker\\\":\\\"$W2\\\"}\")\nL0=$(chem)\necho \"== ce qui existe avant\"\necho \"objets_avant=$(nobj)\"\necho \"fichiers_avant=$(nfich \"$L0\")\"\necho \"== refus tant qu'une reference existe\"\ncc=$(f2 api DELETE \"/api/snapshots/$S\" | tail -n 1)\necho \"refus=clone:${cc#http=}\"\necho \"== suppression quand plus rien ne s'en sert\"\nf2 rm \"$C\" >/dev/null\nfor i in $(seq 1 20); do ca=$(f2 api DELETE \"/api/snapshots/$S\" | tail -n 1); [ \"$ca\" != http=409 ] && break; sleep 2; done\necho \"code_apres=${ca#http=}\"\nsleep 15\necho \"restes=stockage:$(nobj) locaux:$(nfich \"$L0\")\"\nf2 clean >/dev/null\nf2 inv apres | grep -E '^(pas rentré|residu=)'",
-        "avant": "Le stockage S3, l'envoi et la reprise ailleurs de 20.10 marchent. `FIRE2_HOTE_2` est réglé et la machine 2 déclarée par `f2 essai`, comme en 20.10.",
+        "avant": [
+          "Le stockage S3, l'envoi et la reprise ailleurs de 20.10 marchent. `FIRE2_HOTE_2` est réglé et la machine 2 déclarée par `f2 essai`, comme en 20.10.",
+          "Les deux machines sont à la version de cette tâche : la machine 2 se met à jour comme au dernier pas de 20.10."
+        ],
         "attendu": "Le test des références passe, les objets et les fichiers existent avant, la suppression est refusée en 409 tant qu'un clone vit, puis acceptées, et il ne reste ni objet dans le stockage, ni fichier sur les deux machines, ni ressource sur la machine 1.",
         "controles": [
           {
@@ -1268,7 +1285,7 @@
         {
           "fais": "Donne une clé de données à chaque snapshot, enveloppée par une clé maître, et écris `TestEnvoiRejoueGardeLaMemeCle`.",
           "points": [
-            "Clé maître : posée par Ansible (variable chiffrée, fichier 0600 sur chaque worker). Le worker qui envoie génère la clé de données.",
+            "Clé maître : posée par Ansible, fichier 0600 sur le worker, avec sa valeur dans le fichier de variables de 20.8 ; à la main sur la machine 2. Le worker qui envoie génère la clé de données.",
             "Transport : décide par quel chemin la clé de données arrive au worker qui reprend, sans jamais être lisible dans le stockage.",
             "Test : un job rejoué ne génère pas une seconde clé.",
             "Dans la page : où vit la clé de données, qui la lit, et ce qui arrive si la clé maître est perdue.",
@@ -1307,7 +1324,10 @@
       "apres": "Le stockage ne contient que des octets illisibles sans la clé maître, et une altération de l'objet est détectée au lieu de produire une mémoire fausse.",
       "preuve": {
         "commandes": "rdy() { local i; for i in $(seq 1 60); do [ \"$(f2 api GET \"/api/snapshots/$1\" | sed -n 1p | jq -r '.status // .state // empty')\" = ready ] && return 0; sleep 2; done; return 1; }\natt() { local i; for i in $(seq 1 60); do [ \"$(f2 api GET \"/api/snapshots/$1\" | sed -n 1p | jq -r '.stockage // empty')\" = \"${2:-partage}\" ] && return 0; sleep 2; done; return 1; }\nsup() { local i; for i in $(seq 1 30); do f2 api DELETE \"/api/snapshots/$1\" >/dev/null; [ \"$(f2 api GET \"/api/snapshots/$1\" | tail -n 1)\" = http=404 ] && return 0; sleep 2; done; return 1; }\nlieu() { f2h \"$(printf 'SNAP=%s\\n%s' \"$1\" \"$(cat test/snapshots/lieux.sh)\")\" | sed -n \"s/^$2=//p\" | head -n 1; }\nW1=${FIRE2_ID_1:-$(f2h 'hostname')}\nW2=${FIRE2_ID_2:-$(FIRE2_HOTE=\"$FIRE2_HOTE_2\" f2h 'hostname')}\necho \"== tests d'integrite et de cle\"\ngo test -count=1 -v -run 'TestChiffrementRefuseOctetModifie|TestEnvoiRejoueGardeLaMemeCle' ./internal/... 2>&1 | grep -E '^(--- (PASS|FAIL|SKIP): Test(Chiffrement|Envoi)|FAIL)'\necho \"== marqueur en memoire\"\nM=fire2-$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \\n')\nID=$(f2 new \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":600,\\\"worker\\\":\\\"$W1\\\"}\")\nf2 run \"$ID\" \"MARQ=$M nohup sleep 900 >/dev/null 2>&1 &\" >/dev/null\nSNAP=$(f2 api POST \"/api/sandboxes/$ID/checkpoints\" '{\"memory\":true}' | sed -n 1p | jq -r '.snapshot_id // empty')\nrdy \"$SNAP\"\natt \"$SNAP\"\nloc=$(lieu \"$SNAP\" memoire)\necho \"marqueur_dans_fichier_local=$(f2h \"grep -a -o -F '$M' '$loc' | wc -l\")\"\necho \"brut_octets=$(bash test/snapshots/stockage.sh brut \"$SNAP\" memoire | wc -c)\"\necho \"marqueur_dans_le_stockage=$(bash test/snapshots/stockage.sh brut \"$SNAP\" memoire | grep -a -o -F \"$M\" | wc -l)\"\necho \"== reprise sur la machine 2 depuis le stockage chiffre\"\nC=$(f2 new \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":600,\\\"from\\\":\\\"$SNAP\\\",\\\"worker\\\":\\\"$W2\\\"}\")\nw=$(f2 api GET \"/api/sandboxes/$C\" | sed -n 1p | jq -r '.worker_id // empty')\necho \"reprise_chiffree=$([ -n \"$W2\" ] && [ \"$w\" = \"$W2\" ] && [ \"$(f2 run \"$C\" 'pgrep -x sleep >/dev/null && echo oui || echo non' | sed -n 1p)\" = oui ] && echo oui || echo non)\"\nf2 clean >/dev/null\nsup \"$SNAP\"",
-        "avant": "Deux machines et le stockage de 20.10 ; la clé maître est posée sur les deux workers. `FIRE2_HOTE_2` est réglé et la machine 2 déclarée par `f2 essai`, comme en 20.10.",
+        "avant": [
+          "Deux machines et le stockage de 20.10 ; la clé maître est posée sur les deux workers. `FIRE2_HOTE_2` est réglé et la machine 2 déclarée par `f2 essai`, comme en 20.10.",
+          "Les deux machines sont à la version de cette tâche : la machine 2 se met à jour comme au dernier pas de 20.10."
+        ],
         "attendu": "Les deux tests passent, la chaîne tirée au hasard est trouvée dans le fichier mémoire local mais pas dans l'objet du stockage, qui pèse bien la mémoire entière, et un clone repris sur la machine 2 depuis le stockage a encore le processus qui la portait.",
         "controles": [
           {
@@ -1425,7 +1445,8 @@
           "Deux machines KVM avec leurs workers, et le stockage chiffré de 20.12.",
           "`FIRE2_HOTE` sur la machine 1, `FIRE2_HOTE_2` sur la machine 2 déclarée par `FIRE2_HOTE=$FIRE2_HOTE_2 f2 essai`, et `FIRE2_ID_1` ou `FIRE2_ID_2` si un `worker_id` n'est pas le nom d'hôte.",
           "Aucun autre Firecracker sur les deux machines pendant la preuve : elle les compte.",
-          "Banc de divergence : lance la base d'essai comme le dit `test/divergence/CLAUDE.md`."
+          "Banc de divergence : lance la base d'essai comme le dit `test/divergence/CLAUDE.md`.",
+          "Les deux machines sont à la version de cette tâche : la machine 2 se met à jour comme au dernier pas de 20.10."
         ],
         "attendu": "Le scénario du banc passe, la sandbox est en pause avec sa VM arrêtée sur la machine 1, le stockage a une mémoire entière sans le secret en clair, la reprise la place sur la machine 2 sur ordre, son compteur avance depuis sa valeur d'avant la pause, et rien ne reste sur les deux machines ni dans le stockage.",
         "controles": [

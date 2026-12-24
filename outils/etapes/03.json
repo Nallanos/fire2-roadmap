@@ -133,7 +133,7 @@
           "points": [
             "Sans mot de passe : sors avec le code 2 et un message d'usage qui nomme `-password`, avant d'ouvrir la base.",
             "`make/sandbox.mk`, cible `sandbox-token` (ligne 67) : échoue avec un message si `FIRE2_DEV_PASSWORD` est vide. Le Makefile exporte déjà le `.env`.",
-            "Compte de développement existant : il a l'ancien mot de passe. Change-le en base, ou crée un autre compte avec `-email`, puis pose `FIRE2_DEV_PASSWORD` dans ton `.env`.",
+            "Compte de développement existant : il a le mot de passe par défaut que tu retires de `cmd/devtoken/main.go`. Mets cette ancienne valeur dans `FIRE2_DEV_PASSWORD` de ton `.env` : `make sandbox-token` appelle `devtoken` sans `-email`, donc toujours ce compte.",
             "Si tu ne le fais pas, `make sandbox-token` échoue avec `ErrInvalidCreds` le jour où `.sandbox/token-local` est supprimé."
           ]
         },

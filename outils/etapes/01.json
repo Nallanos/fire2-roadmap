@@ -632,7 +632,7 @@
         {
           "fais": "Écris `~/fire2-api-essai.sh` hors du dépôt, lance-le depuis ton clone avec `bash ~/fire2-api-essai.sh`, puis vérifie `curl -s localhost:8081/health`.",
           "points": [
-            "Contenu : `set -a; . ./.env; set +a; pkill -x fire2-api; sleep 1; go build -o /tmp/fire2-api ./cmd/api || exit 1; PORT=8081 ORCHESTRATOR_GRPC_BIND_HOST=127.0.0.1 nohup /tmp/fire2-api > /tmp/api.log 2>&1 &`, puis une boucle qui attend `curl -sf localhost:8081/health`.",
+            "Contenu : `set -a; . ./.env; set +a; pkill -x fire2-api; sleep 1; go build -o /tmp/fire2-api ./cmd/api || exit 1; PORT=8081 ORCHESTRATOR_GRPC_BIND_HOST=127.0.0.1 nohup /tmp/fire2-api > /tmp/api.log 2>&1 &`, puis 30 essais d'une seconde de `curl -sf localhost:8081/health` ; sinon `tail /tmp/api.log` et `exit 1`.",
             "Rôle : il lit `.env`, arrête l'API d'essai en cours, reconstruit et relance. Les tâches suivantes relancent l'API avec lui.",
             "Variables : ce que tu exportes ou mets devant dans ton terminal (`FIRE2_CONTROL_AUTH=off bash ~/fire2-api-essai.sh`) passe à l'API, sauf ce que `.env` fixe.",
             "`ORCHESTRATOR_GRPC_BIND_HOST` : sans elle, l'API cherche l'adresse Tailscale (`internal/app/config.go:87-95`)."
@@ -745,7 +745,7 @@
           ]
         },
         {
-          "fais": "Écris `~/fire2-essai.sh`, hors du dépôt : une seule commande qui met toute la pile d'essai à la version de ton clone. Le worker s'installe avec le rôle `fire2_worker` seul, par un playbook et un inventaire à toi.",
+          "fais": "Écris `~/fire2-essai.sh` (`#!/bin/bash` en tête, puis `chmod +x`), hors du dépôt : une commande qui met toute la pile d'essai à la version de ton clone. Le worker s'installe avec le rôle `fire2_worker` seul, par un playbook et un inventaire à toi.",
           "points": [
             "Playbook et inventaire : `ansible/essai.yml` (`hosts: workers`, `become: true`, `roles: [fire2_worker]`) et `ansible/inventaire-essai.ini` (`[workers]` puis `localhost ansible_connection=local`). Ajoute les deux chemins à `.git/info/exclude` : git ne les suit pas.",
             "Ordre : `set -e`, `cd` dans ton clone, `set -a; . ./.env; set +a`, `make sandbox-migrate`, pose des images, `make ansible-build`, le playbook, puis `bash ~/fire2-api-essai.sh` (1.7). Le worker passe avant l'API : l'étape 3 l'exigera.",

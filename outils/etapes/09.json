@@ -790,7 +790,7 @@
           ]
         },
         "Logue `marge vcpu=2 mem=1024 pic_mib=N depasse_mib=N limite_mib=N oom_kill=N` (`depasse_mib` est le pic moins la mémoire de l'invité, `oom_kill` se lit dans `memory.events`), puis vérifie que l'agent répond encore.",
-        "Arrête le worker d'essai pendant la mesure (ses VM survivent, `KillMode=process`) : son audit de 30 s détruirait les VM du test, qui partagent son dossier de sandboxes. Relance-le ensuite.",
+        "Mesure avec `f2 e2e` : il arrête le worker d'essai (ses VM survivent, `KillMode=process`), puis le relance. Sinon l'audit de 30 s du worker détruirait les VM du test, qui partagent son dossier de sandboxes.",
         "Reporte les chiffres dans le tableau « Measured limits » de `docs/ARCHITECTURE.md` et écris sous le tableau la règle de marge retenue : 64 Mio fixes si chaque `depasse_mib` reste au moins 16 Mio sous la marge, sinon une marge qui croît avec l'invité."
       ],
       "ou": [

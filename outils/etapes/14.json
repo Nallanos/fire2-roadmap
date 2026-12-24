@@ -174,7 +174,7 @@
    "prediction": "Après la suppression de la sandbox d'origine, quels fichiers du snapshot existent encore, et qui peut les ouvrir en écriture ?",
    "apres": "Un snapshot gardé survit à son origine, et aucune VM ne peut le réécrire.",
    "preuve": {
-    "commandes": "cl() { f2 e2e \"^$1\\$\" | grep -E '^(--- |ok |FAIL|panic|f2)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneDroits",
+    "commandes": "cl() { f2 e2e \"^$1\\$\" \"${@:2}\" | grep -E '^(--- |ok |FAIL|panic|f2)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneDroits",
     "avant": [
      "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`.",
      "Le test se lance sur la machine du worker, dans ton clone de là-bas : pousse puis tire avant chaque essai, et règle `FIRE2_SRC` (9.9), sauf si `FIRE2_HOTE=local`. `f2 e2e` arrête le worker le temps du test, puis le relance.",
@@ -297,7 +297,7 @@
    "prediction": "Dans quel ordre les refus vont-ils apparaître, et lequel te surprendra : le nœud `rootfs`, le tap, ou le fichier mémoire du snapshot ? Et quelle heure lit un clone restauré 20 secondes après son snapshot, si rien ne la remet ?",
    "apres": "Un snapshot devient une sandbox qui répond, sous un uid à elle.",
    "preuve": {
-    "commandes": "cl() { f2 e2e \"^$1\\$\" | grep -E '^(--- |ok |FAIL|panic|f2)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneUid",
+    "commandes": "cl() { f2 e2e \"^$1\\$\" \"${@:2}\" | grep -E '^(--- |ok |FAIL|panic|f2)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneUid",
     "avant": [
      "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`.",
      "Le test se lance sur la machine du worker, dans ton clone de là-bas : pousse puis tire avant chaque essai, et règle `FIRE2_SRC` (9.9), sauf si `FIRE2_HOTE=local`. `f2 e2e` arrête le worker le temps du test, puis le relance.",
@@ -406,12 +406,12 @@
    "prediction": "Les deux clones ont la même IP. Quelle adresse source l'hôte verra-t-il pour chacun : la même, ou une autre ? Et où se fait le changement : dans le netns du clone, ou sur l'hôte ?",
    "apres": "Deux VM de même IP, MAC et nom de tap sortent en même temps sans se gêner, et l'hôte sait les distinguer.",
    "preuve": {
-    "commandes": "cl() { f2 e2e \"^$1\\$\" | grep -E '^(--- |ok |FAIL|panic|f2)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneDeux",
+    "commandes": "cl() { f2 e2e \"^$1\\$\" \"${@:2}\" | grep -E '^(--- |ok |FAIL|panic|f2)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneDeux",
     "avant": [
      "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`.",
      "Le test se lance sur la machine du worker, dans ton clone de là-bas : pousse puis tire avant chaque essai, et règle `FIRE2_SRC` (9.9), sauf si `FIRE2_HOTE=local`. `f2 e2e` arrête le worker le temps du test, puis le relance.",
      "Les lignes de la preuve sortent par `t.Logf`, une ligne par appel, depuis `clone_e2e_test.go` même (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes.",
-     "Les clones sortent sur Internet (étape 7) vers `FIRE2_E2E_SORTIE`, une adresse et un port publics lus par le test (`1.1.1.1:80` par défaut) ; change-la si la machine d'essai n'y arrive pas.",
+     "Les clones sortent sur Internet (étape 7) vers `FIRE2_E2E_SORTIE`, une adresse et un port publics lus par le test (`1.1.1.1:80` par défaut) ; si la machine d'essai n'y arrive pas, lance `cl TestCloneDeux FIRE2_E2E_SORTIE=<adresse:port>`.",
      "Les deux clones de la preuve principale viennent d'une sandbox en mode `internet`, le cas `off` d'une sandbox `off` ; l'image contient curl (étape 4)."
     ],
     "attendu": "`meme_ip_deux_netns=oui`, `marqueurs_isoles=oui`, `sources_vues_hote=2` (deux adresses sources d'origine distinctes dans conntrack pour deux clones de même IP), `metadata_refusee=oui`, `clone_off_ferme=oui` et `--- PASS: TestCloneDeux`.",
@@ -522,7 +522,7 @@
    "prediction": "Dans quel cas ton noyau invité réamorce-t-il son aléa à la restauration : quelle version, quelles options de `.config` ?",
    "apres": "Deux clones ne tirent plus les mêmes octets du noyau, et ta `.config` exige ce qui le permet : Linux 5.18 ou plus, avec `CONFIG_VMGENID`, `CONFIG_ACPI` et `CONFIG_PCI` (ACPI demande PCI).",
    "preuve": {
-    "commandes": "cl() { f2 e2e \"^$1\\$\" | grep -E '^(--- |ok |FAIL|panic|f2)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneAlea",
+    "commandes": "cl() { f2 e2e \"^$1\\$\" \"${@:2}\" | grep -E '^(--- |ok |FAIL|panic|f2)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneAlea",
     "avant": [
      "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`.",
      "Le test se lance sur la machine du worker, dans ton clone de là-bas : pousse puis tire avant chaque essai, et règle `FIRE2_SRC` (9.9), sauf si `FIRE2_HOTE=local`. `f2 e2e` arrête le worker le temps du test, puis le relance.",
@@ -600,7 +600,7 @@
    "prediction": "Quel processus d'un clone tire le même nombre que son jumeau : celui qui a initialisé son PRNG avant le snapshot, celui qui lit `/dev/urandom` à chaque tirage, ou les deux ?",
    "apres": "La limite de l'aléa d'un clone est mesurée et écrite : le noyau est neuf, les graines déjà tirées ne le sont pas.",
    "preuve": {
-    "commandes": "cl() { f2 e2e \"^$1\\$\" | grep -E '^(--- |ok |FAIL|panic|f2)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneProcessusAlea",
+    "commandes": "cl() { f2 e2e \"^$1\\$\" \"${@:2}\" | grep -E '^(--- |ok |FAIL|panic|f2)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneProcessusAlea",
     "avant": [
      "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`.",
      "Le test se lance sur la machine du worker, dans ton clone de là-bas : pousse puis tire avant chaque essai, et règle `FIRE2_SRC` (9.9), sauf si `FIRE2_HOTE=local`. `f2 e2e` arrête le worker le temps du test, puis le relance.",
@@ -696,7 +696,7 @@
    "prediction": "Dans un clone, le `hostname` est-il celui de l'origine ou un nom neuf ? Et que vaut `machine_id` si l'image n'a pas de `/etc/machine-id` ?",
    "apres": "Deux clones se distinguent par leur nom et leur machine-id, et la place du `boot_id` est tranchée.",
    "preuve": {
-    "commandes": "cl() { f2 e2e \"^$1\\$\" | grep -E '^(--- |ok |FAIL|panic|f2)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneIdentite",
+    "commandes": "cl() { f2 e2e \"^$1\\$\" \"${@:2}\" | grep -E '^(--- |ok |FAIL|panic|f2)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneIdentite",
     "avant": [
      "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`.",
      "Le test se lance sur la machine du worker, dans ton clone de là-bas : pousse puis tire avant chaque essai, et règle `FIRE2_SRC` (9.9), sauf si `FIRE2_HOTE=local`. `f2 e2e` arrête le worker le temps du test, puis le relance.",
@@ -801,12 +801,12 @@
    "prediction": "Pour chacune des quatre choses ouvertes : vivante, coupée ou bloquée dans le clone ? Le processus de fond sera-t-il touché par la coupure de la connexion de l'hôte ?",
    "apres": "Tu sais ce qui survit à un clone et ce qu'un agent de dev doit rouvrir, mesuré et écrit.",
    "preuve": {
-    "commandes": "cl() { f2 e2e \"^$1\\$\" | grep -E '^(--- |ok |FAIL|panic|f2)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneConnexions",
+    "commandes": "cl() { f2 e2e \"^$1\\$\" \"${@:2}\" | grep -E '^(--- |ok |FAIL|panic|f2)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneConnexions",
     "avant": [
      "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`.",
      "Le test se lance sur la machine du worker, dans ton clone de là-bas : pousse puis tire avant chaque essai, et règle `FIRE2_SRC` (9.9), sauf si `FIRE2_HOTE=local`. `f2 e2e` arrête le worker le temps du test, puis le relance.",
      "Les lignes de la preuve sortent par `t.Logf` depuis `clone_e2e_test.go` même, une ligne par appel (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes.",
-     "Les clones sortent sur Internet (étape 7) vers `FIRE2_E2E_SORTIE`, une adresse et un port publics lus par le test (`1.1.1.1:80` par défaut). Change-la si la machine d'essai n'y arrive pas."
+     "Les clones sortent sur Internet (étape 7) vers `FIRE2_E2E_SORTIE`, une adresse et un port publics lus par le test (`1.1.1.1:80` par défaut). Si la machine d'essai n'y arrive pas, lance `cl TestCloneConnexions FIRE2_E2E_SORTIE=<adresse:port>`."
     ],
     "attendu": "Quatre observations (connexion locale, processus de fond, `exec` en cours, connexion externe) et la preuve qu'une connexion neuve passe.",
     "controles": [
@@ -895,7 +895,7 @@
    "prediction": "Une fois l'`exec` qui portait le secret terminé, le canari est-il encore dans la mémoire de la VM ? Combien d'occurrences dans le fichier mémoire du snapshot ?",
    "apres": "Un snapshot qui contient un secret connu ne devient pas la source d'un clone.",
    "preuve": {
-    "commandes": "cl() { f2 e2e \"^$1\\$\" | grep -E '^(--- |ok |FAIL|panic|f2)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneSecrets",
+    "commandes": "cl() { f2 e2e \"^$1\\$\" \"${@:2}\" | grep -E '^(--- |ok |FAIL|panic|f2)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\ncl TestCloneSecrets",
     "avant": [
      "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`.",
      "Le test se lance sur la machine du worker, dans ton clone de là-bas : pousse puis tire avant chaque essai, et règle `FIRE2_SRC` (9.9), sauf si `FIRE2_HOTE=local`. `f2 e2e` arrête le worker le temps du test, puis le relance.",
@@ -994,12 +994,12 @@
    "prediction": "Combien de clones tiennent avant la première ressource qui manque sur ta machine, et laquelle manque en premier : mémoire, descripteurs de fichiers, ou temps de création du jail ?",
    "apres": "Vingt clones naissent et meurent sans laisser un processus, un volume, un netns ni un cgroup.",
    "preuve": {
-    "commandes": "cl() { f2 e2e \"^$1\\$\" | grep -E '^(--- |ok |FAIL|panic|f2)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\nf2 inv avant\ncl TestCloneRafale\nf2 inv apres",
+    "commandes": "cl() { f2 e2e \"^$1\\$\" \"${@:2}\" | grep -E '^(--- |ok |FAIL|panic|f2)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\nf2 inv avant\ncl TestCloneRafale\nf2 inv apres",
     "avant": [
      "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`.",
      "Le test se lance sur la machine du worker, dans ton clone de là-bas : pousse puis tire avant chaque essai, et règle `FIRE2_SRC` (9.9), sauf si `FIRE2_HOTE=local`. `f2 e2e` arrête le worker le temps du test, puis le relance.",
      "Les lignes de la preuve sortent par `t.Logf` depuis `clone_e2e_test.go` même, une ligne par appel (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes.",
-     "Vingt VM de 256 Mio demandent au moins 5 Gio, plus la marge de chaque cgroup. Si ta machine n'a pas cette marge, baisse `mem_size_mib` de l'origine du snapshot (les clones gardent sa taille), ou `FIRE2_E2E_CLONES`."
+     "Vingt VM de 256 Mio demandent au moins 5 Gio, plus la marge de chaque cgroup. Si ta machine n'a pas cette marge, baisse `mem_size_mib` de l'origine du snapshot (les clones gardent sa taille), ou lance `cl TestCloneRafale FIRE2_E2E_CLONES=10`."
     ],
     "attendu": "Au moins dix clones vivants (vingt par défaut) avec autant d'uid distincts, aucune fuite après chaque rafale, puis `residu=0` : l'hôte est revenu à son état d'avant.",
     "controles": [
@@ -1095,8 +1095,12 @@
    "prediction": "Le clone jusqu'au premier `exec` sera-t-il plus rapide que le démarrage à froid sur ta machine, et de combien : moitié moins, pareil, plus lent ?",
    "apres": "fire2 dit en chiffres ce qu'un clone coûte par rapport à un démarrage à froid, séries brutes comprises.",
    "preuve": {
-    "commandes": "f2 inv avant\necho \"== banc, 10 essais\"\nf2h \"set -a; . /opt/fire2/worker.env; set +a; export PATH=\\$PATH:/usr/local/go/bin; cd ${FIRE2_SRC:-$PWD} && go run ./cmd/fire2-bench -clone -n 10\" 2>&1 | grep -E '^(create|clone)_ms |^fire2-bench:|^panic:|^goroutine [0-9]+ \\[|flag provided but not defined' | tail -6\necho \"== fichier de mesures\"\nf2h \"cd ${FIRE2_SRC:-$PWD} && ls -t docs/mesures/*-clone.json | head -1 | xargs jq -r '\\\"n_serie_cold=\\\\(.create_ms.brut | length)\\\", \\\"n_serie_clone=\\\\(.clone_ms.brut | length)\\\"'\"\nf2 inv apres",
-    "avant": "Le banc tourne sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`, worker arrêté comme pour `jailer_e2e`. La commande suppose que ton clone de fire2 est sur cette machine au chemin `FIRE2_SRC` (9.9), à défaut au même chemin qu'ici (ou que `FIRE2_HOTE=local`), que `go` est dans `/usr/local/go/bin` et que `jq` est installé. Il écrit dans `docs/mesures/`.",
+    "commandes": "f2 inv avant\necho \"== banc, 10 essais\"\nf2h \"systemctl is-active --quiet fire2-worker && { trap 'systemctl start fire2-worker' EXIT; systemctl stop fire2-worker; }; set -a; . /opt/fire2/worker.env; set +a; export PATH=\\$PATH:/usr/local/go/bin; cd ${FIRE2_SRC:-$PWD} && go run ./cmd/fire2-bench -clone -n 10\" 2>&1 | grep -E '^(create|clone)_ms |^fire2-bench:|^panic:|^goroutine [0-9]+ \\[|flag provided but not defined' | tail -6\necho \"== fichier de mesures\"\nf2h \"cd ${FIRE2_SRC:-$PWD} && ls -t docs/mesures/*-clone.json | head -1 | xargs jq -r '\\\"n_serie_cold=\\\\(.create_ms.brut | length)\\\", \\\"n_serie_clone=\\\\(.clone_ms.brut | length)\\\"'\"\nf2 inv apres",
+    "avant": [
+     "Le banc tourne sur la machine du worker, dans ton clone de là-bas : pousse puis tire avant chaque essai, et règle `FIRE2_SRC` (9.9), sauf si `FIRE2_HOTE=local`. Il charge `/opt/fire2/worker.env` et écrit dans `docs/mesures/`.",
+     "La commande arrête le worker (ses VM survivent) le temps du banc, puis le relance : son audit de 30 s détruirait les VM du banc.",
+     "`go` est là-bas dans `/usr/local/go/bin`, et `jq` est installé."
+    ],
     "attendu": "Les deux lignes du banc (`create_ms` et `clone_ms`, n de 10 ou plus), le nombre de mesures brutes des deux séries du fichier JSON, puis `residu=0`.",
     "controles": [
      {
@@ -1178,12 +1182,13 @@
    "demo": "Depuis un snapshot gardé, deux clones démarrent : tous deux ont l'heure de l'hôte à 3 secondes près, tirent des octets différents, ont chacun leur uid et leur nom, et sortent avec deux adresses sources différentes vues côté hôte. Le tableau clone contre démarrage à froid sur 10 essais est commité, et `f2 inv apres` rend `residu=0`.",
    "apres": "Deux clones vivants se distinguent par l'heure, l'aléa, l'uid, le nom et la source, et ne laissent rien.",
    "preuve": {
-    "commandes": "cl() { f2 e2e \"^$1\\$\" | grep -E '^(--- |ok |FAIL|panic|f2)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\nf2 inv avant\ncl TestCloneDemo\necho \"== mesures commitées\"\nf2h \"cd ${FIRE2_SRC:-$PWD} && git ls-files 'docs/mesures/*-clone.json' | tail -1 | xargs jq -r '\\\"clone_p50_commite=\\\\(.clone_ms.p50)\\\"'\"\nf2 clean\nf2 inv apres",
+    "commandes": "cl() { f2 e2e \"^$1\\$\" \"${@:2}\" | grep -E '^(--- |ok |FAIL|panic|f2)|clone_e2e_test.go' | sed -E 's/^[ \\t]*clone_e2e_test\\.go:[0-9]+: //' | tail -40; }\nf2 inv avant\ncl TestCloneDemo\necho \"== mesures commitées\"\nf2h \"cd ${FIRE2_SRC:-$PWD} && git ls-files 'docs/mesures/*-clone.json' | tail -1 | xargs jq -r '\\\"clone_p50_commite=\\\\(.clone_ms.p50)\\\"'\"\nf2 clean\nf2 inv apres",
     "avant": [
      "Les tests de cette étape sont dans `internal/packages/sandboxmgr/clone_e2e_test.go` (tag `jailer_e2e`). Ils tournent sur la machine KVM du worker d'essai, avec l'environnement de `/opt/fire2/worker.env`.",
      "Le test se lance sur la machine du worker, dans ton clone de là-bas : pousse puis tire avant chaque essai, et règle `FIRE2_SRC` (9.9), sauf si `FIRE2_HOTE=local`. `f2 e2e` arrête le worker le temps du test, puis le relance. `jq` y est installé.",
      "Les lignes de la preuve sortent par `t.Logf` depuis `clone_e2e_test.go` même, une ligne par appel (ni `fmt.Println`, ni une aide d'un autre fichier) : la commande ne garde que ces lignes.",
-     "Le JSON de 14.11 doit être commité sur la machine KVM (`git ls-files` ne voit que les fichiers suivis)."
+     "Le JSON de 14.11 doit être commité sur la machine KVM (`git ls-files` ne voit que les fichiers suivis).",
+     "Si la machine d'essai n'atteint pas `1.1.1.1:80`, lance `cl TestCloneDemo FIRE2_E2E_SORTIE=<adresse:port>` (14.4)."
     ],
     "attendu": "Les cinq lignes de la démo, `--- PASS: TestCloneDemo`, la médiane commitée du clone, puis `residu=0`.",
     "controles": [
