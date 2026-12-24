@@ -615,7 +615,7 @@
             "Résultat : `0` veut dire sans `xsave`.",
             "Sans `xsave` : les étapes 1 à 4 et 6 à 12 ne restaurent aucun snapshot et n'ont besoin que du démarrage, derrière le script de lancement de test que tu as écrit hors du dépôt (`docs/ARCHITECTURE.md:90`).",
             "Avec `xsave` : les étapes 5, 13, 14, 15 (reprise) et 20 restaurent un snapshot et exigent un processeur qui l'a.",
-            "Exception 6.1 : cette tâche relit `docs/reseau-invariants.md`, la page écrite en 5.7 sur la « machine des snapshots » de `docs/mesures/hote.md`. Commite cette page et tire-la sur la machine de ton worker, ou fais 6.1 là-bas."
+            "Exception 6.1 : la tâche 6.1 relira `docs/reseau-invariants.md`, la page écrite en 5.7 sur la « machine des snapshots » de `docs/mesures/hote.md`. Commite cette page et tire-la sur la machine de ton worker, ou fais 6.1 là-bas."
           ]
         },
         {
@@ -739,7 +739,7 @@
         {
           "fais": "Prépare : `make ansible-install`, puis mets le noyau `vmlinux` et l'image `rootfs.ext4` dans `dist/`, à la racine du clone (git ignore ce dossier).",
           "points": [
-            "Images : télécharge-les avec un simple `curl -fo dist/<nom>` en lecture, depuis les adresses `FIRECRACKER_KERNEL_URL` et `FIRECRACKER_ROOTFS_URL` de ton `.env` (le stockage des images, pas une machine en ligne).",
+            "Images : télécharge-les avec `curl --create-dirs -fo dist/<nom>` (en lecture seule), depuis `FIRECRACKER_KERNEL_URL` et `FIRECRACKER_ROOTFS_URL`, à mettre dans `.env` (`ansible/group_vars/workers.yml:22-23`). Le propriétaire du stockage te les donne ; sans elles, tu n'as aucun moyen d'obtenir `vmlinux`.",
             "Rootfs : `make rootfs ROOTFS_BASE=<rootfs de base>` (`Makefile:122-128`) le refait et l'écrit au même endroit, `dist/rootfs.ext4`.",
             "`make ansible-build` écrit aussi dans `dist/` : le rôle copie de là `worker` et `fire2-shim` (`ansible/roles/fire2_worker/tasks/binary.yml`)."
           ]
@@ -750,9 +750,9 @@
             "Playbook et inventaire : `ansible/essai.yml` (`hosts: workers`, `become: true`, `roles: [fire2_worker]`) et `ansible/inventaire-essai.ini` (`[workers]` puis `localhost ansible_connection=local`). Ajoute les deux chemins à `.git/info/exclude` : git ne les suit pas.",
             "Commande : `make ansible-build`, puis `.venv/bin/ansible-playbook ansible/essai.yml -i ansible/inventaire-essai.ini -e …` avec tous tes `-e`, et `\"$@\"` à la fin pour en ajouter à l'appel.",
             "Adresses : `-e orchestrator_grpc_addr=127.0.0.1:7001 -e orchestrator_ts_ip=127.0.0.1 -e worker_advertised_host=127.0.0.1`. `orchestrator_ts_ip` est exigée depuis 1.4 et sans effet avant. Sans les autres `-e`, ton worker s'enregistrerait auprès de l'orchestrateur en ligne.",
-            "Fichiers : le script se place dans ton clone (`cd`), puis pose `NOYAU=${NOYAU:-dist/vmlinux}` et `ROOTFS=${ROOTFS:-dist/rootfs.ext4}`. Quand l'un diffère (`cmp -s`) de `vmlinux` ou `rootfs.ext4` dans `/opt/fire2/firecracker/images`, il l'y pose : `sudo cp --sparse=always` sous un nom temporaire, puis `sudo mv`.",
+            "Fichiers : `cd` dans ton clone, `sudo mkdir -p /opt/fire2/firecracker/images` (au premier déploiement, le rôle ne le crée que plus tard), puis `NOYAU=${NOYAU:-dist/vmlinux}` et `ROOTFS=${ROOTFS:-dist/rootfs.ext4}`. Si `cmp -s` les trouve différents de ceux du dossier, `sudo cp --sparse=always` sous un nom temporaire, puis `sudo mv`.",
             "Variables : `-e firecracker_kernel_url=http://127.0.0.1:9/vmlinux -e firecracker_rootfs_url=http://127.0.0.1:9/rootfs.ext4`, et leurs sommes `-e firecracker_kernel_sha256=$(sha256sum \"$NOYAU\" | cut -d' ' -f1)`, de même `firecracker_rootfs_sha256` avec `$ROOTFS`.",
-            "Adresses mortes exprès : `get_url` ne télécharge rien quand le fichier posé a la bonne somme (essayé avec ansible-core 2.21). Une adresse vide, elle, ferait sauter l'import dans le pool (`tasks/thinpool.yml:70`).",
+            "Adresses mortes exprès : `get_url` ne télécharge rien quand le fichier posé a la bonne somme (essayé avec ansible-core 2.21 ; le dépôt installe 2.19, non vérifié sur cette version, mais `defaults/main.yml:48-52` annonce le même comportement). Une adresse vide, elle, ferait sauter l'import dans le pool (`tasks/thinpool.yml:70`).",
             "Règle pour toute la suite : une image ou un noyau neuf se met dans `dist/`, puis tu lances `~/fire2-essai.sh`. Il le pose, le rôle l'importe dans le pool et redéploie le worker."
           ]
         },

@@ -491,7 +491,7 @@
           "fais": "Mets à jour `~/fire2-essai.sh` (1.8) pour qu'il pose les deux images et écrive leur liste.",
           "points": [
             "Fichiers : à la place de `ROOTFS`, il pose `dist/rootfs.ext4` en `minimal.ext4` et `dist/images/dev.ext4` en `dev.ext4`, par la même copie que le noyau.",
-            "`images-essai.json` : il l'écrit à chaque lancement, avec `sha256sum`. C'est la liste `firecracker_images` : `name`, `url` (toujours une adresse morte) et `sha256` de chaque image.",
+            "`images-essai.json` : il l'écrit à chaque lancement, avec `sha256sum`. C'est un objet `{\"firecracker_images\": [ {name, url, sha256}, ... ]}` (Ansible refuse une liste nue), écrit à la racine du clone avec une `url` toujours morte ; ajoute-le à `.git/info/exclude`.",
             "Variables : `-e @images-essai.json` remplace `-e firecracker_rootfs_url` et `-e firecracker_rootfs_sha256`. Garde les deux `-e firecracker_kernel_*`.",
             "La règle de 1.8 tient toujours : une image reconstruite, dans la suite, se pose en relançant ce script."
           ]
@@ -531,7 +531,7 @@
       "preuve": {
         "commandes": "f2h 'd=/var/lib/fire2/thinpool; for n in minimal dev; do /usr/local/sbin/fire2-thinpool-import-base $n /opt/fire2/firecracker/images/$n.ext4; done; n=$(ls $d | grep -c \"^base-.*\\.env$\"); u=$(cat $d/base-*.env | grep -h BASE_THIN_ID | sort -u | wc -l); echo \"images_dans_le_pool=$n\"; [ \"$n\" = \"$u\" ] && echo \"ids_distincts=oui\"'",
         "avant": "`~/fire2-essai.sh` a posé `minimal.ext4` et `dev.ext4` dans `/opt/fire2/firecracker/images/` et installé le script d'import à jour dans `/usr/local/sbin`.",
-        "attendu": "Chaque import répond `imported`, ou `unchanged` si `dev` est déjà l'image de 9.4. Le pool garde ensuite deux fichiers `base-*.env` avec deux IDs de base différents.",
+        "attendu": "Les deux imports répondent `unchanged` : le rôle les a déjà faits au pas précédent, et la preuve vérifie qu'un second import ne change rien. Le pool garde ensuite deux fichiers `base-*.env` avec deux IDs de base différents.",
         "controles": [
           {
             "libelle": "Les deux imports répondent",
@@ -569,8 +569,8 @@
         "Un volume dm-thin est identifié par un ID de 24 bits dans le pool ; une base et ses snapshots partagent des blocs tant que personne n'écrit.",
         "Que se passe-t-il si l'ancien `base.env` reste à côté de `base-dev.env`, et si deux imports tournent en même temps ?"
       ],
-      "exemple_sortie": "imported\nunchanged\nimages_dans_le_pool=2\nids_distincts=oui",
-      "exemple_rate": "imported\nunchanged\nimages_dans_le_pool=1"
+      "exemple_sortie": "unchanged\nunchanged\nimages_dans_le_pool=2\nids_distincts=oui",
+      "exemple_rate": "unchanged\nunchanged\nimages_dans_le_pool=1"
     },
     {
       "id": "9.7",
@@ -1324,7 +1324,7 @@
             "1472 Mio = 1024 plus 64 de marge plus 384 de réserve.",
             "Budget : celui de la machine (`MemTotal` et nombre de cœurs), ou `-e worker_cpu_budget=2 -e worker_mem_budget=1472` dans `~/fire2-essai.sh` (Ansible réécrit `worker.env` à chaque déploiement).",
             "`WORKER_MAX_SANDBOXES` : il plafonne le nombre de sandboxes et n'est pas dans le modèle `worker.env.j2` ; ne l'ajoute pas.",
-            "Redéploie le worker par `~/fire2-essai.sh` (1.8) et relance l'API d'essai : ils doivent porter le code de 9.10 à 9.13, sinon la création de 2 vCPU et 1 Gio rend un 400.",
+            "Redéploie le worker par `~/fire2-essai.sh` (1.8) et relance l'API d'essai : ils doivent porter le code de 9.10 et 9.11 (et de 9.12 et 9.13 si tu les as faites), sinon la création de 2 vCPU et 1 Gio rend un 400.",
             "Fais `export F2_DELAI=230` pour que `f2 run` attende une commande longue (plafond d'exec de 4 minutes, `client.go:82`)."
           ]
         },

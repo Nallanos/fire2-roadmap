@@ -1062,7 +1062,7 @@
             "Gestion : `lister_et_prolonger`, `kill_inconnu` (rend `false`) et `mauvaise_cle` (`AuthenticationError`)."
           ]
         },
-        "Fais sortir le script en erreur dès qu'une ligne `pas ok` est imprimée. Sans `FIRE2_E2B_EXPECT_USER`, le cas `run_utilisateur_dossier` attend `user`.",
+        "Joue les douze cas jusqu'au bout, sans t'arrêter au premier `pas ok`, puis sors en erreur à la fin s'il y a eu au moins une ligne `pas ok`. Sans `FIRE2_E2B_EXPECT_USER`, le cas `run_utilisateur_dossier` attend `user`.",
         "Lance la preuve contre la machine d'essai de 21.9 : douze `ok` et aucune sandbox restante. La tâche 21.12 rejouera les mêmes cas sans VM."
       ],
       "ou": [
@@ -1236,7 +1236,7 @@
           "fais": "Dans `.github/workflows/ci.yml` (étape 1), ajoute un job `e2b-sdk` qui lance `TestSDKConformance`.",
           "points": [
             "Préparation : `actions/setup-go`, `actions/setup-node` avec `node-version: 22.19` au moins (le SDK l'exige), un cache de `~/.cache/fire2/envd` indexé sur `hashFiles('rootfs/envd.lock')`, puis `npm ci --prefix test/e2bsdk`.",
-            "Test : `E=$(rootfs/fetch-envd.sh \"$HOME/.cache/fire2/envd\")`, puis `FIRE2_ENVD_BIN=\"$E\" go test -tags e2bsdk -count=1 -v ./test/e2bsdk/`. Le job échoue si la sortie de `go test` contient `--- SKIP`.",
+            "Test : `E=$(bash rootfs/fetch-envd.sh \"$HOME/.cache/fire2/envd\")`, puis `FIRE2_ENVD_BIN=\"$E\" go test -tags e2bsdk -count=1 -v ./test/e2bsdk/`. Le job échoue si la sortie de `go test` contient `--- SKIP`.",
             "Les runners GitHub ont `sudo` sans mot de passe.",
             "Ne rends pas le job obligatoire avant dix passages verts de suite."
           ]

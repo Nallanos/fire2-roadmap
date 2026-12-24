@@ -776,7 +776,14 @@
       "`restart` : il relance `fire2-worker` et n'imprime `redemarrage_worker=ok` que si le PID principal a changé, que l'unité est active et que la socket de contrôle existe (`.fire2-control.sock` dans le dossier des sandboxes, 13.4). Attente de 20 s au plus."
      ]
     },
-    "`observe ID` imprime, dans cet ordre : `procs_cgroup=N` (processus du cgroup de la VM), `pid_firecracker=N`, `volume=oui|non` (volume `fire2-sb-<id>` du pool), `gros_fichiers=N` (fichiers de plus de 1 Mio dans le dossier de la sandbox), `memoire_octets=N`, `memoire_mode=NNN` et `memoire_proprietaire=oui|non` (le propriétaire est l'`uid` de `jail.json`) pour le plus gros de ces fichiers, puis `meme_systeme_de_fichiers=oui|non` (`stat -c %d` de la racine des jails et du dossier des sandboxes).",
+    {
+     "fais": "`observe ID` imprime, dans cet ordre : `procs_cgroup=N`, `pid_firecracker=N`, `volume=oui|non`, `gros_fichiers=N`, `memoire_octets=N`, `memoire_mode=NNN`, `memoire_proprietaire=oui|non`, `meme_systeme_de_fichiers=oui|non`.",
+     "points": [
+      "Sens : `procs_cgroup` = processus du cgroup de la VM ; `volume` = volume `fire2-sb-<id>` du pool ; `gros_fichiers` = fichiers de plus de 1 Mio dans le dossier de la sandbox.",
+      "Le plus gros de ces fichiers donne `memoire_*` ; le propriétaire attendu est l'`uid` de `jail.json`. `meme_systeme_de_fichiers` compare `stat -c %d` de la racine des jails et du dossier des sandboxes.",
+      "Sandbox supprimée (dossier, volume ou cgroup absents, `Cleanup` retire le dossier) : `observe` répond quand même `procs_cgroup=0`, `volume=non`, `gros_fichiers=0`, sans s'arrêter sur l'erreur (pas de `set -e`, pas de lecture de `jail.json` sans test)."
+     ]
+    },
     {
      "fais": "Avant de coder, écris dans `docs/ARCHITECTURE.md` trois réponses, en reprenant le cas de crash laissé ouvert à la tâche 13.3.",
      "points": [

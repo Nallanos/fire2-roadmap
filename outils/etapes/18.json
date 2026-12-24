@@ -21,7 +21,7 @@
             "`TestParseHost`, hôtes : un hôte valide avec et sans `:8081` collé au nom, puis avec des majuscules.",
             "`TestParseHost`, ports : le port 0, le port 65536 et un port qui n'est pas un nombre.",
             "`TestParseHost`, identifiants : un id de 36 caractères avec tirets, un id de 31 caractères.",
-            "`TestParseHost`, domaines : le domaine seul (`preview.test`) avec et sans port, un sous-domaine mal formé (`api.preview.test`), un autre domaine, `x.preview.test.evil.example` et `evilpreview.test`. Le domaine doit finir l'hôte, point compris.",
+            "`TestParseHost`, domaines : le domaine seul (`preview.test`) avec et sans port, un sous-domaine mal formé (`api.preview.test`), un autre domaine, `x.preview.test.evil.example` et `evilpreview.test`. Le domaine doit finir l'hôte, point compris. Erreurs attendues : `ErrNotPreviewHost` hors du domaine, une autre pour le sous-domaine mal formé.",
             "`TestHostRoundTrip` : fabriquer l'hôte d'un UUID et d'un port, le relire, retrouver les mêmes valeurs.",
             "`TestPreviewToken` : un jeton valide, celui d'un autre id, celui d'un autre port, un jeton expiré, un caractère changé, un jeton vide ou tronqué, un autre secret."
           ]
@@ -32,7 +32,8 @@
             "`HostLabel` rend `<port>-<32 hexadécimaux>`, c'est-à-dire l'UUID sans tirets. `ParseHost` rend l'UUID avec tirets.",
             "Un port valide va de 1 à 65535.",
             "Seul `<port>-<32 hexadécimaux>.<domaine>` est un hôte d'aperçu.",
-            "Le domaine seul, avec ou sans port, rend l'erreur `ErrNotPreviewHost`. L'hôte ordinaire de l'API (`localhost:8081` quand le domaine est `localhost`) n'est jamais pris pour un aperçu."
+            "Hôte hors du domaine (autre domaine, `evilpreview.test`) ou domaine seul, avec ou sans port : `ErrNotPreviewHost`. L'hôte ordinaire de l'API (`localhost:8081` quand le domaine est `localhost`) n'est jamais pris pour un aperçu.",
+            "Hôte sous le domaine mais mal formé (`api.preview.test`, port 0, id de 31 caractères) : une autre erreur, que 18.6 distingue de `ErrNotPreviewHost` pour choisir `next` ou `401`."
           ]
         },
         "Écris `token.go` : `Mint(secret []byte, sandboxID string, port int32, exp time.Time) string` et `Verify(secret []byte, sandboxID string, port int32, token string, now time.Time) bool`. Forme proposée : `<exp en secondes>.<hex de HMAC-SHA256(secret, id + \".\" + port + \".\" + exp)>`. Compare avec `hmac.Equal`, jamais avec `==`.",
@@ -375,7 +376,15 @@
             "`make proto` télécharge `protoc` 21.12 : le premier passage demande du réseau, ainsi que `curl` et `unzip` installés."
           ]
         },
-        "`WorkerGRPCServer.TunnelPort` (`grpc_client.go`) : vérifie l'id avec `checkSandboxID`, appelle `s.service.DialPort` (18.3), copie dans les deux sens par blocs de 32 Kio, ferme tout quand le contexte finit. Les erreurs suivent `execError` (`grpc_client.go:155`) : inconnue `NotFound`, pas en marche `FailedPrecondition`, agent injoignable `Unavailable` avec un message fixe (l'original nomme des chemins de l'hôte). Le refus `FailedPrecondition` de 18.3 pour un agent sans `port.tunnel` passe tel quel.",
+        {
+          "fais": "Écris `WorkerGRPCServer.TunnelPort` (`grpc_client.go`) : vérifie l'id avec `checkSandboxID`, appelle `s.service.DialPort` (18.3), copie dans les deux sens par blocs de 32 Kio, ferme tout quand le contexte finit.",
+          "points": [
+            "Erreurs : elles suivent `execError` (`grpc_client.go:155`) : inconnue `NotFound`, pas en marche `FailedPrecondition`, agent injoignable `Unavailable` avec un message fixe (l'original nomme des chemins de l'hôte).",
+            "Agent sans `port.tunnel` : le refus `FailedPrecondition` de 18.3 passe tel quel.",
+            "Port fermé : `ErrPortClosed` de 18.3 n'est pas une erreur gRPC. Réponds par le premier message `port fermé`, puis termine le flux ; sur succès, envoie `ouvert` avant les octets.",
+            "Test : ajoute le cas port fermé à `TestTunnelPortRPC`."
+          ]
+        },
         "Vérifie que `TunnelPort` passe par l'intercepteur de flux de jeton : `WorkerServerOptions` de 3.6 en porte un et 3.11 l'installe sur le worker et sur les serveurs des bancs de test (`grpc_client.go:216`, `test/divergence/simworker.go:127`). S'il manque à l'un de ces endroits, ajoute-le (`grpc.ChainStreamInterceptor`).",
         "Lance les tests, puis `go build ./...`, `go vet ./...` et `go vet -tags integration ./test/divergence/` : le code généré doit compiler avec le reste, banc de divergence compris."
       ],
@@ -470,7 +479,7 @@
             "`PREVIEW_URL_SCHEME` : `https` par défaut.",
             "`PREVIEW_SECRET` : 32 octets au moins. L'API refuse de démarrer si le domaine est posé sans secret valable.",
             "`PREVIEW_TOKEN_TTL` : 3600 s par défaut.",
-            "API d'essai : avant de la lancer, mets dans le `.env` de l'orchestrateur d'essai (`make sandbox-start` l'exporte) `PREVIEW_DOMAIN=localhost`, `PREVIEW_URL_SCHEME=http` et `PREVIEW_SECRET=<32 caractères ou plus>`, puis redémarre l'API. L'API d'essai parle en http simple : avec `https`, l'adresse annoncée ne s'ouvre pas.",
+            "API d'essai : avant de la lancer, mets dans le `.env` de l'orchestrateur d'essai (`~/fire2-api-essai.sh` de 1.7 le lit) `PREVIEW_DOMAIN=localhost`, `PREVIEW_URL_SCHEME=http` et `PREVIEW_SECRET=<32 caractères ou plus>`, puis relance l'API par `bash ~/fire2-api-essai.sh`. L'API d'essai parle en http simple : avec `https`, l'adresse annoncée ne s'ouvre pas.",
             "Sans le domaine, `/preview` répond `404`. Avec `localhost`, Chrome et Firefox envoient `*.localhost` vers 127.0.0.1 (non vérifié ici) : l'adresse est `http://3000-<id>.localhost:<port de l'API>/`, avec le port à ajouter à la main.",
             "Vrai domaine : il faut un DNS joker `*.<domaine>` et un certificat joker devant l'API (DuckDNS n'en donne pas de simple). C'est hors de cette étape."
           ]
@@ -618,7 +627,8 @@
           "points": [
             "Aperçu reconnu : si `ParseHost` reconnaît `<port>-<32 hexadécimaux>.<domaine>`, la requête est traitée ici et ne retombe jamais dans `/api`.",
             "Hors aperçu : si l'hôte n'est pas sous le domaine, ou est le domaine lui-même, la requête passe à `next`. L'API d'essai se joint par `localhost:8081` quand `PREVIEW_DOMAIN=localhost`.",
-            "Sous-domaine mal formé : il reçoit le même `401` que les autres refus.",
+            "Sous-domaine mal formé : `ParseHost` rend une autre erreur que `ErrNotPreviewHost`, et la requête reçoit le même `401` que les autres refus.",
+            "Erreurs du `Dialer` : `preview.ErrPortClosed` (`502`, corps `nothing listens on port N in the sandbox`) ; tu la définis dans `preview`.",
             "Relais : un `httputil.ReverseProxy` dont le `Transport` appelle le `Dialer` dans `DialContext`.",
             "Réglages : `DisableKeepAlives`, car un tunnel inactif garderait une des 1023 places vsock de la VM ; `FlushInterval: -1`, pour ne pas retarder les flux."
           ]
@@ -714,7 +724,14 @@
       "pourquoi": "Les connexions d'aperçu et l'`exec` partagent les 1023 connexions vsock d'une VM (`vsock.md:71-76`) : sans plafond, une page qui boucle sur des requêtes empêche l'`exec` d'ouvrir la sienne.",
       "pas": [
         "Écris d'abord deux tests. `TestTunnelLimit` dans `worker` : le plafond est un champ du serveur (64 posé par le constructeur) que le test abaisse à 2 ; le troisième appel reçoit `ResourceExhausted` et fermer un tunnel libère sa place. `TestProxyTooManyTunnels` dans `preview` : un `Dialer` qui rend `preview.ErrTooManyTunnels` donne un `429` avec `Retry-After: 1`. Lance-les : ils ne compilent pas encore (`preview.ErrTooManyTunnels` n'existe pas).",
-        "Plafond fixe dans `TunnelPort` du worker : constante `maxTunnelsPerSandbox = 64`, sans variable d'environnement (18.10 la rend réglable). Compteur par sandbox, place rendue sur toute sortie (`defer`), `ResourceExhausted` au-delà. Le plafond vit dans le worker, car c'est lui qui tient les vsock de la VM. Le `Dialer` réel, écrit en 18.8, traduira ce code en `preview.ErrTooManyTunnels` ; le proxy de 18.6 rend cette erreur en `429`.",
+        {
+          "fais": "Dans `TunnelPort` du worker, pose le plafond : constante `maxTunnelsPerSandbox = 64`, sans variable d'environnement (18.10 la rend réglable).",
+          "points": [
+            "Compteur : un par sandbox, place rendue sur toute sortie (`defer`), `ResourceExhausted` au-delà. Le plafond vit dans le worker, car c'est lui qui tient les vsock de la VM.",
+            "Proxy : dans `preview`, crée `ErrTooManyTunnels` et fais que `NewHandler` (18.6) rende `429` avec `Retry-After: 1` quand le `Dialer` la rend.",
+            "`Dialer` réel : écrit en 18.8, il traduira `ResourceExhausted` en `preview.ErrTooManyTunnels`."
+          ]
+        },
         "Lance les tests, puis `go build ./...`."
       ],
       "ou": [

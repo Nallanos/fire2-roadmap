@@ -817,14 +817,14 @@
     {
      "fais": "Traduis les codes du worker en statuts HTTP et ajoute au faux worker une fonction par appel.",
      "points": [
-      "Codes : inconnu `404` ; id déjà vivant `409` ; capacité absente `409` avec le message d'action ; trop de processus `429`.",
+      "Codes : inconnu `404` ; id déjà vivant `409` ; `FailedPrecondition` (capacité absente, puis processus fini ou adopté en 8.9) `409` avec le message du worker ; trop de processus `429`. Une sandbox arrêtée ne passe jamais par là : le contrôle commun la refuse en `400` avant l'appel.",
       "Autre utilisateur : la sandbox d'un autre utilisateur donne `404`, comme `exec` ; écris `TestProcessRoutesRefuseAnotherUsersSandbox`.",
       "Faux worker : dans `internal/testutil/fakeworker.go`, une fonction par appel (`StartProcessFunc`, etc., sur le modèle d'`ExecFunc`, `Unimplemented` si nil). Les deux tests de la tâche s'en servent.",
       "Query string : rien de secret dedans, le journal de chi l'écrit en entier."
      ]
     },
     {
-     "fais": "Reconstruis l'image avec `make rootfs ROOTFS_BASE=dist/base-tools.ext4` (4.7), lance `~/fire2-essai.sh` (1.8), relance l'API d'essai et crée une nouvelle sandbox.",
+     "fais": "Reconstruis l'image avec `make rootfs ROOTFS_BASE=dist/base-tools.ext4` (4.7), lance `~/fire2-essai.sh` (1.8), relance l'API d'essai avec `bash ~/fire2-api-essai.sh` (1.7) et crée une nouvelle sandbox.",
      "points": [
       "Pool : refaire le fichier ne change pas les VM. Elles démarrent sur le volume de base du pool dm-thin, que l'import du script remplace.",
       "Nouvelle sandbox : crée-en une, car celles déjà créées gardent l'ancien agent.",
@@ -953,7 +953,7 @@
      "fais": "Fais suivre `WriteProcessStdin` dans toute la pile, comme en 8.7, d'une traite.",
      "points": [
       "Proto : `WriteProcessStdin` dans `proto/worker/v1/worker.proto`, puis `make proto`.",
-      "Couches : `runtime.Client` (refus par `GetInfo` si la capacité `process.stdin` manque), `vm`, `Manager`, `WorkerService`, l'interface `SandboxManager`, `grpc_client.go` (avec `checkSandboxID`) et `FakeVMs`.",
+      "Couches : `runtime.Client` (refus par `GetInfo` si la capacité `process.stdin` manque), `vm`, `Manager`, `WorkerService`, l'interface `SandboxManager`, `grpc_client.go` (avec `checkSandboxID`), `Client` de `internal/packages/orchestrator/grpc_client.go` et `FakeVMs`.",
       "Champ `open_stdin` : il entre aussi dans `StartProcessRequest` du proto du worker et dans la signature de `runtime.Client.StartProcess` (8.7 a copié les champs avant que 8.6 le crée), comme 8.12 le fait pour `user`.",
       "Ordre : fais l'interface et `FakeVMs` d'une traite ; entre les deux, le banc de divergence ne compile plus."
      ]
@@ -1055,7 +1055,7 @@
      ]
     },
     "Agent : ajoute `FollowLog` (flux du serveur vers le client, mêmes champs que `ReadLog`) au proto, puis implémente-le en boucle sur la même lecture que `ReadLog`, jusqu'à la fin du processus (curseur au bout du fichier) ou jusqu'à l'annulation de `stream.Context()`. Ajoute `process.follow` à `GetInfo`.",
-    "Worker : ajoute `FollowProcessLog` (flux du serveur) dans `proto/worker/v1/worker.proto`, puis `make proto`. Relaie les messages sans les modifier. Ajoute l'appel à `runtime.Client` (connexion neuve, durée donnée par le contexte de l'appelant, pas par `execTimeout`), à `vm`, `Manager`, `WorkerService` (`sandbox.go`), à l'interface `SandboxManager`, à `grpc_client.go` (avec `checkSandboxID`) et à `FakeVMs`.",
+    "Worker : ajoute `FollowProcessLog` (flux du serveur) dans `proto/worker/v1/worker.proto`, puis `make proto`. Relaie les messages sans les modifier. Ajoute l'appel à `runtime.Client` (connexion neuve, durée donnée par le contexte de l'appelant, pas par `execTimeout`), à `vm`, `Manager`, `WorkerService` (`sandbox.go`), à l'interface `SandboxManager`, à `grpc_client.go` (avec `checkSandboxID`), puis à `Client` de `internal/packages/orchestrator/grpc_client.go` (flux, sans `timedCall`) et à `FakeVMs`.",
     "Ajoute `grpc.ChainStreamInterceptor` à côté de `ChainUnaryInterceptor(TimingInterceptor)` (`grpc_client.go:216`), avec le même chronométrage que `timing.go`. Les options d'authentification que l'étape 3 passe à `ServeGRPC` (`controlauth.WorkerServerOptions`, écrites en 3.6, passées à `ServeGRPC` en 3.11) contiennent déjà un intercepteur de flux, posé avec `grpc.ChainStreamInterceptor` : chaîne le tien après lui, jamais avec `grpc.StreamInterceptor`, qui paniquerait à la seconde pose.",
     "Écris `TestFollowProcessLogRelaysTheAgentStream` (runtime, avec `newFakeExecSocket` : les curseurs et l'état arrivent tels que l'agent les rend), `TestStreamTimingInterceptorRecordsTheCall` (worker, modèle : `timing_test.go`) et `TestFollowProcessLogRefusesACallWithoutAToken` (worker : vrai serveur gRPC avec `controlauth.WorkerServerOptions`, un client sans jeton reçoit `Unauthenticated`). Vérifie que `go vet -tags integration ./test/divergence/` compile."
    ],
@@ -1402,9 +1402,9 @@
     {
      "fais": "Dans `cmd/mcp/tools.go`, ajoute `start_process`, `read_process_output` et `kill_process`, avec des lectures bornées à 30 000 caractères.",
      "points": [
-      "`start_process` : entrées `id` de la sandbox, `command`, `env`, `cwd` (défaut `/home/user`) et `timeout_s`, comme `exec_command` plus `timeout_s` ; il crée le processus, fait une seule lecture longue de 20 s par défaut et rend `id`, `output`, `next` et `state`.",
-      "`read_process_output` : avec `cursor` et `wait_ms` (au plus 25 s), il rend `next` et l'état.",
-      "`kill_process` : il tue le processus.",
+      "`start_process` : entrées `id` (la sandbox), `command`, `env`, `cwd` (défaut `/home/user`) et `timeout_s`, comme `exec_command` plus `timeout_s` ; il crée le processus, fait une seule lecture longue de 20 s par défaut et rend `process_id`, `output`, `next` et `state`.",
+      "`read_process_output` : entrées `id` (la sandbox), `process_id`, `cursor` et `wait_ms` (au plus 25 s) ; il rend `next` et l'état.",
+      "`kill_process` : entrées `id` et `process_id` ; il tue le processus.",
       "Sortie : chaque lecture passe `max_bytes=30000`, donc la sortie rendue ne dépasse pas 30 000 caractères. `next` dit où reprendre, et la description dit que le reste se lit à l'appel suivant.",
       "Plafond de 55 s : il vient de la recherche (Codex coupe un appel d'outil à 60 s d'après sa doc, non essayé avec un vrai client).",
       "Description de `start_process` : « Défauts : 3600 s d'échéance et 16 Mio de journal ; au-delà, le processus est tué (TERM puis KILL). Passe `timeout_s` pour un serveur de dev qui doit vivre plus longtemps ».",

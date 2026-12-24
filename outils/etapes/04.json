@@ -660,9 +660,9 @@
           ]
         },
         {
-          "fais": "Installe ce noyau sur l'hôte d'essai : pose le 6.18 en `dist/vmlinux`, lance `~/fire2-essai.sh` (1.8), puis copie sa `.config` en `/opt/fire2/firecracker/images/vmlinux.config`.",
+          "fais": "Installe ce noyau sur l'hôte d'essai : pose le 6.18 en `dist/vmlinux`, rejoue le déploiement d'essai de la tâche 4.3 (`FIRE2_CONTROL_SEED` exporté, puis `~/fire2-essai.sh`), puis copie sa `.config` en `/opt/fire2/firecracker/images/vmlinux.config`.",
           "points": [
-            "Ancien noyau : garde-le d'abord sous `dist/vmlinux.avant` (la tâche 4.8 en a besoin). Il est encore dans le dossier d'images de l'hôte tant que tu n'as pas lancé le script.",
+            "Ancien noyau : avant de poser le 6.18 en `dist/vmlinux`, copie le `vmlinux` de `/opt/fire2/firecracker/images/` en `dist/vmlinux.avant` (la tâche 4.8 en a besoin). Il y reste tant que tu n'as pas lancé le script.",
             "Sandboxes existantes : elles gardent l'ancien noyau, crée-en une neuve.",
             "Contrôle : passe le script sur `vmlinux.config`."
           ]
@@ -808,7 +808,7 @@
         },
         "Ajoute la cible `make rootfs-tools ROOTFS_BASE=<base>` qui rend `dist/base-tools.ext4` (`dist/` n'est pas suivi par git : garde ce fichier, 6.8 s'en sert ; s'il disparaît, refais-le par la même cible). Le reste de la chaîne ne change pas : `make rootfs ROOTFS_BASE=dist/base-tools.ext4` ajoute l'agent et retire les clés SSH d'hôte.",
         {
-          "fais": "Garde l'image en place, reconstruis `dist/rootfs.ext4` par les deux cibles du pas 5, puis lance `~/fire2-essai.sh` (1.8), qui la pose et l'importe dans le pool.",
+          "fais": "Garde l'image en place, reconstruis `dist/rootfs.ext4` par les deux cibles du pas 5, puis rejoue le déploiement d'essai de la tâche 4.3 (`FIRE2_CONTROL_SEED` exporté, puis `~/fire2-essai.sh`), qui la pose et l'importe dans le pool.",
           "points": [
             "Image en place : copie d'abord le `rootfs.ext4` de l'hôte (`/opt/fire2/firecracker/images/`) en `dist/rootfs.ext4.avant`, par `cp --sparse=always` : la tâche 4.8 en a besoin.",
             "Contrôle : `f2h /usr/local/sbin/fire2-thinpool-import-base` répond `unchanged` après le script.",
@@ -912,7 +912,7 @@
           "points": [
             "Si `machine` est l'hôte d'essai en 1.16.1, c'est ta ligne d'avant : copie le fichier sous `docs/mesures/avant-1.16.1.json` avant de relancer le banc, car le nom du jour pourrait l'écraser.",
             "Si `machine` est autre : refais la ligne d'avant, avec Firecracker 1.16.1, l'ancien noyau et l'ancienne image. `NOYAU=dist/vmlinux.avant ROOTFS=dist/rootfs.ext4.avant ~/fire2-essai.sh -e …` y suffit (1.8).",
-            "Les `-e` de ce second cas : `firecracker_version`, `firecracker_checksum_x86_64`, `firecracker_binary_sha256` et `firecracker_jailer_sha256` de la 1.16.1, notés en 4.3. Mesure avec `-machine`, puis relance `~/fire2-essai.sh` sans rien : la pile revient à jour."
+            "Les `-e` de ce second cas : `firecracker_version`, `firecracker_checksum_x86_64`, `firecracker_binary_sha256` et `firecracker_jailer_sha256` de la 1.16.1, notés en 4.3. Sur un hôte sans `xsave`, ne passe pas `firecracker_jailer_sha256` : garde celui de ton script, déjà dans `~/fire2-essai.sh`. Mesure avec `-machine`, puis relance `~/fire2-essai.sh` sans rien : la pile revient à jour."
           ]
         },
         "Écris ton pari sur la variation du p50 de `create_ms` avant de lancer.",

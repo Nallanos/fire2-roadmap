@@ -1121,7 +1121,15 @@
       "Ce second test passe dès que la table du coffre est écrite, car la garde est le préfixe `FIRE2_SECRET_`. Il sert à la verrouiller contre un changement futur, pas à guider du code."
      ]
     },
-    "Ajoute un champ `map<string,string> secrets` à `ExecInSandboxRequest` (`worker.proto`), avec un numéro neuf (le 5 au commit épinglé ; l'étape 8 en a peut-être pris). `make proto`. Dans `runtime`, refuse une demande qui porte `secrets` si l'agent n'annonce pas `exec.secrets` (`FailedPrecondition`, même texte qu'en 10.3). Fais suivre le champ : corps HTTP, `ExecInSandboxRequest`, `sandboxmgr.Command`, `runtime.ExecRequest`, `ExecStart` (10.11).",
+    {
+   "fais": "Ajoute un champ `map<string,string> secrets` à `ExecInSandboxRequest` (`worker.proto`), puis `make proto`.",
+   "points": [
+    "Numéro : un neuf (le 5 au commit épinglé ; l'étape 8 en a peut-être pris).",
+    "Refus : dans `runtime`, une demande qui porte `secrets` échoue si l'agent n'annonce pas `exec.secrets` (`FailedPrecondition`, même texte qu'en 10.3).",
+    "Message : fais passer ce `FailedPrecondition` par le texte du worker, comme `filesHTTPError` (10.4). `execHTTPError` répondrait « sandbox not running ».",
+    "Suite du champ : corps HTTP, `ExecInSandboxRequest`, `sandboxmgr.Command`, `runtime.ExecRequest`, `ExecStart` (10.11)."
+   ]
+  },
     {
      "fais": "Écris le coffre : au démarrage, l'orchestrateur lit ses variables `FIRE2_SECRET_<NOM>` dans une table en mémoire.",
      "points": [
@@ -1172,7 +1180,7 @@
    ],
    "apres": "Une commande reçoit un secret qu'elle ne peut pas renvoyer en clair, le client n'en voit que le nom, un secret réservé à l'hôte est introuvable pour un exec, et la commande d'après n'en trouve pas trace.",
    "preuve": {
-    "avant": "Même préparation qu'en 10.4, avec le code de cette tâche. Relance l'orchestrateur d'essai avec FIRE2_SECRET_CANARY=F2CANARY_7c1e5a9b3d2f4081 dans son environnement (export avant make sandbox-start).",
+    "avant": "Même préparation qu'en 10.4, avec le code de cette tâche. Relance l'API d'essai en mettant la variable devant : `FIRE2_SECRET_CANARY=F2CANARY_7c1e5a9b3d2f4081 bash ~/fire2-api-essai.sh` (1.7). Pas de `make sandbox-start` : il démarre ses propres workers.",
     "commandes": "echo \"== tests Go\"\ngo test -count=1 -v -run '^(TestExecResolvesSecretNamesAndMasksValues|TestExecRefusesAHostOnlySecret)$' ./internal/packages/orchestrator/ 2>&1 | grep -E '^(--- |FAIL|panic)'\nID=$(f2 new)\necho \"== la commande qui demande le secret l'utilise, le client ne le voit pas\"\nR=$(f2 api POST \"/api/sandboxes/$ID/exec\" '{\"command\":[\"sh\",\"-c\",\"printenv CANARY; test ${#CANARY} -eq 25 && echo longueur_ok\"],\"secrets\":[\"CANARY\"]}' | sed '$d')\necho \"$R\" | jq -r '.stdout'\necho \"== la commande suivante, sans le demander, ne le voit pas\"\nf2 api POST \"/api/sandboxes/$ID/exec\" '{\"command\":[\"sh\",\"-c\",\"printenv CANARY; echo code=$?\"]}' | sed '$d' | jq -r '.stdout'\necho \"== nom inconnu, et environnement des processus\"\nf2 api POST \"/api/sandboxes/$ID/exec\" '{\"command\":[\"true\"],\"secrets\":[\"NOPE\"]}' | tail -n 1 | sed 's/^/inconnu /'\necho \"environ=$(f2 run $ID 'grep -l F2CANAR[Y] /proc/[0-9]*/environ 2>/dev/null | wc -l' | head -n 1)\"\nf2 clean",
     "attendu": "La sortie montre `***` à la place de la valeur, `longueur_ok` (la commande avait bien la valeur), `code=1` pour la commande sans secret, un 400 pour un nom inconnu, aucun processus qui garde la valeur, et les deux tests passent.",
     "controles": [
@@ -1376,7 +1384,7 @@
    "preuve": {
     "avant": [
      "Même préparation qu'en 10.4, avec le code de cette tâche. L'image `dev` de l'étape 9 fournit git dans la VM.",
-     "L'orchestrateur d'essai tourne sur cette machine, avec TMPDIR vide ou `/tmp`, lancé avec FIRE2_PUSH_TOKEN=F2CANARY_9f8e7d6c5b4a3921 et FIRE2_PUSH_REMOTES=file:///tmp/f2-depot.git dans son environnement.",
+     "L'orchestrateur d'essai tourne sur cette machine, avec TMPDIR vide ou `/tmp`, relancé par `FIRE2_PUSH_TOKEN=F2CANARY_9f8e7d6c5b4a3921 FIRE2_PUSH_REMOTES=file:///tmp/f2-depot.git bash ~/fire2-api-essai.sh` (1.7).",
      "Mets-y le faux jeton `F2CANARY_…` tel quel, jamais un jeton réel : seule la recette de 10.16 en prend un.",
      "Non vérifié par cette preuve : une poussée vers un dépôt `file://` n'appelle jamais `GIT_ASKPASS` (essayé à blanc). Seul `TestGitPushPassesTheTokenOnlyThroughAskpass` couvre le jeton ici ; la recette de 10.16 le fait passer par un vrai dépôt https."
     ],
@@ -1577,17 +1585,24 @@
     {
      "fais": "Écris les neuf étapes du test, chacune journalisée `etape=<nom> ok` seulement après avoir vérifié son résultat.",
      "points": [
-      "`clone` : crée la sandbox (image `dev`, `network` `internet`), puis `git clone --depth 1 --branch essai-v5.3.0`. `git rev-parse HEAD` vaut `cf6722bf…`.",
+      "`clone` : lit `F2_DEPOT_URL` (clone et `remote` du push), crée la sandbox (image `dev`, `network` `internet`), puis `git clone --depth 1 --branch essai-v5.3.0`. `git rev-parse HEAD` vaut `cf6722bf…`.",
       "`installation` : `npm install` sort avec 0. Puis `chown -R user:user <dépôt>` : un processus de fond (`user`, 8.12) ne peut pas écrire dans ce que `exec` (root) a créé. `ecriture_fond` : `start_process` lance `sh -c 'touch .cache-q10 && echo ok'` dans le dépôt, et la sortie lue vaut `ok`.",
       "`git_apres_fond` : un `start_process` fait `git init` dans un dossier neuf de `/home/user`. Puis `git -C <dossier> status` par `exec_command` réussit, grâce à `-c safe.directory=<dossier>` ou à `runuser -l user -c '…'`, et non `fatal: detected dubious ownership`.",
       "`tests_verts` : `npm test`, sortie qui finit par `passing`, avec `secrets` à `CANARY`. `serveur_appele` : `start_process` lance `node examples/hello-world/index.js`, `curl -fsS localhost:3000` rend `Hello World`, `kill_process`, puis le même `curl` échoue.",
-      "`commit` : `read_file` puis `write_file` de `Readme.md` avec une ligne de plus, `git -c safe.directory=<dépôt> switch -c <branche>`, puis `git -c safe.directory=<dépôt> -c user.name=agent -c user.email=agent@sandbox.invalid commit -am …`. Tout `git` de `exec_command` dans le dépôt porte `-c safe.directory=<dépôt>`. L'image `dev` n'a pas d'identité git globale.",
+      "`commit` : `read_file` puis `write_file` de `Readme.md` avec une ligne de plus, `git -c safe.directory=<dépôt> switch -c fire2/recette-<horodatage>` (préfixe de 10.14, nom neuf, sinon 409), puis `git -c safe.directory=<dépôt> -c user.name=agent -c user.email=agent@sandbox.invalid commit -am …`. Tout `git` du dépôt porte `-c safe.directory`. Pas d'identité git globale dans l'image `dev`.",
       "`push` : outil `git_push_branch` avec `base_branch` `essai-v5.3.0`, puis `git ls-remote` sur l'hôte doit lister la branche. Journal : `etape=push ok branche=<nom> pr=<adresse>`, où l'adresse est le `pr_url` de la réponse et finit par `/compare/<nom>?expand=1`.",
       "`balayage` : exec de `../../test/secrets/sweep.sh`, lu sur l'hôte (le test s'exécute dans `cmd/mcp`). Il doit finir par `balayage=propre` ; journal `etape=balayage ok propre`.",
       "Durée du balayage : mesure-la après `npm install`. Si elle dépasse 80 s, ajoute aux exclusions du script le `node_modules` du clone et le cache npm (`npm config get cache`, un `.npm` du dossier personnel), et note dans `docs/secrets.md` que ces dossiers ne sont plus balayés."
      ]
     },
-    "Termine par `delete_sandbox` dans un `t.Cleanup`, même si une étape a échoué, pour que `f2 inv apres` compte juste. La branche poussée reste sur le fork d'essai : supprime-la à la main de temps en temps, le jeton ne sert qu'à en créer. Ouvrir la pull request n'est pas dans cette recette : tu l'ouvres toi-même avec l'adresse rendue."
+    {
+   "fais": "Termine par `delete_sandbox` dans un `t.Cleanup`, même si une étape a échoué, pour que `f2 inv apres` compte juste.",
+   "points": [
+    "Attente : `delete_sandbox` est asynchrone et `f2 clean` ne connaît pas cette sandbox. Le `t.Cleanup` interroge `get_sandbox` chaque seconde, 60 s au plus, jusqu'à `stopped`, `failed` ou 404.",
+    "Branche : elle reste sur le fork d'essai ; supprime-la à la main de temps en temps, le jeton ne sert qu'à en créer.",
+    "Pull request : hors de cette recette ; tu l'ouvres toi-même avec l'adresse rendue."
+   ]
+  }
    ],
    "ou": [
     {
@@ -1620,7 +1635,7 @@
    "preuve": {
     "avant": [
      "Exporte F2_DEPOT_URL, l'URL https du fork d'essai sur GitHub (`https://github.com/…/f2-essai-express`), sans `.git` final : la commande refuse toute autre URL.",
-     "L'orchestrateur d'essai tourne avec FIRE2_PUSH_TOKEN (le jeton fine-grained du pas 1, jamais un jeton personnel), FIRE2_PUSH_REMOTES (la même URL) et FIRE2_SECRET_CANARY=F2CANARY_0123456789abcdef dans son environnement.",
+     "L'orchestrateur d'essai tourne avec FIRE2_PUSH_TOKEN (le jeton fine-grained du pas 1, jamais un jeton personnel), FIRE2_PUSH_REMOTES (la même URL) et FIRE2_SECRET_CANARY=F2CANARY_0123456789abcdef, mis devant `bash ~/fire2-api-essai.sh` (1.7).",
      "La VM atteint Internet (étape 7), son image est celle de l'étape 9 et son agent celui de cette étape."
     ],
     "commandes": "f2 inv avant > /dev/null\ncase \"$F2_DEPOT_URL\" in\n  https://github.com/*/f2-essai-*)\n    echo depot_essai=oui\n    FIRE2_API_URL=\"http://$API_HOST\" FIRE2_TOKEN=\"${FIRE2_TOKEN:-$(cat .sandbox/token-local)}\" F2_DEPOT_URL=\"$F2_DEPOT_URL\" \\\n      go test -tags recette -timeout 20m -count=1 -v -run '^TestRecetteDevAgent$' ./cmd/mcp/ 2>&1 | grep -E 'recette_test.go|^(--- |ok|FAIL|panic)'\n    echo \"== branche vue depuis l'hôte\"\n    git ls-remote --heads \"$F2_DEPOT_URL\" 'refs/heads/fire2/*' | wc -l | sed 's/^/branches_fire2=/' ;;\n  *) echo depot_essai=non ;;\nesac\nf2 clean\nf2 inv apres | grep -E '^residu='",

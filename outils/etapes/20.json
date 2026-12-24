@@ -280,8 +280,8 @@
           "fais": "Lis la section « Creating diff snapshots » de `snapshot-support.md`, décide pour quelles VM tu demandes le suivi des pages sales, et écris ta décision dans `docs/decisions/snapshots-diff.md`.",
           "points": [
             "À chercher : ce que le suivi des pages sales demande, et si Firecracker le garde dans un snapshot.",
-            "Recommandé : le demander à toutes les VM du worker d'essai, puis mesurer le surcoût de création avec `go run ./cmd/fire2-bench -n 15` avant et après.",
-            "Surcoût : si le p50 de `create_ms` bouge de plus de 10 %, ne le demande qu'aux VM qui vont probablement être checkpointées.",
+            "Recommandé : le demander à toutes les VM du worker d'essai, puis mesurer le surcoût de création avec `make bench BENCH_N=15 API_HOST=<orchestrateur d'essai> FIRE2_HOTE=<hôte>` (17.1) avant et après.",
+            "Surcoût : si le p50 de `tti_ms` (17.2) bouge de plus de 10 %, ne le demande qu'aux VM qui vont probablement être checkpointées.",
             "Si `diff_sous_128_mio` échoue : regarde ce que Firecracker a mis dans le fichier et ce que la doc dit de la sélection des pages."
           ]
         },
@@ -329,7 +329,7 @@
       "apres": "Un checkpoint différentiel pèse une fraction de la mémoire sur disque, et un `base` périmé est refusé avec son nom. Sans le suivi des pages sales, Firecracker choisit les pages avec `mincore` (`snapshot-support.md:346`) : le fichier peut alors dépasser 128 Mio.",
       "preuve": {
         "commandes": "rdy() { local i; for i in $(seq 1 60); do [ \"$(f2 api GET \"/api/snapshots/$1\" | sed -n 1p | jq -r '.status // .state // empty')\" = ready ] && return 0; sleep 2; done; return 1; }\nlieu() { f2h \"$(printf 'SNAP=%s\\n%s' \"$1\" \"$(cat test/snapshots/lieux.sh)\")\" | sed -n \"s/^$2=//p\" | head -n 1; }\nsup() { local i; for i in $(seq 1 30); do f2 api DELETE \"/api/snapshots/$1\" >/dev/null; [ \"$(f2 api GET \"/api/snapshots/$1\" | tail -n 1)\" = http=404 ] && return 0; sleep 2; done; return 1; }\necho \"== snapshot complet puis differentiel\"\nID=$(f2 new)\nf2 run \"$ID\" 'echo base > /tmp/base; sync' >/dev/null\nS1=$(f2 api POST \"/api/sandboxes/$ID/checkpoints\" '{\"memory\":true}' | sed -n 1p | jq -r '.snapshot_id // empty')\nrdy \"$S1\"\nf2 run \"$ID\" 'head -c 20000000 /dev/urandom > /dev/shm/motif' >/dev/null\nS2=$(f2 api POST \"/api/sandboxes/$ID/checkpoints\" \"{\\\"memory\\\":true,\\\"base\\\":\\\"$S1\\\"}\" | sed -n 1p | jq -r '.snapshot_id // empty')\necho \"snapshots_prets=$([ -n \"$S1\" ] && [ -n \"$S2\" ] && [ \"$S1\" != \"$S2\" ] && rdy \"$S2\" && echo oui || echo non)\"\necho \"== tailles sur disque\"\nM1=$(lieu \"$S1\" memoire)\nM2=$(lieu \"$S2\" memoire)\nc=$(f2h \"du -m '$M1' | cut -f1\")\nd=$(f2h \"du -m '$M2' | cut -f1\")\necho \"complet_reel_mio=$c\"\necho \"diff_reel_mio=$d\"\necho \"diff_sous_128_mio=$([ -n \"$d\" ] && [ \"$d\" -lt 128 ] && echo oui || echo non)\"\necho \"== un parent perime est refuse\"\nrep=$(f2 api POST \"/api/sandboxes/$ID/checkpoints\" \"{\\\"memory\\\":true,\\\"base\\\":\\\"$S1\\\"}\")\necho \"base_perime=$(printf '%s\\n' \"$rep\" | tail -n 1 | sed 's/^http=//')\"\necho \"refus_nomme_base=$(printf '%s\\n' \"$rep\" | sed '$d' | grep -qi 'base' && echo oui || echo non)\"\nf2 clean >/dev/null\nsup \"$S2\"; sup \"$S1\"",
-        "avant": "Les VM du worker d'essai sont lancées comme ta page de décision le prévoit ; `lieux.sh` de 20.1 existe. `go run ./cmd/fire2-bench` vient de l'étape 2.",
+        "avant": "Les VM du worker d'essai sont lancées comme ta page de décision le prévoit ; `lieux.sh` de 20.1 existe. `make bench` vient de 17.1.",
         "attendu": "Les deux snapshots sont prêts, la taille réelle du différentiel est inférieure à la moitié de la RAM de l'invité, et un second checkpoint sur le parent périmé est refusé en 409 avec un message qui cite `base`.",
         "controles": [
           {
@@ -612,15 +612,15 @@
             "Recommandé : un bucket compatible S3 (le protocole d'Amazon, parlé par MinIO, R2 de Cloudflare ou Backblaze), qui arrive en 20.8. Cette tâche écrit d'abord la version dossier, qui sert aux tests.",
             "SFTP (transfert de fichiers par SSH) ou rsync : un dossier partagé est plus simple, mais la machine 1 doit être vivante pour que la machine 2 reprenne. Prends-le seulement si survivre à la perte d'une machine n'est pas ton but.",
             "Sans compression : la mémoire et l'état sont envoyés tels quels (seul le disque est compressé, en 20.7). Le chiffrement de 20.12 se teste sur des octets connus et le fichier se relit par blocs.",
-            "Variable : le stockage se choisit par `FIRE2_SNAPSHOT_STORE=dir:<chemin>` dans `worker.env.j2`."
+            "Variable : le stockage se choisit par `FIRE2_SNAPSHOT_STORE=dir:<chemin>` dans `worker.env.j2`, rendue seulement si elle est définie. L'installateur n'a pas cette clé (11.11) : ajoute-la à la liste des clés facultatives que `TestWorkerEnvKeysMatchAnsible` (11.6) ignore côté Ansible."
           ]
         },
         "Écris `TestEnvoiInterrompuNeRendPasLeSnapshotVisible` avant le code d'envoi : un `Store` factice qui échoue au milieu du fichier mémoire, et ce qu'un autre worker voit à cet instant. Le test dit à quel moment exact un snapshot devient visible.",
         {
           "fais": "Envoie la mémoire et l'état après un checkpoint ET après une pause ; la sandbox est `paused` sans attendre la fin de l'envoi.",
           "points": [
-            "Empreintes : calcule le sha256 de chaque objet pendant l'envoi et garde-le dans la ligne `snapshots`.",
-            "Champ `stockage` : `GET /api/snapshots/{id}` le rend. Il vaut `local`, puis `partiel` quand les deux objets sont arrivés ; `partage` viendra en 20.7, avec le disque.",
+            "Empreintes : calcule le sha256 de chaque objet pendant l'envoi et garde-le dans la ligne `snapshots` (colonnes `sha256_memory` et `sha256_state`, nullables). Migration : `storage_state` en `TEXT NOT NULL DEFAULT 'local'` et ces deux colonnes, puis `make sandbox-migrate`.",
+            "Champ `stockage` : `GET /api/snapshots/{id}` le rend (colonne `storage_state`). Il vaut `local`, puis `partiel` quand les deux objets sont arrivés ; `partage` viendra en 20.7, avec le disque.",
             "Test : écris `TestEnvoiRejoueApresPause` : un job d'envoi rejoué après la pause ne laisse ni doublon ni second calcul."
           ]
         },
@@ -737,7 +737,7 @@
       "pas": [
         "Écris `TestEnvoiDisqueRetireSonActivation` avant le code : une lecture qui échoue au milieu du volume ne laisse aucun périphérique actif. Le checkpoint thin n'a pas de nom sous `/dev/mapper` : active-le en lecture seule sous un nom temporaire `fire2-sb-tmp-<snapshot_id>` (le préfixe `fire2-sb-` pour que `f2 inv` le voie s'il reste) et retire-le dans tous les cas, erreur comprise.",
         "Lis le volume comme un flux. Recommandé : tout le volume, compressé (zstd ; non vérifié ici : choisis une bibliothèque Go ou l'outil en ligne de commande), avec le sha256 calculé sur le flux avant compression, pour que `stockage.sh sha` le retrouve en décompressant. Envoie seulement les blocs écrits si 20.1 a montré que le volume mappé est trop gros.",
-        "Garde les trois sha256 dans la ligne `snapshots` et rends-les dans `GET /api/snapshots/{id}` sous un champ `sha256` à trois clés (`memoire`, `etat`, `disque`). Le champ `stockage` passe à `partage` seulement quand les trois objets sont arrivés.",
+        "Ajoute à `snapshots` la colonne `sha256_disk` (nullable, même migration que 20.6 : refais `make sandbox-migrate`), garde les trois sha256 dans la ligne et rends-les dans `GET /api/snapshots/{id}` sous un champ `sha256` à trois clés (`memoire`, `etat`, `disque`). Le champ `stockage` passe à `partage` seulement quand les trois objets sont arrivés.",
         {
           "fais": "Étends `stockage.sh` à `disque` pour `lister`, `sha` (le contenu décompressé) et `brut`, envoie aussi le disque des pauses dans le même envoi que celui des checkpoints, puis lance la preuve.",
           "points": [
@@ -840,7 +840,7 @@
         {
           "fais": "Écris `TestStoreS3RefuseEndpointPublic` dans `internal/packages/snapshotstore/`, puis le garde-fou : le worker refuse de démarrer avec `s3:` si l'adresse du stockage sort du réseau privé.",
           "points": [
-            "Adresse acceptée : loopback ou `100.64.0.0/10` (le réseau Tailscale). Refusée : toute autre adresse, et toute adresse en `http://` hors de ces réseaux. L'adresse vient d'une variable de ton choix dans `worker.env.j2`, et l'erreur nomme cette variable.",
+            "Adresse acceptée : loopback ou `100.64.0.0/10` (le réseau Tailscale). Refusée : toute autre adresse, et toute adresse en `http://` hors de ces réseaux. L'adresse vient d'une variable de ton choix dans `worker.env.j2`, facultative comme `FIRE2_SNAPSHOT_STORE` (20.6) et ajoutée à la même liste d'exceptions ; l'erreur nomme cette variable.",
             "Emplacement : une fonction de `snapshotstore` valide l'adresse, et le démarrage du worker l'appelle. Le test vit dans ce paquet, pas dans celui du worker, parce que la preuve ne lance que ce dossier.",
             "Durée : le refus vaut tant que 20.12 n'a pas chiffré les objets, puis 20.12 le retire. Sans lui, un bucket externe recevrait la mémoire des sandboxes, secrets compris, en clair."
           ]
@@ -942,7 +942,7 @@
         {
           "fais": "Étends l'empreinte que le worker publie et que le snapshot garde à sa création, avec les noms de 15.3.",
           "points": [
-            "Déjà présents : `fc_version`, `state_format` et `cpu_model`. Ajoute s'ils manquent `host_kernel` (version du noyau de l'hôte) et `xsave` (le mot figure-t-il dans la ligne `flags` de `/proc/cpuinfo`).",
+            "Les cinq champs existent depuis 15.1, 15.3 et 15.5 : cette tâche n'en ajoute aucun, elle ne change que le texte du refus (pas 2).",
             "`state_format` : règle de 15.3, même majeure et mineure du worker au moins égale.",
             "Les quatre autres champs, noyau compris : égaux. Cette règle unique vaut pour les étapes 15 et 20."
           ]
@@ -1045,7 +1045,7 @@
           "fais": "Sur la machine cible : télécharge ce qui manque, vérifie le sha256 de chaque fichier, recrée un volume de la taille d'origine, range les fichiers comme ceux d'un snapshot local (même `lieux.sh`), puis démarre comme un clone.",
           "points": [
             "Écris ce trajet comme une fonction que 20.13 rappellera pour reprendre une pause.",
-            "`network` et `allow_domains` : l'orchestrateur les lit sur la ligne de la sandbox d'origine (19.2) et les passe dans l'appel, avec ce qu'il faut pour écrire la marque de la machine 2 (14.4). Un clone d'une sandbox fermée reste fermé."
+            "`network` et `allow_domains` : l'orchestrateur les lit sur la ligne de la sandbox d'origine (19.2) et les passe dans l'appel, avec de quoi écrire la marque de la machine 2 (13.3, lue en 14.4). Origine supprimée : 409. Un clone d'une sandbox fermée reste fermé."
           ]
         },
         "Lance la preuve avec deux machines enrôlées : un snapshot avec mémoire, repris sur la machine 2."
@@ -1080,14 +1080,14 @@
       "prediction": "Le snapshot est repris sur la machine 2 : le fichier mémoire y est-il téléchargé en entier avant le démarrage, et que devient cette copie quand le clone est supprimé ?",
       "apres": "Un snapshot pris sur la machine 1 repart sur la machine 2 depuis le stockage, avec la mémoire de l'invité intacte.",
       "preuve": {
-        "commandes": "att() { local i; for i in $(seq 1 60); do [ \"$(f2 api GET \"/api/snapshots/$1\" | sed -n 1p | jq -r '.stockage // empty')\" = \"${2:-partage}\" ] && return 0; sleep 2; done; return 1; }\nsup() { local i; for i in $(seq 1 30); do f2 api DELETE \"/api/snapshots/$1\" >/dev/null; [ \"$(f2 api GET \"/api/snapshots/$1\" | tail -n 1)\" = http=404 ] && return 0; sleep 2; done; return 1; }\nlieu() { f2h \"$(printf 'SNAP=%s\\n%s' \"$1\" \"$(cat test/snapshots/lieux.sh)\")\" | sed -n \"s/^$2=//p\" | head -n 1; }\nW1=${FIRE2_ID_1:-$(f2h 'hostname')}\nW2=${FIRE2_ID_2:-$(FIRE2_HOTE=\"$FIRE2_HOTE_2\" f2h 'hostname')}\necho \"== tests de placement\"\ngo test -count=1 -v -run 'TestCopieDeCacheNEstPasOrpheline' ./internal/... 2>&1 | grep -E '^(--- (PASS|FAIL|SKIP): TestCopie|FAIL)'\necho \"== origine sur la machine 1 (worker=$W1), reprise sur la machine 2 (worker=$W2)\"\nID=$(f2 new \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":600,\\\"worker\\\":\\\"$W1\\\"}\")\necho \"origine_sur_1=$([ \"$(f2 api GET \"/api/sandboxes/$ID\" | sed -n 1p | jq -r '.worker_id // empty')\" = \"$W1\" ] && echo oui || echo non)\"\nf2 run \"$ID\" 'nohup sh -c \"i=0; while :; do i=\\$((i+1)); echo \\$i > /dev/shm/compteur; sleep 0.2; done\" >/dev/null 2>&1 &' >/dev/null\nn0=$(f2 run \"$ID\" 'sleep 5; cat /dev/shm/compteur' | sed -n 1p)\nS=$(f2 api POST \"/api/sandboxes/$ID/checkpoints\" '{\"memory\":true}' | sed -n 1p | jq -r '.snapshot_id // empty')\natt \"$S\"\necho \"== reprise sur la machine 2\"\np1=$(lieu \"$S\" memoire)\np2=$(FIRE2_HOTE=\"$FIRE2_HOTE_2\" lieu \"$S\" memoire)\navant=$(FIRE2_HOTE=\"$FIRE2_HOTE_2\" f2h \"[ -s '$p2' ] && echo oui || echo non\")\nrep=$(f2 api POST /api/sandboxes \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":60,\\\"from\\\":\\\"$S\\\",\\\"worker\\\":\\\"inconnu-x\\\"}\")\nx=$(printf '%s\\n' \"$rep\" | sed -n 1p | jq -r '.id // empty'); [ -n \"$x\" ] && f2 api DELETE \"/api/sandboxes/$x\" >/dev/null\ninconnu=$(printf '%s\\n' \"$rep\" | tail -n 1)\nC=$(f2 new \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":600,\\\"from\\\":\\\"$S\\\",\\\"worker\\\":\\\"$W2\\\"}\")\napres=$(FIRE2_HOTE=\"$FIRE2_HOTE_2\" f2h \"[ -s '$p2' ] && echo oui || echo non\")\necho \"present_avant=$avant present_apres=$apres refus_inconnu=$(case \"${inconnu#http=}\" in 4??) echo oui;; *) echo non;; esac)\"\nn1=$(f2 run \"$C\" 'cat /dev/shm/compteur' | sed -n 1p)\nsleep 2\nn2=$(f2 run \"$C\" 'cat /dev/shm/compteur' | sed -n 1p)\nw=$(f2 api GET \"/api/sandboxes/$C\" | sed -n 1p | jq -r '.worker_id // empty')\necho \"reprise_ailleurs=$([ \"$w\" = \"$W2\" ] && [ \"${n0:-0}\" -ge 10 ] && [ \"${n1:-0}\" -ge \"${n0:-0}\" ] && [ \"${n2:-0}\" -gt \"${n1:-0}\" ] && echo oui || echo non)\"\na=$(f2h \"sha256sum '$p1'\" | cut -c1-64)\nb=$(FIRE2_HOTE=\"$FIRE2_HOTE_2\" f2h \"sha256sum '$p2'\" | cut -c1-64)\necho \"sha_identique=$([ -n \"$a\" ] && [ \"$a\" = \"$b\" ] && echo oui || echo non)\"\nf2 clean >/dev/null\nsup \"$S\"",
+        "commandes": "att() { local i; for i in $(seq 1 60); do [ \"$(f2 api GET \"/api/snapshots/$1\" | sed -n 1p | jq -r '.stockage // empty')\" = \"${2:-partage}\" ] && return 0; sleep 2; done; return 1; }\nsup() { local i; for i in $(seq 1 30); do f2 api DELETE \"/api/snapshots/$1\" >/dev/null; [ \"$(f2 api GET \"/api/snapshots/$1\" | tail -n 1)\" = http=404 ] && return 0; sleep 2; done; return 1; }\nlieu() { f2h \"$(printf 'SNAP=%s\\n%s' \"$1\" \"$(cat test/snapshots/lieux.sh)\")\" | sed -n \"s/^$2=//p\" | head -n 1; }\nW1=${FIRE2_ID_1:-$(f2h 'hostname')}\nW2=${FIRE2_ID_2:-$(FIRE2_HOTE=\"$FIRE2_HOTE_2\" f2h 'hostname')}\necho \"== tests de placement\"\ngo test -count=1 -v -run 'TestCopieDeCacheNEstPasOrpheline' ./internal/... 2>&1 | grep -E '^(--- (PASS|FAIL|SKIP): TestCopie|FAIL)'\necho \"== origine sur la machine 1 (worker=$W1), reprise sur la machine 2 (worker=$W2)\"\nID=$(f2 new \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":600,\\\"worker\\\":\\\"$W1\\\"}\")\necho \"origine_sur_1=$([ \"$(f2 api GET \"/api/sandboxes/$ID\" | sed -n 1p | jq -r '.worker_id // empty')\" = \"$W1\" ] && echo oui || echo non)\"\nf2 run \"$ID\" 'nohup sh -c \"i=0; while :; do i=\\$((i+1)); echo \\$i > /dev/shm/compteur; sleep 0.2; done\" >/dev/null 2>&1 &' >/dev/null\nn0=$(f2 run \"$ID\" 'sleep 5; cat /dev/shm/compteur' | sed -n 1p)\nS=$(f2 api POST \"/api/sandboxes/$ID/checkpoints\" '{\"memory\":true}' | sed -n 1p | jq -r '.snapshot_id // empty')\natt \"$S\"\necho \"== reprise sur la machine 2\"\np1=$(lieu \"$S\" memoire)\np2=$(FIRE2_HOTE=\"$FIRE2_HOTE_2\" lieu \"$S\" memoire)\navant=$(FIRE2_HOTE=\"$FIRE2_HOTE_2\" f2h \"[ -s '$p2' ] && echo oui || echo non\")\nrep=$(f2 api POST /api/sandboxes \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":60,\\\"from\\\":\\\"$S\\\",\\\"worker\\\":\\\"inconnu-x\\\"}\")\nx=$(printf '%s\\n' \"$rep\" | sed -n 1p | jq -r '.id // empty'); [ -n \"$x\" ] && f2 api DELETE \"/api/sandboxes/$x\" >/dev/null\ninconnu=$(printf '%s\\n' \"$rep\" | tail -n 1)\nC=$(f2 new \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":600,\\\"from\\\":\\\"$S\\\",\\\"worker\\\":\\\"$W2\\\"}\")\napres=$(FIRE2_HOTE=\"$FIRE2_HOTE_2\" f2h \"[ -s '$p2' ] && echo oui || echo non\")\necho \"present_avant=$avant present_apres=$apres refus_inconnu=$(case \"${inconnu#http=}\" in 4??) echo oui;; *) echo non;; esac)\"\nn1=$(f2 run \"$C\" 'cat /dev/shm/compteur' | sed -n 1p)\nsleep 2\nn2=$(f2 run \"$C\" 'cat /dev/shm/compteur' | sed -n 1p)\nw=$(f2 api GET \"/api/sandboxes/$C\" | sed -n 1p | jq -r '.worker_id // empty')\necho \"reprise_ailleurs=$([ \"$w\" = \"$W2\" ] && [ \"${n0:-0}\" -ge 10 ] && [ \"${n1:-0}\" -ge \"${n0:-0}\" ] && [ \"${n2:-0}\" -gt \"${n1:-0}\" ] && echo oui || echo non)\"\na=$(f2h \"sha256sum '$p1'\" | cut -c1-64)\nb=$(FIRE2_HOTE=\"$FIRE2_HOTE_2\" f2h \"sha256sum '$p2'\" | cut -c1-64)\necho \"sha_identique=$([ -n \"$a\" ] && [ \"$a\" = \"$b\" ] && echo oui || echo non)\"\nO=$(f2 new \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":600,\\\"network\\\":\\\"off\\\",\\\"worker\\\":\\\"$W1\\\"}\")\nSO=$(f2 api POST \"/api/sandboxes/$O/checkpoints\" '{\"memory\":true}' | sed -n 1p | jq -r '.snapshot_id // empty')\natt \"$SO\"\nCO=$(f2 new \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":600,\\\"from\\\":\\\"$SO\\\",\\\"worker\\\":\\\"$W2\\\"}\")\nr=$(f2 run \"$CO\" 'curl -s -m 5 -o /dev/null \"http://${FIRE2_E2E_SORTIE:-1.1.1.1:80}\"' | tail -n 1)\necho \"clone_off_ferme_sur_2=$([ \"$r\" != exit=0 ] && echo oui || echo non)\"\nf2 api DELETE \"/api/sandboxes/$O\" >/dev/null\nrep=$(f2 api POST /api/sandboxes \"{\\\"runtime\\\":\\\"node\\\",\\\"ttl\\\":60,\\\"from\\\":\\\"$SO\\\",\\\"worker\\\":\\\"$W2\\\"}\")\necho \"origine_supprimee_refus=$([ \"$(printf '%s\\n' \"$rep\" | tail -n 1)\" = http=409 ] && echo oui || echo non)\"\nf2 clean >/dev/null\nsup \"$S\"; sup \"$SO\"",
         "avant": [
           "Deux machines KVM avec leur worker enrôlé (étape 16), le stockage S3 de 20.8 configuré sur les deux, la compatibilité et `PlaceResume` avec `worker` de 20.9 posés, `mc` ou `aws` là où tu lances la preuve.",
           "L'appel qui garde un snapshot avec mémoire, comme dans l'`avant` de 20.1.",
           "`export FIRE2_HOTE_2=<nom ssh de la machine 2>`, puis `FIRE2_HOTE=$FIRE2_HOTE_2 f2 essai` une fois : `f2h` refuse une machine non déclarée, et `W2` ne vaudrait que le message d'erreur.",
           "Si le `worker_id` d'une machine n'est pas son nom d'hôte : `export FIRE2_ID_1=<…>` ou `export FIRE2_ID_2=<…>`."
         ],
-        "attendu": "Le test de la copie de cache passe, le fichier mémoire est absent de la machine 2 avant la création puis présent après, le clone tourne sur le worker 2 avec un compteur qui continue, et le fichier a le même sha256 sur les deux machines.",
+        "attendu": "Le test de la copie de cache passe, le fichier mémoire est absent de la machine 2 avant la création puis présent après, le clone tourne sur le worker 2 avec un compteur qui continue, et les deux fichiers ont le même sha256, un clone d'origine `off` reste fermé sur la machine 2, et une origine supprimée donne 409.",
         "controles": [
           {
             "libelle": "Le test de la copie de cache passe (et n'est pas sauté)",
@@ -1104,6 +1104,16 @@
             "libelle": "Le clone tourne sur la machine 2 et son compteur continue",
             "motif": "^reprise_ailleurs=oui$",
             "aide": "Le clone est sur un autre worker, ou le compteur est plus petit qu'au checkpoint, ou il n'avance plus : la mémoire n'est pas celle du snapshot."
+          },
+          {
+            "libelle": "Un clone d'une origine `off` repris sur la machine 2 reste fermé",
+            "motif": "^clone_off_ferme_sur_2=oui$",
+            "aide": "Sortie ouverte : `network` n'a pas suivi le snapshot jusqu'à la machine 2."
+          },
+          {
+            "libelle": "Origine supprimée : la reprise ailleurs est refusée",
+            "motif": "^origine_supprimee_refus=oui$",
+            "aide": "L'API n'a pas rendu 409 : elle a deviné un mode réseau, ou la ligne de l'origine n'a pas été supprimée."
           },
           {
             "libelle": "Le fichier est identique sur les deux machines",
@@ -1125,8 +1135,8 @@
         "Notion : copie de cache contre exemplaire de référence. Qui décide qu'un fichier est une copie, et qui la supprime ?",
         "Si la machine 2 télécharge un fichier à moitié puis plante, que voit le heartbeat suivant, et quelle empreinte l'écarte ?"
       ],
-      "exemple_sortie": "--- PASS: TestCopieDeCacheNEstPasOrpheline (0.02s)\n== origine sur la machine 1 (worker=worker-a), reprise sur la machine 2 (worker=worker-b)\norigine_sur_1=oui\n== reprise sur la machine 2\npresent_avant=non present_apres=oui refus_inconnu=oui\nreprise_ailleurs=oui\nsha_identique=oui",
-      "exemple_rate": "--- PASS: TestCopieDeCacheNEstPasOrpheline (0.02s)\n== origine sur la machine 1 (worker=worker-a), reprise sur la machine 2 (worker=worker-b)\norigine_sur_1=oui\n== reprise sur la machine 2\npresent_avant=oui present_apres=oui refus_inconnu=oui\nreprise_ailleurs=non\nsha_identique=oui"
+      "exemple_sortie": "--- PASS: TestCopieDeCacheNEstPasOrpheline (0.02s)\n== origine sur la machine 1 (worker=worker-a), reprise sur la machine 2 (worker=worker-b)\norigine_sur_1=oui\n== reprise sur la machine 2\npresent_avant=non present_apres=oui refus_inconnu=oui\nreprise_ailleurs=oui\nsha_identique=oui\nclone_off_ferme_sur_2=oui\norigine_supprimee_refus=oui",
+      "exemple_rate": "--- PASS: TestCopieDeCacheNEstPasOrpheline (0.02s)\n== origine sur la machine 1 (worker=worker-a), reprise sur la machine 2 (worker=worker-b)\norigine_sur_1=oui\n== reprise sur la machine 2\npresent_avant=oui present_apres=oui refus_inconnu=oui\nreprise_ailleurs=non\nsha_identique=oui\nclone_off_ferme_sur_2=non\norigine_supprimee_refus=oui"
     },
     {
       "id": "20.11",

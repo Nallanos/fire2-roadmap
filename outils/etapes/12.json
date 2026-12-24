@@ -352,7 +352,7 @@
     "idempotence"
    ],
    "preuve": {
-    "avant": "`FIRE2_HOTE` vise la machine KVM du worker d'essai et `FIRE2_SRC` son clone de fire2 (comme en 9.9), avec le pool du worker redéployé après la tâche 12.3 (nouvelle borne dans `/etc/fire2/thinpool.conf`). Le test crée et supprime des volumes `test-*` dans le pool réel : lance-le sur un worker au repos.",
+    "avant": "`FIRE2_HOTE` vise la machine KVM du worker d'essai et `FIRE2_SRC` son clone de fire2 (comme en 9.9). Ton code doit être dans ce clone : pousse puis tire avant chaque essai (sauf si `FIRE2_HOTE=local`). Pool redéployé après 12.3 (borne dans `/etc/fire2/thinpool.conf`). Le test crée et supprime des volumes `test-*` dans le pool réel : worker au repos.",
     "commandes": "f2h \"cd ${FIRE2_SRC:?exporte FIRE2_SRC, le chemin du clone sur la machine KVM} && export PATH=\\$PATH:/usr/local/go/bin && FIRE2_TEST_THINPOOL_CONF=/etc/fire2/thinpool.conf go test -count=1 -v -run 'TestPoolCheckpointRoundTrip' ./internal/packages/thin/ 2>&1\"",
     "attendu": "Le test passe : le volume rouvert contient le motif écrit avant le gel, pas celui écrit après, et le checkpoint reste ouvrable quand l'origine est supprimée. Non vérifié ici : le comportement après un redémarrage de la machine.",
     "controles": [
@@ -525,13 +525,13 @@
      "fais": "Ajoute la migration `NNN_snapshots.sql` dans `internal/db/migrations/`, avec NNN le plus grand numéro existant plus un.",
      "points": [
       "Une table neuve ne prend aucun verrou sur l'existant.",
-      "Colonnes : identifiant, propriétaire (`users.id`), état (`creating`, `ready`, `deleting`), `image`, `vcpu_count` et `mem_size_mib` (copiés de la sandbox d'origine), date.",
-      "Worker : sans clé étrangère, contrairement à `sandboxes.worker_id`. `DELETE /api/workers/{id}` compte les lignes `snapshots` et refuse en 409 tant qu'il en reste (tâche 16.4).",
-      "Sandbox d'origine : sans clé étrangère non plus, car la ligne doit survivre à sa sandbox."
+      "Colonnes : identifiant, `id`, `user_id` (`users.id`), `sandbox_id`, `worker_id`, `state` (`creating`, `ready`, `deleting`), `image`, `vcpu_count` et `mem_size_mib` (copiés de la sandbox d'origine), `created_at`.",
+      "`worker_id` : sans clé étrangère, contrairement à `sandboxes.worker_id`. `DELETE /api/workers/{id}` compte les lignes `snapshots` et refuse en 409 tant qu'il en reste (tâche 16.4).",
+      "`sandbox_id` : sans clé étrangère non plus, car la ligne doit survivre à sa sandbox."
      ]
     },
     "Écris le dépôt `snapshot` (`internal/packages/snapshot/`) sur le modèle de `internal/packages/sandbox/repository_postgres.go` (requêtes `pgx` à la main).",
-    "Écris `GET /api/snapshots/{id}` (même 404 pour un étranger) et monte-le à côté de `/sandboxes` dans `internal/app/app.go`, derrière le même `RequireAuth`. La réponse porte `id`, `status`, `image`, `vcpu_count` et `mem_size_mib` (`status` est la colonne d'état du pas 2)."
+    "Écris `GET /api/snapshots/{id}` (même 404 pour un étranger) et monte-le à côté de `/sandboxes` dans `internal/app/app.go`, derrière le même `RequireAuth`. La réponse porte `id`, `status`, `image`, `vcpu_count` et `mem_size_mib` (`status` vient de la colonne `state` du pas 1)."
    ],
    "ou": [
     {
@@ -587,7 +587,7 @@
     ]
    },
    "question": {
-    "q": "Pourquoi la ligne n'a-t-elle pas de clé étrangère vers `sandboxes`, et pourquoi `status` a-t-il deux valeurs transitoires ?",
+    "q": "Pourquoi la ligne n'a-t-elle pas de clé étrangère vers `sandboxes`, et pourquoi `state` a-t-il deux valeurs transitoires ?",
     "points": [
      "Le checkpoint doit survivre à sa sandbox : la démo supprime l'origine avant de créer la copie",
      "`creating` et `deleting` sont les états où une ligne peut rester coincée si l'orchestrateur tombe : un balayage les reprend (tâche 12.9)",

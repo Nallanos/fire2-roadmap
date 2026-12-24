@@ -56,7 +56,7 @@
             "Variables : `BENCH_N` (15), `BENCH_DIR` (`docs/mesures`) et `FIRE2_HOTE` (`local` ou un nom ssh, comme pour `f2h`). `sandbox-token` dépend de `sandbox-check-host` (tâche 1.3).",
             "`bench-garde` refuse l'hôte de production : `PROD_API_HOST` pris dans l'environnement, sinon dans `.env`, comme `f2.sh`. La preuve passe ces valeurs sur la ligne de commande de `make`, car une variable de `.env` écrase celle de l'environnement ; le refus s'écrit `refus: production`.",
             "La recette copie `/proc/cpuinfo` de `FIRE2_HOTE` dans un fichier temporaire et lit `uname -r` sur `FIRE2_HOTE`.",
-            "Version de Firecracker : celle du binaire qui tourne, sans le `v` (`/usr/local/bin/firecracker --version` sur `FIRE2_HOTE`, comme en 4.4). Pas la valeur épinglée de `ansible/roles/fire2_worker/defaults/main.yml` : après l'étape 11, une machine installée suit `deploy/pins.env`, qui peut s'écarter d'Ansible entre deux montées.",
+            "Version de Firecracker : celle du binaire qui tourne, sans le `v` (`/usr/local/bin/firecracker --version` sur `FIRE2_HOTE`, comme en 4.4). Pas la valeur épinglée de `ansible/roles/fire2_worker/defaults/main.yml` : après l'étape 11, une machine installée peut tourner sur une version plus ancienne que le dépôt, tant que `fire2 install` n'a pas été rejoué.",
             "Commande lancée : `go run ./cmd/fire2-bench -n $(BENCH_N) -out $(BENCH_DIR) -cpuinfo <fichier> -noyau-hote <noyau> -firecracker <version>`, avec `API_HOST` et `FIRE2_TOKEN=$$(cat $(SANDBOX_TOKEN_FILE))`."
           ]
         }
@@ -201,7 +201,7 @@
           "fais": "Imprime une ligne par intervalle, puis écris les séries et les statistiques dans le JSON.",
           "points": [
             "Ligne imprimée : `<nom>_ms p50=… p95=… n=… p99=n/a`, avec les noms `tti`, `pause`, `resume` et `clone_api`, puis à chaud `exec_chaud_ms`. `clone_ms` reste le nom de 14.11, qui ne passe pas par l'API.",
-            "Ajoute `echecs=<k> sur=<m>` et `restes=<n>` : les sandboxes et snapshots du banc encore présents à la fin.",
+            "Ajoute deux lignes, `echecs=<k> sur=<m>` puis `restes=<n>` (une ligne chacune) : `restes` compte les sandboxes et snapshots du banc encore présents à la fin.",
             "JSON : les séries brutes sous `series.<nom>_ms`, un tableau par intervalle ; les valeurs imprimées sous `stats.<nom>_ms`, `{p50, p95, n}`, en millisecondes entières.",
             "Règle de 2.1 : rang le plus proche, `ceil(p * n) - 1` dans la série triée.",
             "`docs/BENCH.md`, `tools/bench-check.sh` (17.3), `tools/criteria-check.sh` (17.13) et `tools/article-render.sh` (17.14) lisent `stats` : aucun ne recalcule un p50.",
@@ -594,15 +594,15 @@
       "pas": [
         "Écris d'abord les refus de `tools/firecracker-bump.sh [--dry-run] [--rejouer] [--sha256-file <fichier>] X.Y.Z`, chacun avec son message : `refus: version mal formee` (`1.x`), `refus: version plus ancienne` (sans `--rejouer`), `refus: sha256 introuvable`. Sans `--sha256-file`, il télécharge le fichier `.sha256.txt` de la release. `--rejouer` refait la procédure sur la version déjà épinglée : il prouve la procédure, pas une vraie montée.",
         {
-          "fais": "Fais lire au script `firecracker_version` et `firecracker_checksum_x86_64` dans `ansible/roles/fire2_worker/defaults/main.yml`, et écris le mode `--dry-run`.",
+          "fais": "Fais lire au script `firecracker_version` et `firecracker_checksum_x86_64` dans `ansible/roles/fire2_worker/defaults/main.yml`, et dans `deploy/pins.env` (11.7), et écris le mode `--dry-run`.",
           "points": [
             "Le sha256 garde son préfixe `sha256:` : le fichier de somme ne donne que le hash, ajoute le préfixe.",
             "`--dry-run` imprime `firecracker_version: ancienne -> nouvelle`, `sha256: ancien -> nouveau`, `binaires: recalcules au passage reel`, puis `fichiers:` et la liste des fichiers qui citent l'ancienne version. Il n'écrit rien.",
-            "Ces fichiers sont le faux `vmm_version` de `internal/packages/runtime/client_test.go` et le numéro marqué `<!-- fc-version -->` de `docs/ARCHITECTURE.md` (tâche 4.1)."
+            "`deploy/pins.env` porte la version et les trois sommes (tarball, `firecracker`, `jailer`) : `TestInstallPinsMatchAnsible` échoue si un seul des deux fichiers change. Les autres fichiers sont le faux `vmm_version` de `internal/packages/runtime/client_test.go` et le numéro marqué `<!-- fc-version -->` de `docs/ARCHITECTURE.md` (tâche 4.1)."
           ]
         },
         {
-          "fais": "Sans `--dry-run`, remplace les valeurs, télécharge le tarball et recalcule les deux sha256 des binaires, puis enchaîne les tests et le banc en journalisant chaque étape.",
+          "fais": "Sans `--dry-run`, remplace les valeurs, télécharge le tarball et recalcule les deux sha256 des binaires (dans les deux fichiers de versions), puis enchaîne les tests et le banc en journalisant chaque étape.",
           "points": [
             "Recalcul : `firecracker_binary_sha256` et `firecracker_jailer_sha256` (tâche 4.3), par la commande de 4.3.",
             "Ordre : `go test ./...`, `go test -tags integration ./...` (demande Docker, `test/divergence/CLAUDE.md`), `tools/kvm-weekly.sh` (jailer_e2e puis la recette de 10.16, avec le fichier d'environnement de 17.4), `make bench BENCH_N=5 BENCH_DIR=docs/upgrades/AAAA-MM-JJ-<ancienne>-<nouvelle>-bench`.",
@@ -718,7 +718,7 @@
       "pas": [
         "Vérifie la version réellement épinglée (l'étape 4 l'a montée) et la dernière version publiée de Firecracker (`gh release list -R firecracker-microvm/firecracker` : la 1.19.0 le 24/12/2026). S'il n'y en a pas de plus récente, utilise `--rejouer` : ce passage prouve alors la procédure, pas une vraie montée, et tu le dis dans la page.",
         "Lis le changelog avec la liste de mots de `docs/firecracker-upgrade.md` et note `--note lecture_changelog <minutes>` (minutes entières, arrondies).",
-        "Lance `tools/firecracker-bump.sh X.Y.Z` sur la machine KVM (Docker installé, `~/.config/fire2/kvm-weekly.env` rempli) ; pendant les tests, laisse tourner en tâche de fond.",
+        "Lance `tools/firecracker-bump.sh [--rejouer] X.Y.Z` sur la machine KVM (avec `--rejouer` si le pas 1 n'a trouvé aucune version plus récente) (Docker installé, `~/.config/fire2/kvm-weekly.env` rempli) ; pendant les tests, laisse tourner en tâche de fond.",
         "Déploie avec Ansible sur le worker d'essai et note `--note deploiement_ansible <minutes>` avec des minutes entières.",
         "Remplis le tableau de durées de `docs/firecracker-upgrade.md`, commite le journal de `docs/upgrades/` et lance `--rapport`."
       ],
@@ -922,7 +922,15 @@
             "Reprends les noms de 15.10 : ses trois refus (`worker_unreachable`, `worker_full`, `snapshot_incompatible`) rendent déjà `error_code` et `message` mais pas `retryable` : fais-les passer par `writeError`."
           ]
         },
-        "Remplace chaque `http.Error(` de `http.go`, puis de `auth_http.go` (le refus d'authentification compris), en choisissant le code de la table pour chacun. Ajoute `Retry-After` aux `ExposedHeaders` de `cors.Options` (`app.go:35`) : sans cela un navigateur ne le lit pas. Dans `web/src/api/client.ts:56`, quand le corps est du JSON avec un champ `message`, passe ce `message` à `ApiError` au lieu du texte brut ; sinon garde le texte.",
+        {
+          "fais": "Remplace chaque `http.Error(` de `http.go`, puis de `auth_http.go` (le refus d'authentification compris), par `writeError` avec le code de la table.",
+          "points": [
+            "Aucun code ne convient : ajoute-le à la table et à `docs/API.md`. Exemples : `forbidden` (403), `payload_too_large` (413), `request_unsatisfiable` (422), `sandbox_unavailable` (503, réessayable), `timeout` (504). `idempotency_key_reused` (17.10) y entre de même.",
+            "Ajoute `Retry-After` aux `ExposedHeaders` de `cors.Options` (`app.go:35`) : sans cela un navigateur ne le lit pas.",
+            "Dans `web/src/api/client.ts:56`, quand le corps est du JSON avec un champ `message`, passe ce `message` à `ApiError` au lieu du texte brut ; sinon garde le texte.",
+            "Dans `outils/f2.sh`, verbe `run` : une erreur d'exec est maintenant un JSON valide. Teste `jq -e '.error_code'` avant le décodage ; s'il est présent, imprime `f2 run: <error_code>: <message>` et `return 1`."
+          ]
+        },
         "Dans `cmd/mcp`, écris d'abord `TestMCPErrorParsesJSON` (serveur `httptest`, deux cas : un corps JSON, un corps en texte). Puis fais lire le corps JSON par `apiError` (`client.go:31`) et par `toolError` (`tools.go:44`) : avec `error_code`, le message de l'outil donne `<code>: <message>` puis `retry: yes, after <n> s` ou `retry: no` ; sans, l'ancien texte, pour un serveur plus ancien.",
         "Décris la forme, la table des codes avec le `retryable` de chacun dans une section `Errors` de `docs/API.md` (en anglais). Lance la preuve."
       ],
@@ -1223,7 +1231,8 @@
             "Une rafale : autant de créations que de places, lâchées ensemble (un canal fermé ou un `sync.WaitGroup`), chacune réessayant `true` jusqu'au premier succès.",
             "Création de trop : quand toutes ont répondu, une de plus doit rendre `503` ; note le code et la durée. Si elle met une minute, le worker ne répond pas assez vite « plein » : c'est le sujet de 9.11.",
             "Entre deux rafales : supprime tout et attends que `GET /api/sandboxes` n'en liste plus.",
-            "JSON : `rafale` contient `rafales` (jouées), `n` (créations d'une rafale), `reussies` (le plus petit nombre de réussites d'une rafale), `p95_ms` (toutes les durées) et `refus` (`code` et `ms` de la pire création en trop). La capacité va à la racine, sous `capacite`."
+            "JSON : `rafale` contient `rafales` (jouées), `n` (créations d'une rafale), `reussies` (le plus petit nombre de réussites d'une rafale), `p95_ms` (toutes les durées) et `refus` (`code` et `ms` de la pire création en trop). La capacité va à la racine, sous `capacite`.",
+            "Plafond par compte : si tu as fait 3.4, il vaut 10 par défaut. Relance l'orchestrateur d'essai avec `SANDBOX_MAX_PER_USER=0 bash ~/fire2-api-essai.sh` avant `make charge` et `make charge-heure`, sinon la 11e création reçoit un 429 `quota_exceeded` et la création de trop ne rend pas 503. Remets les défauts ensuite."
           ]
         },
         {
@@ -1244,7 +1253,8 @@
             "Elle lance ensuite `go test -tags recette -count=10 -timeout 4h -v -run '^TestRecetteDevAgent$' ./cmd/mcp` : le scénario de 10.16, qui pousse une branche dix fois. Le jeton de poussée de 17.4 doit rester valable pendant tout le lancement.",
             "Variables du scénario : `FIRE2_API_URL=http://$(API_HOST)`, `FIRE2_TOKEN` et `F2_DEPOT_URL`, le fork d'essai de 10.16.",
             "Elle compte les lignes `--- PASS` et `--- FAIL`, puis fusionne `scenario: {passages, reussis}` (au niveau de `rafale`, `cycles`, `restes_avant`, `restes_apres` et `memoire`) dans `docs/mesures/charge/AAAA-MM-JJ-<commit>.json`.",
-            "Ce JSON porte aussi `commit`, `date`, `cpu_model` et `xsave` (la fonction de 17.1). Le débit réseau et la tenue d'une heure sont à 17.12."
+            "Ce JSON porte aussi `commit`, `date`, `cpu_model` et `xsave` (la fonction de 17.1). Le débit réseau et la tenue d'une heure sont à 17.12.",
+            "Lance `make charge` en arrière-plan (`tmux` ou `nohup`) : 20 rafales, 1000 cycles et dix passages durent bien plus de 120 minutes, et le temps machine n'y compte pas. Commite le JSON écrit dans `docs/mesures/charge/`, puis joue la preuve."
           ]
         }
       ],
@@ -1392,7 +1402,7 @@
           "fais": "Ajoute la cible `charge-heure` du `Makefile`, avec les mêmes variables et les mêmes gardes que `bench`, plus `IPERF_SERVEUR`.",
           "points": [
             "`IPERF_SERVEUR` doit être posée, sinon la cible répond `refus: IPERF_SERVEUR`.",
-            "Elle lance `-heure 1h -reseau $(IPERF_SERVEUR) -hote $(FIRE2_HOTE)`. Lance-la en arrière-plan (`tmux` ou `nohup`) : l'heure ne compte pas dans les 120 minutes.",
+            "Elle lance `-heure 1h -reseau $(IPERF_SERVEUR) -hote $(FIRE2_HOTE)`. Lance-la en arrière-plan (`tmux` ou `nohup`) : l'heure ne compte pas dans les 120 minutes. Plafond par compte à 0 comme en 17.11 pas 2.",
             "JSON `docs/mesures/charge/heure/AAAA-MM-JJ-<commit>.json` : `commit`, `date`, `cpu_model`, `xsave`, `capacite`, `heure` (`sandboxes`, `duree_s` en secondes, décimales permises comme en 17.11, `perdues`, `oom_kill_hote`, `oom_kill_invites`) et `reseau`.",
             "Commite le JSON. Dans `docs/BENCH.md`, écris ce que mesure l'heure, pourquoi `iperf3` est servi par une machine à toi, et le plafond de 7.7 s'il était posé.",
             "Serveur loin de l'hôte (Internet) : écris que le débit et `rtt_ajoute_ms` mesurent le lien de l'hôte et non fire2."
@@ -1498,13 +1508,13 @@
         {
           "fais": "Écris d'abord `tools/criteria-check.sh <page>`, qui recalcule neuf critères depuis le dernier JSON de `docs/mesures` (`ls docs/mesures/*-chaud.json | sort | tail -1`, de même `-froid`), de `docs/mesures/charge/` (17.11) et de `docs/mesures/charge/heure/` (17.12).",
           "points": [
-            "Critère 1 (chaud) : `stats.tti_ms.p50` à 1000 ms ou moins, `stats.tti_ms.p95` à 2000 ms ou moins. `non_concluant` sous 200 essais. Il lit `stats.<nom>_ms` (17.2), aucun p50 recalculé.",
-            "Critère 2 (charge) : au moins 20 rafales complètes (`rafale.reussies` égal à `rafale.n`), `rafale.p95_ms` à 3000 ou moins, `rafale.refus.ms` sous 1000, 99,5 % de réussite sur `cycles.n`. `non_concluant` sous 20 rafales ou 1000 créations.",
+            "Critère 1 (chaud) : `stats.tti_ms.p50` à 1000 ms, `stats.tti_ms.p95` à 2000 ms, au plus. `non_concluant` sous 200 essais.",
+            "Critère 2 (charge) : au moins 20 rafales complètes (`rafale.reussies` = `rafale.n`), `rafale.p95_ms` à 3000 ou moins, `rafale.refus.ms` sous 1000, 99,5 % de réussite sur `cycles.n`. `non_concluant` sous 20 rafales ou 1000 créations.",
             "Critère 3 (charge) : `cycles.premier_exec_503` à 0. `non_concluant` sous 1000 cycles (`cycles.n`).",
             "Critère 4 (chaud) : p50 de `stats.exec_chaud_ms` à `rtt_api_ms` plus 50 ms ou moins (`rtt_api_ms` tient lieu de l'aller-retour orchestrateur-worker, non vérifié). `non_concluant` sous 1000 `true`.",
             "Critères 5 et 6 (froid) : le 5 demande `cache_vide` vrai et `stats.resume_ms.p50` à 1000 ms ou moins ; le 6, `stats.pause_ms.p50` à 2000 ms ou moins, mais jamais `met` (taille d'une pause non mesurée), durée dans `pause_p50=`. `non_concluant` sous 30 cycles froids.",
             "Critères 7 (heure) et 9 (charge) : `heure.duree_s` à 3600 ou plus, `heure.sandboxes` égal à `capacite`, `heure.perdues`, `heure.oom_kill_hote` et `heure.oom_kill_invites` à 0 ; `scenario.reussis` égal à `scenario.passages`, 10 passages au moins.",
-            "Critère 10 (charge) : `restes_apres` à 0, `cycles.n` d'au moins 500 au rythme de 500 par 30 minutes (`cycles.duree_s`), `cycles.suppression_p50_ms` à 300 ou moins, `memoire.apres_ko` d'au moins 95 % de `memoire.avant_ko`."
+            "Critère 10 (charge) : `restes_apres` égal à `restes_avant`, clé par clé (un reste de départ se note dans la page), `cycles.n` d'au moins 500 en 30 minutes (`cycles.duree_s`), `cycles.suppression_p50_ms` à 300 ou moins, `memoire.apres_ko` d'au moins 95 % de `memoire.avant_ko`."
           ]
         },
         {

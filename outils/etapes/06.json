@@ -362,7 +362,7 @@
     {
      "fais": "Écris la table du netns `inet fire2_vm`, avec les chaînes `input` et `forward` toutes deux en `policy drop`.",
      "points": [
-      "`input` : accepte `lo` et seulement l'écho ICMP vers la passerelle.",
+      "`input` : accepte `lo`, et l'écho ICMP vers la passerelle avec `comment \"vm-passerelle\"`.",
       "`forward` : quatre règles de refus dans cet ordre, chacune écrite `counter drop comment \"…\"` : `meta nfproto ipv6` (`vm-ipv6`), `tcp dport {25, 465, 587}` (`vm-smtp`), `ip daddr @deny4` (`vm-interne`), puis la règle finale sans condition (`vm-defaut`). L'étape 7 insérera l'accès Internet avant elle.",
       "`deny4` : `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.168.0.0/16`, `224.0.0.0/3`."
      ]
@@ -734,7 +734,23 @@
     },
     "`Cleanup` (`vm.go:365`) : après `RemoveJail`, lis l'UID par `f.cfg.Jailer.UIDs.Lookup(f.in.ID)` et, s'il existe, appelle `vmnet.Delete(uid - UIDBase)` avant `releaseUID`. N'utilise pas `client.Jail()` : il vaut nil quand `Create` échoue avant `Spawn`, et ce chemin passe aussi par `Cleanup`. Vérifie-le avec un `Setup` qui réussit suivi d'un `Spawn` qui échoue.",
     "Dans `cmd/worker/main.go`, appelle `vmnet.EnsureHost()` juste après `Validate` (`main.go:77`), pour que la table de l'hôte existe avant la première VM.",
-    "Étends `assertB1` (`jailer_e2e_test.go:111`) : il construit son jail avec l'UID 0, donc ne déduis rien de ses arguments. Relève les `/run/netns/fire2-*` et les liens `veth-f2-*` de tout l'hôte (ces tests ne lancent pas d'autre VM), et termine son message final par `B1 <id>: no process, jail, cgroup, volume, directory, netns nor veth left`. Corrige la ligne « network (only `lo`) » de `docs/ARCHITECTURE.md:39`."
+    {
+     "fais": "Étends `assertB1` (`jailer_e2e_test.go:111`) pour qu'il vérifie aussi le réseau, et corrige la ligne « network (only `lo`) » de `docs/ARCHITECTURE.md:39`.",
+     "points": [
+      "UID : `assertB1` construit son jail avec l'UID 0, donc ne déduis rien de ses arguments.",
+      "Relevé : liste les `/run/netns/fire2-*` et les liens `veth-f2-*` de tout l'hôte (ces tests ne lancent pas d'autre VM).",
+      "Message final : `B1 <id>: no process, jail, cgroup, volume, directory, netns nor veth left`.",
+      "A8 : `TestJailerConfinement` (`jailer_e2e_test.go:288`) attend un seul lien `lo` ; adapte-le pour qu'il attende `lo`, `tap0` et `vpeer` dans le netns de la VM."
+     ]
+    },    {
+     "fais": "Avant la preuve, déploie 6.6 et 6.7 et libère le dossier des VM : les tests `jailer_e2e` lisent l'environnement du worker.",
+     "points": [
+      "Déploiement : lance `~/fire2-essai.sh` (1.8). Le shim installé en 1.8 ne connaît pas `Netns` : sans `--netns`, la VM tombe dans le netns anonyme et `tap0` ne s'ouvre pas.",
+      "Worker : arrête `fire2-worker` (`sudo systemctl stop fire2-worker`) et vérifie `pgrep -x firecracker`. Son audit de 30 s détruit les VM d'un dossier qu'il ne suit pas.",
+      "Environnement : `set -a; . /opt/fire2/worker.env; set +a`. Sans `FIRECRACKER_IMAGE_DIR` ni `FIRE2_SHIM_PATH`, `e2eConfig` échoue sur `Validate`.",
+      "Preuve : elle fait l'arrêt, le chargement et le redémarrage du worker ; 6.9 et 6.10 font de même."
+     ]
+    }
    ],
    "ou": [
     {
@@ -765,8 +781,8 @@
    ],
    "apres": "Une VM démarre dans son netns avec sa carte ouverte, et sa suppression défait son réseau comme son disque.",
    "preuve": {
-    "commandes": "gt() { sudo -E env \"PATH=$PATH\" \"HOME=$HOME\" \"GOCACHE=$(go env GOCACHE)\" \"GOMODCACHE=$(go env GOMODCACHE)\" go test \"$@\"; }\necho \"== une VM demarre dans son netns avec sa carte\"\ngt -tags jailer_e2e -count=1 -v -run '^(TestJailerNet|TestJailerNetGuard)$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)|_test\\.go'",
-    "avant": "Machine KVM avec l'environnement d'un worker (voir `docs/ARCHITECTURE.md`, « Running the integration tests »), `sudo` en cache, un pool thin et un noyau invité avec `CONFIG_VIRTIO_NET` (étape 4). La VM n'a pas encore d'adresse : elle ouvre sa carte, rien de plus.",
+    "commandes": "gt() { sudo -E env \"PATH=$PATH\" \"HOME=$HOME\" \"GOCACHE=$(go env GOCACHE)\" \"GOMODCACHE=$(go env GOMODCACHE)\" go test \"$@\"; }\nset -a; . /opt/fire2/worker.env; set +a; sudo systemctl stop fire2-worker\necho \"== une VM demarre dans son netns avec sa carte\"\ngt -tags jailer_e2e -count=1 -v -run '^(TestJailerNet|TestJailerNetGuard)$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)|_test\\.go'\nsudo systemctl start fire2-worker",
+    "avant": "Machine KVM où `~/fire2-essai.sh` a déployé le shim de 6.6 et le worker de 6.7 (`/opt/fire2/worker.env` existe), `sudo` en cache, un pool thin et un noyau invité avec `CONFIG_VIRTIO_NET` (étape 4). La VM n'a pas encore d'adresse : elle ouvre sa carte, rien de plus.",
     "attendu": "Les deux tests passent. Firecracker tourne dans le netns `fire2-<slot>`, `tap0` est UP avec une porteuse (Firecracker l'a ouvert), `exec` répond, une VM sans netns refuse de démarrer sans toucher à l'hôte, et `assertB1` ne trouve plus ni netns ni veth.",
     "controles": [
      {
@@ -986,8 +1002,8 @@
    ],
    "apres": "Le réseau d'une VM ne survit ni à sa suppression, ni à l'échec de sa création, ni à son crash.",
    "preuve": {
-    "commandes": "gt() { sudo -E env \"PATH=$PATH\" \"HOME=$HOME\" \"GOCACHE=$(go env GOCACHE)\" \"GOMODCACHE=$(go env GOMODCACHE)\" go test \"$@\"; }\necho \"== crash et nettoyage\"\ngt -tags jailer_e2e -count=1 -v -run '^(TestJailerNetN1PartialSetup|TestJailerNetN2ReplayCreate|TestJailerNetN3CgroupKill)$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)|_test\\.go'",
-    "avant": "Machine KVM avec l'environnement d'un worker (comme la tâche 6.7) et `sudo` en cache.",
+    "commandes": "gt() { sudo -E env \"PATH=$PATH\" \"HOME=$HOME\" \"GOCACHE=$(go env GOCACHE)\" \"GOMODCACHE=$(go env GOMODCACHE)\" go test \"$@\"; }\nset -a; . /opt/fire2/worker.env; set +a; sudo systemctl stop fire2-worker\necho \"== crash et nettoyage\"\ngt -tags jailer_e2e -count=1 -v -run '^(TestJailerNetN1PartialSetup|TestJailerNetN2ReplayCreate|TestJailerNetN3CgroupKill)$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)|_test\\.go'\nsudo systemctl start fire2-worker",
+    "avant": "Machine KVM déployée par `~/fire2-essai.sh` (comme la tâche 6.7) et `sudo` en cache. La preuve arrête `fire2-worker`, puis le relance.",
     "attendu": "Les trois scénarios passent : l'orphelin sans VM est retiré, le rejeu laisse un seul netns, un seul tap et une seule VM, et la VM tuée ne laisse ni veth ni ancre.",
     "controles": [
      {
@@ -1046,7 +1062,8 @@
      "fais": "Écris les deux tests d'abord, rouges : `TestJailerNetN4WorkerRestart` dans `jailer_e2e_test.go` (tag `jailer_e2e`) et `TestValidateNet` dans `internal/packages/sandboxmgr/validate_net_test.go`.",
      "points": [
       "`TestJailerNetN4WorkerRestart` : trois VM, un processus worker de test tué par SIGKILL ; les trois netns, la table de l'hôte et les trois `exec` doivent survivre. Le test lit la table avant et après le SIGKILL et relance le helper.",
-      "Helper : `TestJailerHelperWorker` appelle `vmnet.EnsureHost()` puis `ValidateNet` avec le vrai hôte, comme `cmd/worker/main.go` en 6.7, trois VM étant déjà vivantes. Avec `FIRE2_E2E_NET=1`, il saute le `t.Skip` et les `e2eCreate`, puis affiche `READY` si `ValidateNet` accepte et `REFUSE` sinon ; le test lit ce mot.",
+      "Helper : `TestJailerHelperWorker` appelle `vmnet.EnsureHost()` puis `ValidateNet` avec le vrai hôte, comme `cmd/worker/main.go` en 6.7, trois VM étant déjà vivantes. Avec `FIRE2_E2E_NET=1`, il saute le `t.Skip` et les `e2eCreate`.",
+      "Mot du helper : il affiche `READY` si `ValidateNet` accepte, `REFUSE` sinon, puis sort au lieu de `select {}`. Adapte `startWorker` pour qu'il rende le mot lu.",
       "`TestValidateNet` : sans root, avec des routes et des commandes simulées.",
       "Sortie de N4, par `t.Logf`, comptée après la mort du worker de test : `N4 worker_tue vm_vivantes=<n> netns=<n> table_hote=<oui ou non> exec_ok=<n> validate_apres_kill=<accepte ou refuse>`.",
       "Sortie de `TestValidateNet`, avec le verdict réel de `ValidateNet` sur chaque cas simulé : `validate plage_sur_route=<refuse ou accepte> routes_veth_fire2=<…> plage_tailnet=<…> nft_absent=<…> uid_trop_nombreux=<…> plages_saines=<…>`."
@@ -1065,7 +1082,7 @@
       "`Config.Validate` : n'y ajoute rien ; ses tests (`vm_test.go:198`) tournent sans `nft` ni root."
      ]
     },
-    "Fais passer N4 : le balayage de 6.9 tourne après `Recover` et la lecture des UID, et `EnsureHost` ne supprime jamais la table de l'hôte. Si N4 échoue, c'est l'ordre.",
+    "Fais passer N4 : le balayage de 6.9 tourne après `Recover` et la lecture des UID, et `EnsureHost` remplace la table d'un seul `nft -f` : elle n'est jamais absente, même une milliseconde (compteurs remis à 0). Si N4 échoue, c'est l'ordre.",
     "Ajoute à `docs/state-divergence.md` une section `### N. Réseau` au format des sections A à E, avec N1 à N4 et leurs noms de tests (la lettre F est prise par le plan de contrôle, étape 3) ; l'étape 7 y ajoute N5 et la suite.",
     "Lance les tests, puis relis un `nft list ruleset` de l'hôte : la table `fire2_guard` est toujours là."
    ],
@@ -1100,8 +1117,8 @@
    ],
    "apres": "Les VM vivantes gardent leur réseau quand le worker redémarre, et un hôte mal réglé se voit au démarrage.",
    "preuve": {
-    "commandes": "gt() { sudo -E env \"PATH=$PATH\" \"HOME=$HOME\" \"GOCACHE=$(go env GOCACHE)\" \"GOMODCACHE=$(go env GOMODCACHE)\" go test \"$@\"; }\necho \"== redemarrage du worker\"\ngt -tags jailer_e2e -count=1 -v -run '^TestJailerNetN4WorkerRestart$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)|_test\\.go'\necho \"== refus de demarrer\"\ngo test -count=1 -v -run '^TestValidateNet$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)|_test\\.go'",
-    "avant": "Machine KVM avec l'environnement d'un worker (comme la tâche 6.7) et `sudo` en cache. Le test N4 lance lui-même un processus worker qu'il tue : rien à démarrer à la main.",
+    "commandes": "gt() { sudo -E env \"PATH=$PATH\" \"HOME=$HOME\" \"GOCACHE=$(go env GOCACHE)\" \"GOMODCACHE=$(go env GOMODCACHE)\" go test \"$@\"; }\nset -a; . /opt/fire2/worker.env; set +a; sudo systemctl stop fire2-worker\necho \"== redemarrage du worker\"\ngt -tags jailer_e2e -count=1 -v -run '^TestJailerNetN4WorkerRestart$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)|_test\\.go'\necho \"== refus de demarrer\"\ngo test -count=1 -v -run '^TestValidateNet$' ./internal/packages/sandboxmgr 2>&1 | grep -E '^(---|ok|FAIL|panic|SKIP)|_test\\.go'\nsudo systemctl start fire2-worker",
+    "avant": "Machine KVM avec l'environnement d'un worker (comme la tâche 6.7) et `sudo` en cache. La preuve arrête `fire2-worker`, puis le relance. Le test N4 lance lui-même un processus worker qu'il tue : rien à démarrer à la main.",
     "attendu": "Après la mort du worker, les trois VM gardent leur netns, la table de l'hôte et leur `exec`. Le worker refuse de démarrer sur une plage qui chevauche une route, le tailnet, un nombre d'UID trop grand ou une commande absente, et accepte une configuration saine.",
     "controles": [
      {

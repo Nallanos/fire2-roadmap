@@ -38,7 +38,7 @@
      "fais": "Lance dans le netns le binaire `FIRECRACKER_BIN` du worker, avec ce fichier et une socket d'API sous `/var/tmp/f2-essai`, sa sortie dans `console-avant.log`.",
      "points": [
       "Binaire par défaut : `/usr/local/bin/firecracker`.",
-      "Sans `xsave` : lance un script de contournement qui fait `exec` sur ce vrai binaire, placé hors du dépôt et hors du dossier du rôle (`docs/ARCHITECTURE.md:90`). Le rôle réécrit `/usr/local/bin/firecracker` à chaque déploiement : ne le pose pas là.",
+      "Sans `xsave` : lance le second script de 1.8 (celui pour Firecracker sans jailer), qui fait `exec` sur ce vrai binaire, placé hors du dépôt et hors du dossier du rôle (`docs/ARCHITECTURE.md:90`). Le rôle réécrit `/usr/local/bin/firecracker` à chaque déploiement : ne le pose pas là.",
       "Note `firecracker --version` dans `version.txt`.",
       "Laisse la VM tourner, puis lance la preuve."
      ]
@@ -859,7 +859,7 @@
      {
       "libelle": "La page des invariants donne les valeurs que l'invité affiche",
       "motif": "^page_coherente=oui$",
-      "aide": "Les quatre clés doivent être là, et IP, passerelle et MAC doivent apparaître dans la ligne `IP-Config` de `demo/avant.log` (`device=eth0, hwaddr=…, ipaddr=…, mask=…, gw=…`) et dans l'en-tête de `demo/ping-apres.txt`."
+      "aide": "Les quatre clés doivent être là, et IP, passerelle et MAC doivent apparaître dans la ligne `IP-Config` de `demo/avant.log` (`device=eth0, hwaddr=…, ipaddr=…, mask=…, gw=…`), et l'IP aussi dans l'en-tête de `demo/ping-apres.txt`."
      },
      {
       "libelle": "Il ne reste ni VM, ni netns de l'essai",

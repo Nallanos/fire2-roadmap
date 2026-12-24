@@ -284,8 +284,8 @@
           "fais": "Écris d'abord les tests, rouges, dans `internal/packages/vmnet`.",
           "points": [
             "`TestEgressRulesetRendering` : la chaîne `forward` du netns contient, dans cet ordre : `vm-reponses` (`ct state established,related accept`, sans `iifname` ni `oifname`), `vm-ipv6`, `vm-smtp`, un accept UDP et TCP du port 53 vers l'adresse hôte du veth du slot, puis `vm-interne`.",
-            "Suite de `forward` : l'écrêtage du MSS (`tcp flags syn tcp option maxseg size set rt mtu counter`, 7.7), le plafond `ct state new ct count over K` (7.8), un accept du TCP vers un ensemble `allowed4` (`type ipv4_addr`, `flags timeout`), puis `vm-defaut`.",
-            "Un `accept` termine la chaîne : le MSS et le plafond placés après l'ensemble ne passeraient jamais. Le test vérifie donc leur position relative (`TestNetNftRulesCapSYN` de 7.8 vérifie celle du plafond).",
+            "Suite de `forward` : l'écrêtage du MSS (7.7, seulement si faite : sinon ni règle ni test), le plafond `ct state new ct count over K` (7.8), un accept du TCP vers un ensemble `allowed4` (`type ipv4_addr`, `flags timeout`), puis `vm-defaut`.",
+            "Un `accept` termine la chaîne : MSS et plafond placés après l'ensemble ne passeraient jamais. Le test vérifie leur place (`TestNetNftRulesCapSYN` de 7.8 vérifie celle du plafond).",
             "Même test : à côté de la chaîne `postrouting` de l'étape 7, une chaîne `dns_redirect` de type `nat` (crochet `prerouting`, priorité `dstnat`) redirige `172.30.0.1:53` vers cette adresse.",
             "`TestHostRulesAllowResolverPort` : `HostRules()` contient un ensemble `resolvers` et une règle qui l'accepte, placée avant `vm-hote`.",
             "`TestEgressRulesetSyntax` (root) : les deux textes passent `nft -c -f -`, y compris avec les règles de 7.8. La chaîne `syn_cap` de 7.8 (priorité `raw`) et `dns_redirect` portent deux noms distincts, car nft refuse deux chaînes de même nom et de crochets différents.",
@@ -301,6 +301,7 @@
             "Ordre : accept du port 53, puis `vm-interne`, puis accept de l'ensemble. Une adresse privée qui entrerait dans l'ensemble reste refusée.",
             "Nom déjà présent dans l'ensemble : décide de supprimer puis ajouter, ou d'ajouter avec un timeout rafraîchi, et fais-le vérifier par `TestAddAllowedArgs`.",
             "Le seul accept du port 53 vise le résolveur du slot : l'exception `/32` de 7.6 vers les résolveurs réels n'y figure pas, sinon la VM les interrogerait sans passer par la liste.",
+            "`input` du netns accepte aussi `ct state established,related` (réponse à la sonde de 19.5).",
             "Le port 853, l'UDP restant (donc QUIC) et l'IPv6 restent jetés par `vm-defaut` et `vm-ipv6` : vérifie-le dans le texte rendu."
           ]
         },
@@ -424,7 +425,7 @@
             "Contrôle : après le `bind`, la création envoie une requête depuis le netns vers l'adresse du slot, et échoue avec un message clair si rien ne répond. Le remède est `ufw allow in on veth-f2+ to any port 53`."
           ]
         },
-        "Pour la VM, `/etc/resolv.conf` ne contient que `172.30.0.1` : même chemin que 7.6 (l'agent l'écrit), avec cette adresse à la place des résolveurs de 7.6 (l'argument `fire2.dns=`). Elle est la même dans toutes les VM, donc une VM reprise ou clonée dans un autre slot (étapes 13 à 15) garde un `resolv.conf` juste ; le DNAT de 19.4 la mène au résolveur du slot.",
+        "Pour la VM, `/etc/resolv.conf` ne contient que `172.30.0.1` : même chemin que 7.6 (l'agent l'écrit), avec cette adresse à la place des résolveurs de 7.6 (l'argument `fire2.dns=`). Elle est la même dans toutes les VM, donc une VM clonée dans un autre slot (étapes 13 à 15) garde un `resolv.conf` juste ; le DNAT de 19.4 la mène au résolveur du slot.",
         {
           "fais": "À la suppression, ferme le résolveur et retire l'élément de l'hôte, par le même rappel que le réseau (`removeNet` de 6.9) ; l'ensemble et les règles partent avec le netns.",
           "points": [
@@ -529,7 +530,7 @@
         "Dans `worker.proto`, ajoute `rpc GetEgressJournal(GetEgressJournalRequest) returns (GetEgressJournalResponse)` ; côté `WorkerGRPCServer`, vérifie l'id avec `checkSandboxID` et rends les erreurs sur le modèle d'`execError` (`grpc_client.go:155`). Le RPC rend l'état en mémoire : un refus se voit tout de suite (le journal vit dans la mémoire du worker : il repart vide quand le worker redémarre, et la description de l'outil le dit).",
         "Le maillon de l'orchestrateur : une méthode `GetEgressJournal` sur le `Client` (`orchestrator/grpc_client.go`, comme `Exec` à la ligne 74), dans l'interface que `http.go` utilise et dans `testutil/fakeworker.go`. Sans elle, ni la route ni son test ne compilent.",
         {
-          "fais": "Dans l'orchestrateur, écris `GET /api/sandboxes/{id}/egress`, avec la même chaîne que `exec` : session, propriétaire (`404` pour un autre utilisateur), statut `running`, sinon `400`.",
+          "fais": "Dans l'orchestrateur, écris `GET /api/sandboxes/{id}/egress`, avec la même chaîne que `exec` : session, propriétaire (`404` pour un autre utilisateur), statut `running`, sinon `400`, comme `exec` (l'aperçu de 18.5 répond `409` : choix voulu pour une route neuve).",
           "points": [
             "Réponse : `allow_domains` et `refused` (liste d'entrées) ; une sandbox sans liste rend deux tableaux vides.",
             "Erreurs : `writeError` (17.8), car la route vit dans `http.go` ; un `http.Error(` rend `TestNoPlainHTTPError` rouge."
@@ -637,7 +638,7 @@
             "Adresse : elle se retrouve comme le slot (étape 6).",
             "Politique illisible : appelle `reap`.",
             "Dossiers suspendus (13.3) : ils n'ont pas de shim. Suis le même enchaînement (élément, résolveur, puis reprise) et applique-leur la même règle de politique illisible.",
-            "Marque de pause (13.3) et snapshot : `allow_domains` et le mode `network` y entrent. Resume, clone et reprise distante reconstruisent l'ensemble, les règles DNAT et le résolveur `172.30.0.1` avec ce mode.",
+            "Marque de pause (13.3) et snapshot : `allow_domains` et le mode `network` y entrent. `Recover` repose l'élément et le résolveur d'une pause ; `Resume` réutilise ceux déjà là (13.9) ; seuls un clone ou une reprise sur un autre worker reconstruisent tout, avec le mode et `allow_domains` de la marque.",
             "Sans cela, le `resolv.conf` gardé en mémoire dans l'invité ne répond plus."
           ]
         },
@@ -1368,7 +1369,7 @@
       "apres": "Une sandbox travaille avec npm et GitHub seulement, et sa suppression ne laisse rien sur l'hôte.",
       "preuve": {
         "commandes": "f2 inv avant >/dev/null\necoutes() { f2h \"ss -H -lntu | grep -cE ':53[[:space:]]'\"; }\nav=$(ecoutes)\nCORPS='{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":900,\"network\":\"internet\",\"allow_domains\":[\"@npm\",\"@github\"]}'\nNPM='mkdir -p /tmp/p && cd /tmp/p && echo \"{\\\"name\\\":\\\"p\\\",\\\"version\\\":\\\"1.0.0\\\",\\\"dependencies\\\":{\\\"is-number\\\":\\\"7.0.0\\\"}}\" > package.json && npm install --package-lock-only --silent && npm ci --silent && test -d node_modules/is-number && echo npm_ci=ok || echo npm_ci=echec'\nD=$(f2 new \"$CORPS\")\nessai() { f2 run \"$D\" \"curl -s -m 6 -o /dev/null -w '%{http_code}' $1; echo \\\" rc=\\$?\\\"\" | head -n 1; }\necho \"== npm ci et git clone avec la liste\"\na=$(f2 run \"$D\" \"$NPM\" | head -n 1)\nb=$(f2 run \"$D\" 'cd /tmp && git clone --depth 1 -q https://github.com/octocat/Hello-World.git && echo clone=ok || echo clone=echec' | head -n 1)\nr=non; [ \"$a\" = npm_ci=ok ] && [ \"$b\" = clone=ok ] && r=oui\necho \"liste_ok=$r\"\necho \"== hors liste, et les refus de l'étape 6\"\nex=$(essai https://example.org); mt=$(essai http://169.254.169.254/)\nl=$(f2 api GET /api/sandboxes/$D | sed '/^http=/d' | jq -r '.allow_domains | index(\"registry.npmjs.org\") != null')\nr=non; [ \"$ex\" = \"000 rc=6\" ] && [[ \"$mt\" =~ ^000\\ rc=(7|28)$ ]] && [ \"$l\" = true ] && r=oui\necho \"hors_liste_bloque=$r\"\necho \"== durée de npm ci avec la liste\"\nfor i in 1 2 3; do S=$(f2 new \"$CORPS\"); f2 ms f2 run \"$S\" \"$NPM\" | grep '^ms='; done | sed 's/ms=//' | sort -n | awk '{a[NR]=$1} END {print \"npm_ci_filtre_ms p50=\" a[int((NR+1)/2)] \" n=\" NR}'\nf2 clean\nr=$(f2 inv apres | tail -n 1); x=$(( $(ecoutes) - av ))\necho \"$r\"\necho \"ecoutes_en_trop=$x\"",
-        "avant": "Le worker et l'orchestrateur d'essai tournent avec le code des tâches 19.1 à 19.7, aucune autre sandbox ne tourne sur le worker. Non vérifié ici : `registry.npmjs.org` et `github.com` doivent être joignables depuis l'hôte du worker.",
+        "avant": "Le worker et l'orchestrateur d'essai tournent avec le code des tâches 19.1 à 19.12 et `FIRE2_VAULT_KEY` posée (celle de 19.9), aucune autre sandbox ne tourne sur le worker. Non vérifié ici : `registry.npmjs.org` et `github.com` doivent être joignables depuis l'hôte du worker.",
         "attendu": "`liste_ok` et `hors_liste_bloque` valent `oui`, la médiane de `npm ci` avec la liste est imprimée, `residu=0` et aucun écouteur de plus sur l'hôte après la suppression.",
         "controles": [
           {
