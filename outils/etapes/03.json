@@ -6,7 +6,7 @@
   "scene": "garde",
   "pourquoi": "Aujourd'hui tout hôte qui joint le port gRPC (appels entre processus, sur HTTP/2) de l'orchestrateur peut s'inscrire comme worker : `RegisterWorker` ne vérifie aucune identité (`event_grpc.go:124`), et un second appel sous le même id remplace l'adresse du vrai worker (`repository.go:118`). L'orchestrateur envoie ensuite à cette adresse les `exec` des utilisateurs. L'inscription HTTP est ouverte à tous (`auth_http.go:48`). Le réseau de l'étape 6 donnera une IP aux VM : fermer le plan de contrôle avant, pas après. Le jeton de chaque worker reste exigé quand l'étape 6 posera son pare-feu, qui jette ce qui arrive des VM vers l'hôte : deux barrières. Les plafonds par compte (3.4) restent en option, utiles dès qu'une deuxième personne a un compte.",
   "capacite": "fire2 refuse tout appel gRPC sans le jeton du worker concerné, n'écoute plus hors réseau privé sans option explicite, ferme son inscription et accepte des clés d'API révocables pour les agents.",
-  "arret": "Après 3.1, 3.2, 3.3, 3.13 et 3.12, le plan de contrôle est fermé dans les deux sens ; 3.14 le prouve de bout en bout : le dépôt peut être annoncé sans qu'un hôte du réseau puisse prendre la place d'un worker. 3.4 (plafonds par compte) peut attendre.",
+  "arret": "Après 3.1, 3.2, 3.3, 3.11 et 3.10, le plan de contrôle est fermé dans les deux sens ; 3.12 le prouve de bout en bout : le dépôt peut être annoncé sans qu'un hôte du réseau puisse prendre la place d'un worker. 3.4 (plafonds par compte) peut attendre.",
   "taches": [
     {
       "id": "3.1",
@@ -503,7 +503,7 @@
       "pas": [
         "Écris d'abord dans `controlauth_test.go` `TestOrchestratorInterceptorRefuses` : vrai serveur gRPC sur `127.0.0.1:0` qui sert `OrchestratorService` ; sans jeton, `Unauthenticated` ; jeton d'un autre id, `Unauthenticated` ; bon jeton mais `worker_id` du corps différent de l'en-tête, `PermissionDenied` ; bon jeton, succès ; jeton calculé avec une ancienne graine, accepté. Puis `TestWorkerInterceptorRefuses` : même chose pour `WorkerService`.",
         "Côté appelant : `DialOption(workerID, token)` pose `authorization: Bearer <jeton>` et `x-fire2-worker-id` par `grpc.WithPerRPCCredentials`. `RequireTransportSecurity()` répond `false` : sans cela gRPC refuse d'envoyer des credentials sur un canal en clair, ce qu'est `insecure.NewCredentials()` ici.",
-        "Côté serveur : `OrchestratorServerOptions(seeds ...[]byte)` et `WorkerServerOptions(workerID, token string)` rendent chacun un intercepteur unaire et un intercepteur de flux (les `.proto` de contrôle n'ont aucun flux aujourd'hui et l'étape 8 n'en ajoute pas, sauf l'option 8.9, ses lectures sont unaires : l'intercepteur de flux évite seulement qu'une méthode à flux ajoutée plus tard passe sans contrôle). Comparaison avec `hmac.Equal`. L'orchestrateur compare aussi l'id de l'en-tête au `GetWorkerId()` de la requête, par une petite interface locale.",
+        "Côté serveur : `OrchestratorServerOptions(seeds ...[]byte)` et `WorkerServerOptions(workerID, token string)` rendent chacun un intercepteur unaire et un intercepteur de flux (les `.proto` de contrôle n'ont aucun flux aujourd'hui et l'étape 8 n'en ajoute pas, sauf l'option 8.10, ses lectures sont unaires : l'intercepteur de flux évite seulement qu'une méthode à flux ajoutée plus tard passe sans contrôle). Comparaison avec `hmac.Equal`. L'orchestrateur compare aussi l'id de l'en-tête au `GetWorkerId()` de la requête, par une petite interface locale.",
         "Écris dans `docs/ARCHITECTURE.md` une section « Authentification du plan de contrôle » : le schéma, l'ordre de déploiement (chaque côté envoie avant que l'autre exige, parce que gRPC ignore les métadonnées qu'il ne connaît pas), la rotation (nouvelle graine, nouveaux jetons à redéployer) et ce qui n'est pas couvert (révoquer un seul worker)."
       ],
       "ou": [
@@ -586,7 +586,7 @@
         "`app.Config` gagne `ControlSeeds [][]byte`, lu par `ConfigFromEnv` dans `FIRE2_CONTROL_SEED` et `FIRE2_CONTROL_SEED_PREVIOUS` (facultative). `FIRE2_CONTROL_AUTH=off` désactive seulement l'exigence : un processus qui a un jeton l'envoie quand même. Sans graine et sans `off`, `cmd/api` sort en erreur en nommant les deux variables, juste après `ConfigFromEnv` et le `CheckBind` de 3.1 : la preuve de 3.1, relancée plus tard, voit encore son message.",
         "Côté serveur : `cmd/api/main.go:78` passe `controlauth.OrchestratorServerOptions(cfg.ControlSeeds...)` à `ServeEventGRPC` (`event_grpc.go:327`, qui accepte déjà des `grpc.ServerOption`), et `cluster.go:149` fait de même avec une graine de test commune (`testutil.ControlSeed`).",
         "Banc : `simworker.go:111` et `legacy.go:48` dialent avec `DialOption(id, WorkerToken(seed, id))` (le `LegacyWorker` de A3 doit envoyer le sien pour que son refus reste celui que A3 attend). `TestD2_DuplicatedAndMisorderedEvents` (`scenarios_lifecycle_test.go:192`) envoie ses `IngestSandboxEvent` avec `c.Orchestrator()`, sans jeton : remplace-le par `c.OrchestratorAs(\"w1\")`, sinon il reçoit `Unauthenticated` au lieu du `FailedPrecondition` qu'il attend. `Orchestrator()` reste pour F1.",
-        "Local : les vrais workers n'envoient pas encore de jeton (tâche 3.8) ; `sandbox-start` pose donc `FIRE2_CONTROL_AUTH=off` pour l'API, et tu relances à la main l'API d'essai de 1.8 avec `FIRE2_CONTROL_AUTH=off` (sans graine elle refuse de démarrer, et avec une graine elle refuserait le worker d'essai), et `docs/ARCHITECTURE.md` note l'ordre : workers d'abord, orchestrateur ensuite. L'état entre 3.7 et 3.8 ne se déploie pas tel quel sur une flotte qui tourne : fais 3.8 avant de poser une graine en ligne.",
+        "Local : les vrais workers n'envoient pas encore de jeton (tâche 3.8) ; `sandbox-start` pose donc `FIRE2_CONTROL_AUTH=off` pour l'API, et tu relances à la main l'API d'essai de 1.7 avec `FIRE2_CONTROL_AUTH=off` (sans graine elle refuse de démarrer, et avec une graine elle refuserait le worker d'essai), et `docs/ARCHITECTURE.md` note l'ordre : workers d'abord, orchestrateur ensuite. L'état entre 3.7 et 3.8 ne se déploie pas tel quel sur une flotte qui tourne : fais 3.8 avant de poser une graine en ligne.",
         "Lance les six scénarios de la preuve, puis la suite complète du banc : les 21 scénarios existants passent avec le contrôle actif."
       ],
       "ou": [
@@ -778,12 +778,12 @@
       "minutes": 90,
       "piece": "w.porte",
       "but": "L'orchestrateur présente à chaque appel vers un worker le jeton de ce worker, lié à son id. Un ancien worker l'ignore : rien ne casse à ce stade.",
-      "pourquoi": "Le worker, root sur sa machine, sert `CreateSandbox`, `RemoveSandbox` et `ExecInSandbox` à quiconque joint son port (`worker/grpc_client.go:204`). Avant que le worker exige un jeton (3.13), l'orchestrateur doit déjà l'envoyer, sinon le déploiement coupe les `exec` entre les deux. `WorkerClient` ne reçoit aujourd'hui que l'adresse : il ne sait pas pour quel worker il diale.",
+      "pourquoi": "Le worker, root sur sa machine, sert `CreateSandbox`, `RemoveSandbox` et `ExecInSandbox` à quiconque joint son port (`worker/grpc_client.go:204`). Avant que le worker exige un jeton (3.11), l'orchestrateur doit déjà l'envoyer, sinon le déploiement coupe les `exec` entre les deux. `WorkerClient` ne reçoit aujourd'hui que l'adresse : il ne sait pas pour quel worker il diale.",
       "pas": [
         "Rouge d'abord : `TestWorkerClientPresentsTheWorkerToken` dans `worker_pool_test.go`. Un faux serveur de worker installe `controlauth.WorkerServerOptions(\"w1\", WorkerToken(seed, \"w1\"))` (de 3.6). Un client ouvert pour `w1` appelle `GetWorkerInfo` et réussit ; un client ouvert pour `w2` sur la même adresse reçoit `Unauthenticated`. Le test ne compile pas : le pool ne prend pas d'id de worker.",
         "Orchestrateur : `WorkerClient(ctx, address)` (`worker_pool.go:56`) devient `WorkerClient(ctx, workerID, address)`. Les cinq appelants ont la ligne `worker` sous la main : `remove_sandbox.go:32`, `http.go:386`, `http.go:562`, `create_sandbox_worker.go:266` et `:390`. `NewClient` (`orchestrator/grpc_client.go:32`) prend les credentials ; il a trois autres appelants dans `grpc_client.go` (lignes 91, 114 et 127) et un dans `worker_pool_test.go:103`. `DestroySandboxOnWorker` (ligne 126) n'a pas d'id de worker et personne ne l'appelle : après `grep -rn DestroySandboxOnWorker .`, supprime-la.",
         "La connexion (`worker_pool.go:83`) ajoute `controlauth.DialOption(workerID, WorkerToken(seed, workerID))` ; la graine arrive par `orchestrator.SetWorkerAuth(seeds)`, appelé une fois par `cmd/api` quand `ControlSeeds` n'est pas vide. Sans graine (`FIRE2_CONTROL_AUTH=off`), aucun jeton n'est envoyé.",
-        "Dans la section de `docs/ARCHITECTURE.md` écrite à la tâche 3.6, note l'ordre de ce changement : orchestrateur d'abord (il envoie un jeton que l'ancien worker ignore), workers ensuite (3.13). Ajoute dans la même section la règle générale pour la suite : un champ ajouté à ce que le worker envoie, l'orchestrateur d'abord ; un nouvel appel de l'orchestrateur vers le worker, les workers d'abord ; une version ou un protocole minimum se relève en dernier, quand tous les workers annoncent le nouveau niveau."
+        "Dans la section de `docs/ARCHITECTURE.md` écrite à la tâche 3.6, note l'ordre de ce changement : orchestrateur d'abord (il envoie un jeton que l'ancien worker ignore), workers ensuite (3.11). Ajoute dans la même section la règle générale pour la suite : un champ ajouté à ce que le worker envoie, l'orchestrateur d'abord ; un nouvel appel de l'orchestrateur vers le worker, les workers d'abord ; une version ou un protocole minimum se relève en dernier, quand tous les workers annoncent le nouveau niveau."
       ],
       "ou": [
         {
@@ -839,7 +839,7 @@
         "points": [
           "Le jeton est lié à l'id : sans lui, le pool ne sait pas quel jeton calculer pour cette connexion.",
           "Les credentials par appel sont fixés à l'ouverture de la connexion, donc avec l'id du worker qui l'a ouverte.",
-          "Orchestrateur d'abord : l'ancien worker ignore le jeton, rien ne casse. Workers d'abord (3.13) : ils exigent un jeton que l'orchestrateur n'envoie pas encore, et `CreateSandbox` et `ExecInSandbox` reviennent `Unauthenticated`."
+          "Orchestrateur d'abord : l'ancien worker ignore le jeton, rien ne casse. Workers d'abord (3.11) : ils exigent un jeton que l'orchestrateur n'envoie pas encore, et `CreateSandbox` et `ExecInSandbox` reviennent `Unauthenticated`."
         ]
       },
       "indices": [
@@ -852,10 +852,10 @@
       "deps": [
         "3.8"
       ],
-      "prediction": "Si l'orchestrateur envoie un jeton à un worker qui n'a pas encore l'intercepteur de 3.13, l'appel réussit-il ? Écris ta réponse avant de relire `grpc.NewServer` dans `ServeGRPC`."
+      "prediction": "Si l'orchestrateur envoie un jeton à un worker qui n'a pas encore l'intercepteur de 3.11, l'appel réussit-il ? Écris ta réponse avant de relire `grpc.NewServer` dans `ServeGRPC`."
     },
     {
-      "id": "3.12",
+      "id": "3.10",
       "titre": "Lister les workers sans adresse",
       "minutes": 60,
       "piece": "w.porte",
@@ -917,7 +917,7 @@
       ]
     },
     {
-      "id": "3.13",
+      "id": "3.11",
       "titre": "Exiger le jeton de l'orchestrateur côté worker",
       "minutes": 105,
       "piece": "w.porte",
@@ -927,7 +927,7 @@
         "Rouge d'abord : `TestF4_WorkerRefusesCallsWithoutTheOrchestratorToken` dans `scenarios_control_test.go`. Après `AddWorker`, appelle directement le port du worker (`SimWorker.Port()`, `simworker.go:188`) sans jeton puis avec le jeton d'un autre id : `Unauthenticated` les deux fois ; puis `c.Create()` par l'API réussit, parce que l'orchestrateur porte le bon jeton.",
         "Worker : `cmd/worker/main.go:131` passe `controlauth.WorkerServerOptions(workerID, token)` à `ServeGRPC` (qui accepte déjà des `grpc.ServerOption`, `grpc_client.go:204`) ; la chaîne qui contient `TimingInterceptor` (`grpc_client.go:216`) reste. Avec `FIRE2_CONTROL_AUTH=off`, `cmd/worker` ne passe aucune option : c'est l'état intermédiaire du déploiement, le worker envoie son jeton (3.8) sans exiger celui de l'orchestrateur.",
         "Bancs : ajoute `controlauth.AnyWorkerServerOptions(seed)`, qui accepte le jeton valide de n'importe quel id (les faux serveurs ne connaissent pas le leur), et installe-le dans `testutil/fakeworker.go:161`, `app_integration_test.go:277`, `test/minimal_config_test.go:52` et `worker_pool_test.go:175`. `simworker.go:127` et `legacy.go:54` connaissent leur id et prennent `WorkerServerOptions`. Chaque paquet de test qui passe par `WorkerClient` appelle `SetWorkerAuth(testutil.ControlSeed)` dans un `TestMain`, et `newCluster` aussi.",
-        "Dans la section de `docs/ARCHITECTURE.md` écrite à la tâche 3.6, ajoute que ce changement vient en dernier : workers ensuite, une fois l'orchestrateur de 3.9 déployé. Pour livrer 3.8 et 3.13 ensemble sur une flotte qui tourne, passe par l'état intermédiaire avec `FIRE2_CONTROL_AUTH=off` côté worker, puis retire-le."
+        "Dans la section de `docs/ARCHITECTURE.md` écrite à la tâche 3.6, ajoute que ce changement vient en dernier : workers ensuite, une fois l'orchestrateur de 3.9 déployé. Pour livrer 3.8 et 3.11 ensemble sur une flotte qui tourne, passe par l'état intermédiaire avec `FIRE2_CONTROL_AUTH=off` côté worker, puis retire-le."
       ],
       "ou": [
         {
@@ -981,10 +981,10 @@
         ]
       },
       "question": {
-        "q": "Dans quel ordre déployer 3.8, 3.9 puis 3.13 sur une flotte qui tourne, et que voit-on si on inverse l'ordre pour 3.13 ?",
+        "q": "Dans quel ordre déployer 3.8, 3.9 puis 3.11 sur une flotte qui tourne, et que voit-on si on inverse l'ordre pour 3.11 ?",
         "points": [
           "3.8 : workers d'abord (ils envoient un jeton que l'ancien orchestrateur ignore), orchestrateur ensuite.",
-          "3.9 : orchestrateur d'abord (il envoie un jeton que l'ancien worker ignore), workers ensuite avec 3.13.",
+          "3.9 : orchestrateur d'abord (il envoie un jeton que l'ancien worker ignore), workers ensuite avec 3.11.",
           "À l'envers, le worker exige un jeton que l'orchestrateur n'envoie pas : les heartbeats passent encore, mais `CreateSandbox` et `ExecInSandbox` reviennent `Unauthenticated`.",
           "`FIRE2_CONTROL_AUTH=off` côté worker donne l'état intermédiaire : il envoie sans exiger."
         ]
@@ -1001,7 +1001,7 @@
       ]
     },
     {
-      "id": "3.14",
+      "id": "3.12",
       "titre": "Rejouer trois refus et le chemin qui marche",
       "minutes": 105,
       "piece": "w.porte",
@@ -1010,7 +1010,7 @@
       "pas": [
         "Écris `cmd/ctlprobe/main.go`, une sonde d'une cinquantaine de lignes : `-addr`, `-worker-id` et `-token` (vide permis). Elle envoie un `RegisterWorker` d'un worker fictif, avec `controlauth.DialOption` quand un jeton est donné, et imprime une ligne `code=<nom du code gRPC>` (`code=OK` si l'appel passe). Elle prend toujours un id fictif, jamais celui du worker d'essai ni son jeton : un `RegisterWorker` accepté sous le vrai id écraserait son adresse (`repository.go:118`) et monterait son jeton de fencing (`repository.go:129`), donc écarterait le vrai processus.",
         "Rassemble dans le tableau du `README.md` toutes les variables de l'étape : `FIRE2_ALLOW_PUBLIC_GRPC_BIND`, `FIRE2_CONTROL_SEED`, `FIRE2_CONTROL_SEED_PREVIOUS`, `FIRE2_CONTROL_AUTH`, `WORKER_TOKEN`, `SIGNUP_INVITE_CODES`, `SIGNUP_OPEN`, `FIRE2_DEV_PASSWORD`, `FIRE2_API_KEY`. Si tu as fait 3.4, ajoute `SANDBOX_MAX_PER_USER` et `SANDBOX_MAX_TTL`.",
-        "Redéploie la pile d'essai de 1.9 par ton script hors suivi `~/fire2-essai.sh` (build puis playbook `ansible/essai.yml`, écrit en 1.9), workers d'abord (ordre de `docs/ARCHITECTURE.md`), avec `FIRE2_CONTROL_SEED` exportée dans le terminal (le rôle en tire `WORKER_TOKEN`) et `FIRE2_CONTROL_AUTH` absent. Puis relance l'API à la main comme en 1.8 (`go run ./cmd/api`), avec `FIRE2_CONTROL_SEED` en plus. Exporte `ORCH_GRPC` (`127.0.0.1:7001` pour cette pile).",
+        "Redéploie la pile d'essai de 1.8 par ton script hors suivi `~/fire2-essai.sh` (build puis playbook `ansible/essai.yml`, écrit en 1.8), workers d'abord (ordre de `docs/ARCHITECTURE.md`), avec `FIRE2_CONTROL_SEED` exportée dans le terminal (le rôle en tire `WORKER_TOKEN`) et `FIRE2_CONTROL_AUTH` absent. Puis relance l'API à la main comme en 1.7 (`go run ./cmd/api`), avec `FIRE2_CONTROL_SEED` en plus. Exporte `ORCH_GRPC` (`127.0.0.1:7001` pour cette pile).",
         "Lance la commande, colle la sortie, puis relis la ligne `sans_jeton` : le code doit venir de l'intercepteur (`Unauthenticated`), pas d'une connexion refusée (`Unavailable`). `f2 clean` attend jusqu'à 60 s la fin du nettoyage, puis `f2 inv apres` compte ce qui reste sur la machine du worker."
       ],
       "ou": [
@@ -1043,7 +1043,7 @@
       "demo": "Tu lances la commande : trois appels sont refusés (sans jeton, avec le jeton d'un autre worker, inscription anonyme), une sandbox se crée et répond avec les bons jetons, la liste des workers ne montre aucune adresse, les 25 scénarios du banc de divergence passent, et rien ne reste sur la machine du worker.",
       "apres": "Le plan de contrôle est fermé : trois refus, un chemin qui marche et 25 scénarios de divergence verts.",
       "preuve": {
-        "avant": "Dans ce terminal, `ORCH_GRPC` (adresse gRPC de l'orchestrateur d'essai, avec son port) et `FIRE2_CONTROL_SEED` (sa graine) sont exportées, ainsi que `API_HOST` et `FIRE2_HOTE` de `f2.sh`. Docker tourne, la pile d'essai est redéployée comme au pas 3 (avec jetons), et la machine du worker est déclarée machine d'essai (`f2 essai`, fait en 1.9).",
+        "avant": "Dans ce terminal, `ORCH_GRPC` (adresse gRPC de l'orchestrateur d'essai, avec son port) et `FIRE2_CONTROL_SEED` (sa graine) sont exportées, ainsi que `API_HOST` et `FIRE2_HOTE` de `f2.sh`. Docker tourne, la pile d'essai est redéployée comme au pas 3 (avec jetons), et la machine du worker est déclarée machine d'essai (`f2 essai`, fait en 1.8).",
         "commandes": "source ../fire2-roadmap/outils/f2.sh\nf2 inv avant >/dev/null\nid=essai-sonde-$$\nsonde() { go run ./cmd/ctlprobe -addr \"$ORCH_GRPC\" -worker-id \"$id\" \"$@\" 2>&1 | grep -m1 '^code='; }\necho \"== trois refus\"\necho \"sans_jeton: $(sonde)\"\necho \"jeton_autre_worker: $(sonde -token \"$(go run ./cmd/workertoken -worker-id intrus)\")\"\necho \"inscription_anonyme: $(curl -s -o /dev/null -w '%{http_code}' -X POST \"http://$API_HOST/api/auth/signup\" -H 'Content-Type: application/json' -d '{\"email\":\"anonyme@exemple.test\",\"password\":\"motdepasse-essai\"}')\"\necho \"== avec les bons jetons\"\nsb=$(f2 new) && f2 run \"$sb\" 'echo bonjour'\nf2 clean\necho \"workers_sans_session=$(curl -s -o /dev/null -w '%{http_code}' \"http://$API_HOST/api/workers\")\"\necho \"workers_liste=$(f2 api GET /api/workers | grep -v '^http=' | jq -r 'if type == \"array\" and length > 0 and all(.[]; has(\"id\") and has(\"status\") and has(\"capacity\") and has(\"last_heartbeat\") and (has(\"address\") | not) and (has(\"port\") | not)) then \"oui\" else \"non\" end' 2>/dev/null)\"\nf2 inv apres | tail -n 1\necho \"== banc de divergence\"\ngo test -tags integration -timeout 30m -count=1 -v ./test/divergence/ 2>&1 | grep -E '^(--- |ok|FAIL)'\n",
         "attendu": "Les trois refus portent un code d'authentification (ou 403), la sandbox répond `bonjour` avec `exit=0`, `GET /api/workers` demande une session et rend les workers sans adresse, le worker n'a aucun résidu, et le banc de divergence affiche 25 scénarios au vert.",
         "controles": [
@@ -1105,8 +1105,8 @@
         "3.1",
         "3.2",
         "3.3",
-        "3.13",
-        "3.12"
+        "3.11",
+        "3.10"
       ]
     }
   ],

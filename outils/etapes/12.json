@@ -50,7 +50,7 @@
     "seuilbas"
    ],
    "preuve": {
-    "avant": "À faire une fois dans ce terminal : `export API_HOST=localhost:8081`, `export FIRE2_HOTE=<nom ssh du worker d'essai ou local>`, `source ../fire2-roadmap/outils/f2.sh`. Ta machine d'essai est déclarée une fois par `f2 essai` (tâche 1.9), sinon `f2h` refuse. Lance la preuve sur un worker au repos : d'autres sandboxes feraient bouger les compteurs.",
+    "avant": "À faire une fois dans ce terminal : `export API_HOST=localhost:8081`, `export FIRE2_HOTE=<nom ssh du worker d'essai ou local>`, `source ../fire2-roadmap/outils/f2.sh`. Ta machine d'essai est déclarée une fois par `f2 essai` (tâche 1.8), sinon `f2h` refuse. Lance la preuve sur un worker au repos : d'autres sandboxes feraient bouger les compteurs.",
     "commandes": "pool=$(f2h '. /etc/fire2/thinpool.conf; echo $POOL_NAME')\nused() { f2h \"dmsetup status $pool\" | awk '{split($6,a,\"/\"); print a[1]}'; }\necho \"== sandbox et écriture de 32 Mio\"\nid=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":600}')\nf2h \"dmsetup table fire2-sb-$id\"\na=$(used)\nf2 run $id 'dd if=/dev/urandom of=/home/user/blob bs=1M count=32 status=none && sync'\nm=$(used)\necho \"apres_sync_blocs=$((m-a))\"\nfor i in $(seq 1 30); do b=$(used); [ $((b-a)) -ge 400 ] && break; sleep 3; done\necho \"ecrits_blocs=$((b-a))\"\necho \"== suppression\"\nf2 rm $id; sleep 10\nc=$(used)\necho \"rendus_blocs=$((b-c))\"\n",
     "attendu": "32 Mio écrits font monter le compteur d'environ 512 blocs de 64 Kio, un peu plus avec le journal, mais pas tout de suite après le `sync`. La suppression en rend à peu près autant. Non vérifié ici : les nombres exacts et le délai d'arrivée des blocs (le noyau de l'hôte le décide).",
     "controles": [
@@ -87,8 +87,8 @@
     "Question : à quel moment vois-tu le compteur bouger, et qu'est-ce qui l'a fait bouger ?"
    ],
    "apres": "Un volume de sandbox ne consomme des blocs du pool qu'une fois ses écritures sorties du cache de pages de l'hôte, et la suppression de la sandbox les rend au pool.",
-   "exemple_sortie": "fire2-quest 12.1 ACDEF\n== sandbox et écriture de 32 Mio\n0 4194304 thin 253:7 61423\nexit=0\napres_sync_blocs=6\necrits_blocs=531\n== suppression\nsuppression http=202\nrendus_blocs=538",
-   "exemple_rate": "fire2-quest 12.1 ACDEF\n== sandbox et écriture de 32 Mio\n0 4194304 thin 253:7 61423\nexit=0\napres_sync_blocs=2\necrits_blocs=2\n== suppression\nsuppression http=202\nrendus_blocs=3"
+   "exemple_sortie": "== sandbox et écriture de 32 Mio\n0 4194304 thin 253:7 61423\nexit=0\napres_sync_blocs=6\necrits_blocs=531\n== suppression\nsuppression http=202\nrendus_blocs=538",
+   "exemple_rate": "== sandbox et écriture de 32 Mio\n0 4194304 thin 253:7 61423\nexit=0\napres_sync_blocs=2\necrits_blocs=2\n== suppression\nsuppression http=202\nrendus_blocs=3"
   },
   {
    "id": "12.2",
@@ -182,8 +182,8 @@
     "Question : que doit voir un appelant qui réessaie toutes les quelques secondes quand le pool est sous son seuil ?"
    ],
    "apres": "Le worker lit le statut du pool et refuse de créer un volume sous le seuil bas, avec une erreur que l'appelant peut distinguer.",
-   "exemple_sortie": "fire2-quest 12.2 ACDEF\n=== RUN   TestParsePoolStatus\n--- PASS: TestParsePoolStatus (0.00s)\n=== RUN   TestParsePoolStatusReal\n    pool_test.go:231: usage: used=1873 total=327680 mode=rw\n--- PASS: TestParsePoolStatusReal (0.00s)\n=== RUN   TestPoolRoomRefuses\n--- PASS: TestPoolRoomRefuses (0.00s)\n=== RUN   TestCreateVolumeRefusesUnderLowWater\n--- PASS: TestCreateVolumeRefusesUnderLowWater (0.00s)\nPASS\nok  \tgithub/nallanos/fire2/internal/packages/thin\t0.005s",
-   "exemple_rate": "fire2-quest 12.2 ACDEF\n=== RUN   TestParsePoolStatus\n--- PASS: TestParsePoolStatus (0.00s)\n=== RUN   TestParsePoolStatusReal\n    pool_test.go:226: FIRE2_TEST_POOL_STATUS is empty\n--- FAIL: TestParsePoolStatusReal (0.00s)\n=== RUN   TestPoolRoomRefuses\n--- PASS: TestPoolRoomRefuses (0.00s)\n=== RUN   TestCreateVolumeRefusesUnderLowWater\n--- FAIL: TestCreateVolumeRefusesUnderLowWater (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/thin\t0.004s"
+   "exemple_sortie": "=== RUN   TestParsePoolStatus\n--- PASS: TestParsePoolStatus (0.00s)\n=== RUN   TestParsePoolStatusReal\n    pool_test.go:231: usage: used=1873 total=327680 mode=rw\n--- PASS: TestParsePoolStatusReal (0.00s)\n=== RUN   TestPoolRoomRefuses\n--- PASS: TestPoolRoomRefuses (0.00s)\n=== RUN   TestCreateVolumeRefusesUnderLowWater\n--- PASS: TestCreateVolumeRefusesUnderLowWater (0.00s)\nPASS\nok  \tgithub/nallanos/fire2/internal/packages/thin\t0.005s",
+   "exemple_rate": "=== RUN   TestParsePoolStatus\n--- PASS: TestParsePoolStatus (0.00s)\n=== RUN   TestParsePoolStatusReal\n    pool_test.go:226: FIRE2_TEST_POOL_STATUS is empty\n--- FAIL: TestParsePoolStatusReal (0.00s)\n=== RUN   TestPoolRoomRefuses\n--- PASS: TestPoolRoomRefuses (0.00s)\n=== RUN   TestCreateVolumeRefusesUnderLowWater\n--- FAIL: TestCreateVolumeRefusesUnderLowWater (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/thin\t0.004s"
   },
   {
    "id": "12.3",
@@ -270,8 +270,8 @@
     "Question : quelle borne protège un checkpoint si quelqu'un règle `FIRST_SANDBOX_ID` plus haut dans la configuration ?"
    ],
    "apres": "Les checkpoints ont leur plage d'identifiants et un fichier de lien, et la purge du démarrage ne vise plus que les volumes de sandbox.",
-   "exemple_sortie": "fire2-quest 12.3 ACDEF\n=== RUN   TestCheckpointIDRange\n--- PASS: TestCheckpointIDRange (0.00s)\n=== RUN   TestPurgeFilter\n--- PASS: TestPurgeFilter (0.03s)\nPASS\nok  \tgithub/nallanos/fire2/internal/packages/thin\t0.041s",
-   "exemple_rate": "fire2-quest 12.3 ACDEF\n=== RUN   TestCheckpointIDRange\n--- PASS: TestCheckpointIDRange (0.00s)\n=== RUN   TestPurgeFilter\n    pool_test.go:301: purge: identifiant de checkpoint 5000000 supprimé, attendu conservé\n--- FAIL: TestPurgeFilter (0.02s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/thin\t0.030s"
+   "exemple_sortie": "=== RUN   TestCheckpointIDRange\n--- PASS: TestCheckpointIDRange (0.00s)\n=== RUN   TestPurgeFilter\n--- PASS: TestPurgeFilter (0.03s)\nPASS\nok  \tgithub/nallanos/fire2/internal/packages/thin\t0.041s",
+   "exemple_rate": "=== RUN   TestCheckpointIDRange\n--- PASS: TestCheckpointIDRange (0.00s)\n=== RUN   TestPurgeFilter\n    pool_test.go:301: purge: identifiant de checkpoint 5000000 supprimé, attendu conservé\n--- FAIL: TestPurgeFilter (0.02s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/thin\t0.030s"
   },
   {
    "id": "12.4",
@@ -360,8 +360,8 @@
     "Question : à quel instant précis le contenu de l'origine est-il celui que tu veux figer, et qui peut encore écrire à cet instant ?"
    ],
    "apres": "Le package `thin` fige un volume, le rouvre dans un volume de sandbox et le supprime, avec des identifiants que la purge du démarrage ne vise plus.",
-   "exemple_sortie": "fire2-quest 12.4 ACDEF\n=== RUN   TestPoolCheckpointRoundTrip\n    pool_test.go:262: checkpoint: relu=oui apres_origine_supprimee=oui\n--- PASS: TestPoolCheckpointRoundTrip (0.41s)\nPASS\nok  \tgithub/nallanos/fire2/internal/packages/thin\t0.427s",
-   "exemple_rate": "fire2-quest 12.4 ACDEF\n=== RUN   TestPoolCheckpointRoundTrip\n    pool_test.go:251: motif relu dans le checkpoint : zéros, attendu le motif d'avant le gel\n--- FAIL: TestPoolCheckpointRoundTrip (0.38s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/thin\t0.402s"
+   "exemple_sortie": "=== RUN   TestPoolCheckpointRoundTrip\n    pool_test.go:262: checkpoint: relu=oui apres_origine_supprimee=oui\n--- PASS: TestPoolCheckpointRoundTrip (0.41s)\nPASS\nok  \tgithub/nallanos/fire2/internal/packages/thin\t0.427s",
+   "exemple_rate": "=== RUN   TestPoolCheckpointRoundTrip\n    pool_test.go:251: motif relu dans le checkpoint : zéros, attendu le motif d'avant le gel\n--- FAIL: TestPoolCheckpointRoundTrip (0.38s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/thin\t0.402s"
   },
   {
    "id": "12.5",
@@ -373,7 +373,7 @@
    "pourquoi": "Firecracker n'écrit pas le disque avec `O_DIRECT` (non vérifié ici : ton test rouge le montrera) : ses écritures passent par le cache de pages de l'hôte, que le pool ne voit pas. Le cache de pages de l'invité n'est dans aucun fichier de disque : un checkpoint pris sans précaution manque des écritures que l'invité croit finies.",
    "pas": [
     "Écris d'abord, rouge, `TestJailerCheckpointConsistent` (étiquette `jailer_e2e`, près de `TestJailerCreateExecDeleteLoop`, pendant que `fire2-worker` est arrêté sur le worker d'essai : son audit de 30 s détruit toute sandbox du dossier qu'il ne suit pas) : crée une sandbox, écris un fichier de contenu connu dans l'invité, prends le checkpoint, rouvre-le dans un volume temporaire, lance `e2fsck -fn` dessus, relis le fichier avec `debugfs -R cat`, puis vérifie que la sandbox répond encore à un `exec`. Il journalise `checkpoint: fsck_gelee=0 fichier=ok sandbox_repond=oui`.",
-    "Regarde ce que l'invité sait faire pour empêcher ses propres écritures pendant que l'hôte copie, et vérifie que l'outil existe dans l'image que le test démarre (`FIRECRACKER_IMAGE_DIR`, non vérifié ici). S'il manque, rebâtis l'image (`make image NAME=dev`, tâche 9.14) et réimporte-la dans le pool (tâche 9.5). `Manager.Exec` lance les commandes en root (seuls les processus de fond passent sous `user`, tâche 8.11) : aucune option d'utilisateur à ajouter.",
+    "Regarde ce que l'invité sait faire pour empêcher ses propres écritures pendant que l'hôte copie, et vérifie que l'outil existe dans l'image que le test démarre (`FIRECRACKER_IMAGE_DIR`, non vérifié ici). S'il manque, rebâtis l'image (`make image NAME=dev`, tâche 9.3) et réimporte-la dans le pool (tâche 9.6). `Manager.Exec` lance les commandes en root (seuls les processus de fond passent sous `user`, tâche 8.12) : aucune option d'utilisateur à ajouter.",
     "Ajoute `Manager.Checkpoint`. Décide qui l'exécute : l'acteur de la sandbox (une commande à la fois) ou l'appelant. `Manager.Exec` appelle la VM sans passer par l'acteur : regarde ce que cela implique pendant le gel.",
     "Écris la prise du checkpoint dans l'ordre que ton test rouge justifie. Borne chaque attente, et remets en état ce que tu as modifié même en cas d'échec ou d'annulation du contexte.",
     "Ajoute un second cas au test : une sandbox arrêtée par `Manager.Stop` (une coupure de courant), checkpoint, `e2fsck -fn`. Écris en commentaire ce que dit `e2fsck` et pourquoi un checkpoint de sandbox en marche vaut mieux.",
@@ -463,8 +463,8 @@
     "Question : que sait-on d'une écriture quand `sync` a rendu la main dans l'invité ?"
    ],
    "apres": "Un checkpoint pris sur une sandbox en marche donne un système de fichiers propre qui contient ce que l'invité avait écrit, et la sandbox d'origine continue de répondre.",
-   "exemple_sortie": "fire2-quest 12.5 ACDEF\n=== RUN   TestJailerCheckpointConsistent\n    jailer_e2e_test.go:1021: arretee: e2fsck_code=4 (journal non rejoue, observe)\n    jailer_e2e_test.go:1034: checkpoint: fsck_gelee=0 fichier=ok sandbox_repond=oui\n--- PASS: TestJailerCheckpointConsistent (6.82s)\nPASS\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t6.911s",
-   "exemple_rate": "fire2-quest 12.5 ACDEF\n=== RUN   TestJailerCheckpointConsistent\n    jailer_e2e_test.go:1012: checkpoint: fsck_gelee=0 fichier=absent sandbox_repond=oui\n--- FAIL: TestJailerCheckpointConsistent (6.20s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t6.301s"
+   "exemple_sortie": "=== RUN   TestJailerCheckpointConsistent\n    jailer_e2e_test.go:1021: arretee: e2fsck_code=4 (journal non rejoue, observe)\n    jailer_e2e_test.go:1034: checkpoint: fsck_gelee=0 fichier=ok sandbox_repond=oui\n--- PASS: TestJailerCheckpointConsistent (6.82s)\nPASS\nok  \tgithub/nallanos/fire2/internal/packages/sandboxmgr\t6.911s",
+   "exemple_rate": "=== RUN   TestJailerCheckpointConsistent\n    jailer_e2e_test.go:1012: checkpoint: fsck_gelee=0 fichier=absent sandbox_repond=oui\n--- FAIL: TestJailerCheckpointConsistent (6.20s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/sandboxmgr\t6.301s"
   },
   {
    "id": "12.6",
@@ -547,8 +547,8 @@
     "Question : que doit répondre `GET` pour une ligne d'un autre utilisateur, et que révèle un 403 qu'un 404 ne révèle pas ?"
    ],
    "apres": "L'orchestrateur a une table pour ses checkpoints et sait relire une ligne sans la montrer à un autre utilisateur.",
-   "exemple_sortie": "fire2-quest 12.6 ACDEF\n--- PASS: TestSnapshotRepositoryRoundTrip (1.84s)\nok  \tgithub/nallanos/fire2/internal/packages/snapshot\t1.902s\n--- PASS: TestGetSnapshotRoute (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.071s",
-   "exemple_rate": "fire2-quest 12.6 ACDEF\n--- PASS: TestSnapshotRepositoryRoundTrip (1.79s)\nok  \tgithub/nallanos/fire2/internal/packages/snapshot\t1.851s\n--- FAIL: TestGetSnapshotRoute (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/orchestrator\t0.068s"
+   "exemple_sortie": "--- PASS: TestSnapshotRepositoryRoundTrip (1.84s)\nok  \tgithub/nallanos/fire2/internal/packages/snapshot\t1.902s\n--- PASS: TestGetSnapshotRoute (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.071s",
+   "exemple_rate": "--- PASS: TestSnapshotRepositoryRoundTrip (1.79s)\nok  \tgithub/nallanos/fire2/internal/packages/snapshot\t1.851s\n--- FAIL: TestGetSnapshotRoute (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/orchestrator\t0.068s"
   },
   {
    "id": "12.7",
@@ -640,8 +640,8 @@
     "Question : l'appel au worker est long et synchrone. Quel délai lui donnes-tu, et que répond l'API s'il est dépassé alors que le worker a fini ?"
    ],
    "apres": "L'orchestrateur sait qu'un checkpoint existe, à qui il est et sur quel worker, et l'API rend son identifiant sans geler la sandbox.",
-   "exemple_sortie": "fire2-quest 12.7 ACDEF\nexit=0\n== checkpoint\n{\"snapshot_id\":\"3f6c1d0e-5a52-4b7e-9a1c-0c2f6d9b7e11\",\"status\":\"ready\"}\nhttp=201\n== relecture\n{\"id\":\"3f6c1d0e-5a52-4b7e-9a1c-0c2f6d9b7e11\",\"status\":\"ready\",\"created_at\":\"2026-12-23T10:12:00Z\"}\nhttp=200\nstatut_relu=ready\n== cas refusés\nsnapshot not found\nhttp=404\nsandbox not found\nhttp=404\n== la sandbox répond encore\nvaleur-12-7\nexit=0\n== tests\n--- PASS: TestCheckpointSandboxRoute (0.01s)\nok  \tgithub/nallanos/fire2/test/divergence\t14.2s\nsuppression http=202",
-   "exemple_rate": "fire2-quest 12.7 ACDEF\nexit=0\n== checkpoint\nfailed to checkpoint sandbox\nhttp=500\n== relecture\nsnapshot not found\nhttp=404\nstatut_relu=\n== cas refusés\nsnapshot not found\nhttp=404\nsandbox not found\nhttp=404\n== la sandbox répond encore\nexit=1\n== tests\n--- FAIL: TestCheckpointSandboxRoute (0.01s)\nFAIL\nsuppression http=202"
+   "exemple_sortie": "exit=0\n== checkpoint\n{\"snapshot_id\":\"3f6c1d0e-5a52-4b7e-9a1c-0c2f6d9b7e11\",\"status\":\"ready\"}\nhttp=201\n== relecture\n{\"id\":\"3f6c1d0e-5a52-4b7e-9a1c-0c2f6d9b7e11\",\"status\":\"ready\",\"created_at\":\"2026-12-23T10:12:00Z\"}\nhttp=200\nstatut_relu=ready\n== cas refusés\nsnapshot not found\nhttp=404\nsandbox not found\nhttp=404\n== la sandbox répond encore\nvaleur-12-7\nexit=0\n== tests\n--- PASS: TestCheckpointSandboxRoute (0.01s)\nok  \tgithub/nallanos/fire2/test/divergence\t14.2s\nsuppression http=202",
+   "exemple_rate": "exit=0\n== checkpoint\nfailed to checkpoint sandbox\nhttp=500\n== relecture\nsnapshot not found\nhttp=404\nstatut_relu=\n== cas refusés\nsnapshot not found\nhttp=404\nsandbox not found\nhttp=404\n== la sandbox répond encore\nexit=1\n== tests\n--- FAIL: TestCheckpointSandboxRoute (0.01s)\nFAIL\nsuppression http=202"
   },
   {
    "id": "12.8",
@@ -739,8 +739,8 @@
     "Question : que se passe-t-il si la ligne `snapshots` dit `ready` mais que le worker a perdu le fichier de lien du checkpoint ?"
    ],
    "apres": "Une sandbox créée avec `from` repart du disque du checkpoint, sur le worker qui le détient, et ses écritures n'atteignent ni l'original ni le checkpoint.",
-   "exemple_sortie": "fire2-quest 12.8 ACDEF\nexit=0\n== depuis le checkpoint\nvaleur-12-8\nexit=0\n== indépendance\necrit=0\nexit=0\nabsent=0\nexit=0\n== cas refusés\nsnapshot not found\nhttp=404\nimage and from are exclusive\nhttp=400\n== tests\n--- PASS: TestCreateFromCheckpointKeepsItsWorker (0.03s)\n--- PASS: TestCreateFromCheckpointWorkerFull (0.02s)\nsuppression http=202\nsuppression http=202",
-   "exemple_rate": "fire2-quest 12.8 ACDEF\nexit=0\n== depuis le checkpoint\ncat: /home/user/marqueur: No such file or directory\nexit=1\n== indépendance\necrit=0\nexit=0\nabsent=1\nexit=0\n== cas refusés\nsnapshot not found\nhttp=404\nhttp=201\n== tests\n--- FAIL: TestCreateFromCheckpointWorkerFull (0.02s)\nFAIL\nsuppression http=202"
+   "exemple_sortie": "exit=0\n== depuis le checkpoint\nvaleur-12-8\nexit=0\n== indépendance\necrit=0\nexit=0\nabsent=0\nexit=0\n== cas refusés\nsnapshot not found\nhttp=404\nimage and from are exclusive\nhttp=400\n== tests\n--- PASS: TestCreateFromCheckpointKeepsItsWorker (0.03s)\n--- PASS: TestCreateFromCheckpointWorkerFull (0.02s)\nsuppression http=202\nsuppression http=202",
+   "exemple_rate": "exit=0\n== depuis le checkpoint\ncat: /home/user/marqueur: No such file or directory\nexit=1\n== indépendance\necrit=0\nexit=0\nabsent=1\nexit=0\n== cas refusés\nsnapshot not found\nhttp=404\nhttp=201\n== tests\n--- FAIL: TestCreateFromCheckpointWorkerFull (0.02s)\nFAIL\nsuppression http=202"
   },
   {
    "id": "12.9",
@@ -835,8 +835,8 @@
     "Question : combien de temps une ligne `creating` peut-elle légitimement durer, et que casse un balayage trop pressé ?"
    ],
    "apres": "Un checkpoint se supprime par l'API, et une ligne restée en route est reprise sans intervention.",
-   "exemple_sortie": "fire2-quest 12.9 ACDEF\n--- PASS: TestS1_CreatingRowWithLostResponseIsSwept (3.41s)\n--- PASS: TestS2_DeletingRowIsSwept (2.97s)\nok  \tgithub/nallanos/fire2/test/divergence\t6.512s\n--- PASS: TestDeleteSnapshotRoute (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.063s",
-   "exemple_rate": "fire2-quest 12.9 ACDEF\n--- FAIL: TestS1_CreatingRowWithLostResponseIsSwept (10.02s)\n--- FAIL: TestS2_DeletingRowIsSwept (10.01s)\nFAIL\nFAIL\tgithub/nallanos/fire2/test/divergence\t20.100s\n--- PASS: TestDeleteSnapshotRoute (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.063s"
+   "exemple_sortie": "--- PASS: TestS1_CreatingRowWithLostResponseIsSwept (3.41s)\n--- PASS: TestS2_DeletingRowIsSwept (2.97s)\nok  \tgithub/nallanos/fire2/test/divergence\t6.512s\n--- PASS: TestDeleteSnapshotRoute (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.063s",
+   "exemple_rate": "--- FAIL: TestS1_CreatingRowWithLostResponseIsSwept (10.02s)\n--- FAIL: TestS2_DeletingRowIsSwept (10.01s)\nFAIL\nFAIL\tgithub/nallanos/fire2/test/divergence\t20.100s\n--- PASS: TestDeleteSnapshotRoute (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.063s"
   },
   {
    "id": "12.10",
@@ -931,8 +931,8 @@
     "Question : quelle ligne reste en base après un `kill -9` du worker en plein `DELETE`, et qui la reprend ?"
    ],
    "apres": "Un disque figé après `npm ci` repart dans une nouvelle sandbox sans réinstaller, et la suppression ne laisse ni VM, ni volume, ni checkpoint.",
-   "exemple_sortie": "fire2-quest 12.10 ACDEF\n== npm ci dans la sandbox d'origine\nis-number\nexit=0\nsuppression http=202\n== sandbox créée depuis le checkpoint, origine supprimée\ncreation_depuis_checkpoint_ms=1840\nnode_modules_dans_la_copie=1\n== e2fsck du checkpoint\nfsck=propre\n== suppression\n\nhttp=202\ncheckpoint=absent\nsuppression http=202\npool_blocs_en_trop=0\napres vm=0\napres shim=0\napres volumes=0\napres netns=0\napres cartes=0\napres cgroups=0\nresidu=0",
-   "exemple_rate": "fire2-quest 12.10 ACDEF\n== npm ci dans la sandbox d'origine\nis-number\nexit=0\nsuppression http=202\n== sandbox créée depuis le checkpoint, origine supprimée\ncreation_depuis_checkpoint_ms=1790\nnode_modules_dans_la_copie=0\n== e2fsck du checkpoint\nfsck=erreurs\n== suppression\n\nhttp=202\nfsck=propre\nsuppression http=202\npool_blocs_en_trop=531\napres vm=0\napres shim=0\napres volumes=1\npas rentré: volumes +1\nresidu=1"
+   "exemple_sortie": "== npm ci dans la sandbox d'origine\nis-number\nexit=0\nsuppression http=202\n== sandbox créée depuis le checkpoint, origine supprimée\ncreation_depuis_checkpoint_ms=1840\nnode_modules_dans_la_copie=1\n== e2fsck du checkpoint\nfsck=propre\n== suppression\n\nhttp=202\ncheckpoint=absent\nsuppression http=202\npool_blocs_en_trop=0\napres vm=0\napres shim=0\napres volumes=0\napres netns=0\napres cartes=0\napres cgroups=0\nresidu=0",
+   "exemple_rate": "== npm ci dans la sandbox d'origine\nis-number\nexit=0\nsuppression http=202\n== sandbox créée depuis le checkpoint, origine supprimée\ncreation_depuis_checkpoint_ms=1790\nnode_modules_dans_la_copie=0\n== e2fsck du checkpoint\nfsck=erreurs\n== suppression\n\nhttp=202\nfsck=propre\nsuppression http=202\npool_blocs_en_trop=531\napres vm=0\napres shim=0\napres volumes=1\npas rentré: volumes +1\nresidu=1"
   }
  ],
  "notions": {

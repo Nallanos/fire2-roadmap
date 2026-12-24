@@ -116,7 +116,7 @@
    "pas": [
     "Écris d'abord, dans `internal/packages/orchestrator/pause_reap_test.go` (modèle : `reap_sandbox_test.go`, `newReapEnv`), `TestDeleteOfPausedSandboxTearsItDown` : une sandbox `paused` avec sa ligne `pause` `ready`, puis un `DELETE`. Elle doit finir `stopped`, avec un seul `RemoveSandbox` reçu par le worker et sans ligne `pause` vivante (journalise `retraits_worker=<n>` et `lignes_pause_apres_delete=<n>`). Il échoue : aujourd'hui la réponse est 204 et rien ne bouge.",
     "Écris `TestPausedSurvivesReapers` : une `paused` plus vieille que son TTL, que le worker ne liste pas, reste `paused` après plusieurs passes du reaper (journalise `statut_apres_reapeur=<statut>`). Il passe déjà : c'est la contre-épreuve contre un futur élargissement des listes.",
-    "Corrige `deleteSandbox` (le `switch` des états terminaux et la liste de départ de `UpdateStatus`) et `CleanupSandboxWorker.Work` pour accepter `pausing`, `paused` et `resuming`. Le nettoyage demande `RemoveSandbox` au worker dont le `worker_id` est encore posé, puis supprime la ligne `pause` de la sandbox dans la transaction qui écrit l'état final. 13.13 fait de `Remove` sur une sandbox suspendue un nettoyage complet, fichiers de pause compris (`TestRemoveOfASuspendedSandboxCleansUp`) : s'il ne le fait pas chez toi, ajoute-le ici. Seule la ligne `pause` part avec la sandbox : un checkpoint ou un snapshot avec mémoire survit à son origine.",
+    "Corrige `deleteSandbox` (le `switch` des états terminaux et la liste de départ de `UpdateStatus`) et `CleanupSandboxWorker.Work` pour accepter `pausing`, `paused` et `resuming`. Le nettoyage demande `RemoveSandbox` au worker dont le `worker_id` est encore posé, puis supprime la ligne `pause` de la sandbox dans la transaction qui écrit l'état final. 13.2 fait de `Remove` sur une sandbox suspendue un nettoyage complet, fichiers de pause compris (`TestRemoveOfASuspendedSandboxCleansUp`) : s'il ne le fait pas chez toi, ajoute-le ici. Seule la ligne `pause` part avec la sandbox : un checkpoint ou un snapshot avec mémoire survit à son origine.",
     "Dans `AssignWorker`, la requête qui compte les places (`repository_postgres.go:205`) ajoute `pausing` et `resuming` (la VM existe encore) et laisse `paused` dehors. Ajoute un cas à `TestSandboxRepository_AssignWorker_RespectsCapacity`.",
     "Ne touche pas aux listes de `ClaimTTLExpired` et `ClaimLivenessExpired` : elles n'incluent pas les nouveaux statuts, c'est voulu. Ajoute un commentaire au-dessus de chacune qui le dit. Écris dans `docs/pause-orchestrateur.md` le tableau des transitions et de leur propriétaire : `running -> pausing` (handler, dans la transaction qui insère le job), `pausing -> paused` (job de pause), `pausing -> running` (pause échouée, l'étape 13 laisse la VM en marche), `paused -> resuming` (handler), `resuming -> running` (job de reprise), `resuming -> paused` (reprise refusée), `* -> cleanup_pending` (DELETE, expiration)."
    ],
@@ -215,8 +215,8 @@
    "pourquoi": "`stepAssign` tire un worker au hasard, pondéré par la charge (scheduler.go:49-82) : une reprise tirée au sort tomberait souvent sur une machine qui n'a pas les fichiers. Et un worker repassé sur une autre version de Firecracker (étape 4), un autre processeur ou un autre noyau garde son `worker_id` mais ne sait plus relire ses anciens snapshots ; sans `xsave` il n'en relit aucun (lecture du code du noyau et de Firecracker, non essayée ici sans KVM).",
    "pas": [
     "Écris d'abord `TestPlaceResumeOnHolderOnly` dans `scheduler_test.go`, sans base. Les candidats sont construits à la main ; chaque cas journalise `cas <nom> -> <résultat>`, avec ces neuf noms exacts : `holder_wins_over_lighter` (résultat `holder`), `holder_inactive` et `holder_missing` (résultat `worker_unreachable`), `holder_full` (résultat `worker_full`), `snapshot_other_fc_version`, `snapshot_other_format`, `snapshot_other_cpu`, `snapshot_other_kernel` et `worker_without_xsave` (résultat `snapshot_incompatible`).",
-    "Dans `scheduler.go`, écris `PlaceResume(candidates, snapshot)` : elle cherche le détenteur par `Worker.ID`, jamais par tirage, et rend l'une de trois erreurs typées : `ErrWorkerUnreachable` et `ErrSnapshotIncompatible` (à créer) et `ErrWorkerFull` (elle existe déjà dans `internal/packages/sandbox/errors.go`, rendue par `AssignWorker` : réutilise-la). Écris `RefusalCode(err)` qui rend `worker_unreachable`, `worker_full` ou `snapshot_incompatible` (la tâche 15.10 les met dans `error_code`). La compatibilité ne se vérifie que pour un snapshot qui a une mémoire (`kind` vaut `pause` ici, `memory` à la tâche 15.15) : un checkpoint ne garde que le disque. Pas de repli sur un autre worker : écris dans `docs/pause-orchestrateur.md` pourquoi (les fichiers ne sont qu'ici) et quand ça changera (copie entre workers, étape 20).",
-    "Ajoute `fc_version`, `state_format`, `cpu_model`, `host_kernel` et `xsave` à `GetWorkerInfoResponse` (`worker.proto`) et fais-les remplir par le worker : la version lue au démarrage (étape 4), `firecracker --snapshot-version` pour le format, la ligne `model name` de `/proc/cpuinfo` plus une empreinte de sa ligne `flags` pour le CPU (x86 ; non vérifié ici sur ARM), `uname -r` pour le noyau, et le mot `xsave` dans `flags` pour `xsave`. Règle à coder : même `fc_version`, exacte, même version majeure du format, mineure du worker au moins égale à celle du snapshot, même `cpu_model`, même `host_kernel`, `xsave` vrai. Ce sont cinq des six faits que 13.3 écrit dans la marque de pause (le sixième est le transport virtio). 13.8 compare les mêmes faits sur l'hôte, mais seulement la version majeure du format : la mineure se compare ici, avant tout appel au worker.",
+    "Dans `scheduler.go`, écris `PlaceResume(candidates, snapshot)` : elle cherche le détenteur par `Worker.ID`, jamais par tirage, et rend l'une de trois erreurs typées : `ErrWorkerUnreachable` et `ErrSnapshotIncompatible` (à créer) et `ErrWorkerFull` (elle existe déjà dans `internal/packages/sandbox/errors.go`, rendue par `AssignWorker` : réutilise-la). Écris `RefusalCode(err)` qui rend `worker_unreachable`, `worker_full` ou `snapshot_incompatible` (la tâche 15.10 les met dans `error_code`). La compatibilité ne se vérifie que pour un snapshot qui a une mémoire (`kind` vaut `pause` ici, `memory` à la tâche 15.13) : un checkpoint ne garde que le disque. Pas de repli sur un autre worker : écris dans `docs/pause-orchestrateur.md` pourquoi (les fichiers ne sont qu'ici) et quand ça changera (copie entre workers, étape 20).",
+    "Ajoute `fc_version`, `state_format`, `cpu_model`, `host_kernel` et `xsave` à `GetWorkerInfoResponse` (`worker.proto`) et fais-les remplir par le worker : la version lue au démarrage (étape 4), `firecracker --snapshot-version` pour le format, la ligne `model name` de `/proc/cpuinfo` plus une empreinte de sa ligne `flags` pour le CPU (x86 ; non vérifié ici sur ARM), `uname -r` pour le noyau, et le mot `xsave` dans `flags` pour `xsave`. Règle à coder : même `fc_version`, exacte, même version majeure du format, mineure du worker au moins égale à celle du snapshot, même `cpu_model`, même `host_kernel`, `xsave` vrai. Ce sont cinq des six faits que 13.3 écrit dans la marque de pause (le sixième est le transport virtio). 13.9 compare les mêmes faits sur l'hôte, mais seulement la version majeure du format : la mineure se compare ici, avant tout appel au worker.",
     "Le noyau de l'hôte est dans la règle : Firecracker tient une restauration sur un autre noyau pour instable. Écris dans `docs/pause-orchestrateur.md` ce que ça coûte : après une mise à jour du noyau, les anciennes pauses de ce worker se refusent en `snapshot_incompatible` tant que le noyau d'origine n'est pas revenu (la sandbox reste `paused` jusqu'à son expiration ou un `DELETE`). La règle est stricte exprès : `uname -r` change à chaque noyau, même mineur. Même coût après une mise à jour de Firecracker : `fc_version` change et les anciennes pauses se refusent de la même façon.",
     "Fais journaliser par `PlaceResume` le worker visé et la raison du refus (`slog`), pour que le job de reprise n'ait rien à deviner."
    ],
@@ -409,7 +409,7 @@
    "pas": [
     "Écris d'abord `TestWorkerPauseResumeRPC` dans `internal/packages/worker/pause_grpc_test.go` (modèle : `grpc_client_test.go`, avec `sandboxManagerStub`). Il journalise `rpc <cas> -> <code>` : `pause_twice` `OK` (et `pause_effets=1`), `resume_without_pause` `FailedPrecondition`, `resume_running` `OK` (une sandbox déjà en marche : rejouable), `pause_unknown` `NotFound`, `pause_bad_id` `InvalidArgument`.",
     "Dans `worker.proto`, ajoute `PauseSandbox` (sandbox, snapshot) dont la réponse porte `snapshot_id`, `size_bytes`, `fc_version`, `state_format`, `cpu_model`, `host_kernel` et `xsave`, et `ResumeSandbox` (sandbox, snapshot). Régénère avec `make proto`.",
-    "Ajoute les deux méthodes à `SandboxManager` (`worker/sandbox.go`), `WorkerService` et `WorkerGRPCServer`, en appelant `Manager.Pause` et `Manager.Resume` de la tâche 13.2. Garde `checkSandboxID`. Écris le `snapshot_id` dans la marque de pause de 13.3 : un second `PauseSandbox` qui le retrouve rend les métadonnées sans rien refaire. Mappe : sandbox inconnue `NotFound`, reprise impossible `FailedPrecondition`.",
+    "Ajoute les deux méthodes à `SandboxManager` (`worker/sandbox.go`), `WorkerService` et `WorkerGRPCServer`, en appelant `Manager.Pause` et `Manager.Resume` de la tâche 13.1. Garde `checkSandboxID`. Écris le `snapshot_id` dans la marque de pause de 13.3 : un second `PauseSandbox` qui le retrouve rend les métadonnées sans rien refaire. Mappe : sandbox inconnue `NotFound`, reprise impossible `FailedPrecondition`.",
     "Mets à jour ce qui implémente ou simule le worker : `sandboxManagerStub` (`monitoring_test.go`), `FakeVMs` et `SimWorker` (`test/divergence` : apprends-leur à mettre une VM en pause et à la reprendre, rien ne le faisait avant). Vérifie que `go vet -tags integration ./...` compile."
    ],
    "ou": [
@@ -504,7 +504,7 @@
    "titre": "Faire dire au heartbeat qui détient quels fichiers",
    "minutes": 105,
    "piece": "w.pouls",
-   "but": "Chaque heartbeat complet liste aussi les snapshots que le worker détient : les fichiers de pause (dans le dossier de chaque sandbox, 13.4) et les checkpoints disque (étape 12). Le banc de divergence sait détenir des snapshots, et un redémarrage du worker ne perd aucune pause.",
+   "but": "Chaque heartbeat complet liste aussi les snapshots que le worker détient : les fichiers de pause (dans le dossier de chaque sandbox, 13.5) et les checkpoints disque (étape 12). Le banc de divergence sait détenir des snapshots, et un redémarrage du worker ne perd aucune pause.",
    "pourquoi": "L'inventaire d'aujourd'hui ne parle que de VM (orchestrator.proto:55) : après un redémarrage du worker, rien ne dit qu'un snapshot est toujours là. Les tâches suivantes en ont besoin pour déclarer une pause perdue ou un fichier orphelin. Côté worker, `reconcileDisk` (audit.go:64) retire tout dossier que personne ne possède : le dossier d'une pause survit grâce à la marque de 13.3, pas à un dossier à part.",
    "pas": [
     "Étends le banc d'abord. Dans `test/divergence/fakevms.go`, `FakeVMs` apprend à détenir des snapshots : `HeldSnapshots()` les liste, `Wipe()` les perd aussi. Dans `invariants.go`, `divergences()` vérifie en plus : la base dit `paused` sur le worker W si et seulement si W détient les fichiers.",
@@ -696,8 +696,8 @@
    "pas": [
     "Écris d'abord, dans `internal/packages/orchestrator/pause_job_test.go` (modèle : `create_sandbox_worker_test.go`) : `TestPauseJobReplaysAfterLostResponse` (le premier `PauseSandbox` agit mais sa réponse est perdue : le job rejoue avec le même `snapshot_id`, journalise `pause_appels=2 pause_effets=1`), `TestPauseJobFinalFailureKeepsRunning` (le worker répond une erreur à toutes les tentatives : snapshot `failed`, journalise `statut_apres_echec=<statut>`) et `TestPauseJobUnreachableKeepsRunning` (worker injoignable, `Unavailable` : journalise `statut_worker_injoignable=<statut>`). Chaque test insère directement en base une sandbox `pausing` et une ligne `snapshots` `pause` `creating`.",
     "Étends `testutil.FakeWorkerServer` avec `PauseSandbox` : des compteurs d'appels et d'effets par `snapshot_id`, une réponse perdue sur demande et une erreur injectée.",
-    "Écris `PauseSandboxArgs` et son worker sur le modèle de `CreateSandboxWorker.Work` : lire le statut, faire l'étape, écrire le statut après succès. Aucune route ne crée encore la ligne `pause` `creating` ni le statut `pausing` : les tests les posent à la main, comme `startPause` le fera en 15.10. Appel, puis en une transaction snapshot `ready` (taille, version, format, CPU, noyau, `xsave`, `expires_at` à maintenant plus 7 jours, une constante nommée que 15.12 remplace par un réglage) et `pausing -> paused` gardé. Si cette garde ne change aucune ligne, la sandbox a été supprimée entre-temps : marque le snapshot `deleting`, le job `expire_snapshots` de la tâche 15.12 l'efface.",
-    "Dernière tentative. Le worker répond une erreur, ou n'est pas atteint (`Unavailable`, connexion refusée) : snapshot `failed` et `pausing -> running` (13.13 garantit qu'une pause échouée laisse la VM en marche). Délai dépassé, donc on ne sait pas si la VM a gelé : ne change rien, la passe de la tâche 15.9 rejouera le job. Délais : deux variables à 45 s comme `createSandboxCallTimeout`, pour tenir sous `JobTimeout` (80 s) ; avec `MaxAttempts` 5 et 60 s de délais cumulés (retry_policy.go:11), une coupure de plus d'une minute doit laisser la sandbox saine.",
+    "Écris `PauseSandboxArgs` et son worker sur le modèle de `CreateSandboxWorker.Work` : lire le statut, faire l'étape, écrire le statut après succès. Aucune route ne crée encore la ligne `pause` `creating` ni le statut `pausing` : les tests les posent à la main, comme `startPause` le fera en 15.10. Appel, puis en une transaction snapshot `ready` (taille, version, format, CPU, noyau, `xsave`, `expires_at` à maintenant plus 7 jours, une constante nommée que 15.15 remplace par un réglage) et `pausing -> paused` gardé. Si cette garde ne change aucune ligne, la sandbox a été supprimée entre-temps : marque le snapshot `deleting`, le job `expire_snapshots` de la tâche 15.15 l'efface.",
+    "Dernière tentative. Le worker répond une erreur, ou n'est pas atteint (`Unavailable`, connexion refusée) : snapshot `failed` et `pausing -> running` (13.2 garantit qu'une pause échouée laisse la VM en marche). Délai dépassé, donc on ne sait pas si la VM a gelé : ne change rien, la passe de la tâche 15.9 rejouera le job. Délais : deux variables à 45 s comme `createSandboxCallTimeout`, pour tenir sous `JobTimeout` (80 s) ; avec `MaxAttempts` 5 et 60 s de délais cumulés (retry_policy.go:11), une coupure de plus d'une minute doit laisser la sandbox saine.",
     "Enregistre le job dans `NewRiverClient` (`river.AddWorker`, internal/app/orchestrator.go:33). Le banc de divergence utilise ce même client.",
     "Le balayage de 12.9 supprime les lignes `creating` ou `deleting` vieilles de quelques minutes : exclus-en les lignes `kind = 'pause'`. Écris `TestStaleSweepIgnoresPauseLines` : une pause `creating` de dix minutes, dont la sandbox est `pausing`, survit à une passe (journalise `lignes_pause_apres_passe=<n>`)."
    ],
@@ -807,7 +807,7 @@
    "pourquoi": "Après une reprise, la ligne `pause` resterait `ready` et l'index unique de 15.1 refuserait la pause suivante : pause, reprise, pause échouerait. Et rien n'enregistre l'heure d'entrée dans `pausing` ou `resuming` : `last_seen_at` ne se met à jour que pour `assigned`, `starting` et `running` (repository_reconcile.go:159), d'où la colonne `status_changed_at` de 15.1.",
    "pas": [
     "Écris d'abord, dans `pause_job_test.go` : `TestResumeJobRefusedKeepsPaused` (le worker refuse avec `FailedPrecondition` : sandbox `paused`, snapshot intact, journalise `statut_apres_refus=<statut>`), `TestResumeJobConsumesThePause` (reprise réussie, puis une nouvelle ligne `pause` pour la même sandbox : journalise `deuxieme_pause=acceptee|refusee`) et `TestStalePausingIsRequeued` (une sandbox `pausing` depuis 6 minutes et une depuis 1 minute, une passe du reaper : journalise `jobs_reinseres_6min=<n> jobs_reinseres_1min=<n>`).",
-    "Étends `FakeWorkerServer` avec `ResumeSandbox` (compteurs, refus sur demande). Écris `ResumeSandboxArgs` et son worker : le statut est `resuming` (posé par `BeginResume` en 15.4), l'appel utilise `PlaceResume` pour trouver le détenteur, puis en une transaction `resuming -> running` avec `last_seen_at = now()` (la reprise peut durer plus de 15 s, et la liveness lit cette date avant le heartbeat suivant) et suppression de la ligne `pause` (les fichiers ont été retirés par le worker, 13.8 : s'il les liste encore, le job d'orphelin de 15.7 les retire).",
+    "Étends `FakeWorkerServer` avec `ResumeSandbox` (compteurs, refus sur demande). Écris `ResumeSandboxArgs` et son worker : le statut est `resuming` (posé par `BeginResume` en 15.4), l'appel utilise `PlaceResume` pour trouver le détenteur, puis en une transaction `resuming -> running` avec `last_seen_at = now()` (la reprise peut durer plus de 15 s, et la liveness lit cette date avant le heartbeat suivant) et suppression de la ligne `pause` (les fichiers ont été retirés par le worker, 13.9 : s'il les liste encore, le job d'orphelin de 15.7 les retire).",
     "Reprise en échec : `resuming -> paused` et le snapshot intact, ne détruis jamais le seul exemplaire d'un état. Le rejeu est sûr : `ResumeSandbox` sur une sandbox déjà en marche rend `OK` (15.5). Deux variables de délai à 45 s, comme `createSandboxCallTimeout`.",
     "Ajoute au reaper (reap_sandbox.go) une passe qui ré-insère le job d'une sandbox dont `status_changed_at` est vieux de plus de 5 minutes en `pausing` ou `resuming` (comme `defaultSandboxCreateTimeout`), avec l'unicité par arguments de `RemoveOrphanArgs` : les jobs étant rejouables, c'est sans danger.",
     "Enregistre `ResumeSandboxWorker` dans `NewRiverClient` (internal/app/orchestrator.go:33)."
@@ -888,7 +888,7 @@
     "points": [
      "Deux transactions séparées laisseraient une fenêtre où la sandbox tourne alors que sa ligne de pause est encore `ready` : un crash là bloque la pause suivante.",
      "L'index unique de 15.1 ne laisse qu'une pause vivante par sandbox : la ligne consommée doit sortir de l'index.",
-     "Les fichiers sont déjà retirés par le worker (13.8) : une ligne qui les décrit encore mentirait."
+     "Les fichiers sont déjà retirés par le worker (13.9) : une ligne qui les décrit encore mentirait."
     ]
    },
    "indices": [
@@ -908,7 +908,7 @@
    "pourquoi": "`listSandboxes` ne lit que ce que les workers listent (`ListRunningSandboxes`, http.go:393) : une pause n'est plus une VM, elle ne serait dans aucune liste. Et `exec` répond 400 « sandbox not running » (http.go:551) sans dire à l'agent qu'il peut reprendre.",
    "pas": [
     "Écris d'abord `TestPauseResumeRoutes` dans `http_pause_test.go` : tag `integration`, `testutil.SetupPostgres` et `SetupRiverClient` comme `newReapEnv`, et `NewHTTPHandlers` avec un vrai pool (les routes ouvrent une transaction, le modèle `http_exec_test.go` n'a ni pool ni River). Il journalise `route <cas> -> <code>` : `pause_running` 202, `pause_paused` 200, `pause_pending` 409, `pause_worker_inactive` 503, `resume_running` 200, `resume_holder_inactive` 503 avec `Retry-After`, `exec_on_paused` 409 avec un message qui nomme `resume`, et `list_pausing_once` (le nombre de fois qu'une sandbox `pausing` apparaît dans la liste, attendu 1).",
-    "Écris `startPause(ctx, tx, sandbox)` dans le paquet `orchestrator` : `ErrWorkerUnreachable` si le worker de la sandbox n'est pas actif, puis `UpdateStatus(pausing, running)` dans la transaction, la ligne `snapshots` `pause` `creating` et le job. La route l'appelle (la tâche 15.13, en option, y fait aussi appeler le reaper de TTL).",
+    "Écris `startPause(ctx, tx, sandbox)` dans le paquet `orchestrator` : `ErrWorkerUnreachable` si le worker de la sandbox n'est pas actif, puis `UpdateStatus(pausing, running)` dans la transaction, la ligne `snapshots` `pause` `creating` et le job. La route l'appelle (la tâche 15.16, en option, y fait aussi appeler le reaper de TTL).",
     "Dans `Routes()` (http.go:52), ajoute `POST /{id}/pause` et `POST /{id}/resume` (corps facultatif `{\"ttl\":900}` pour la reprise : la nouvelle échéance, sinon le TTL d'origine). `resume` appelle `PlaceResume` (15.3), puis `BeginResume(ctx, id, ttl)` (15.4) et insère le job, dans une transaction. Même contrôle d'appartenance que `deleteSandbox` : 404 si la sandbox est à un autre.",
     "Réponses : 202 si le job est lancé ou déjà en cours, 200 si c'est déjà fait (`paused` pour une pause, `running` pour une reprise : un agent peut appeler `resume` avant chaque session sans erreur), 409 pour un état qui interdit l'opération (`pending`, `cleanup_pending`, terminaux). Ne rends jamais 409 pour « occupé » : un agent qui lit 409 comme « déjà fait » abandonnerait à tort. Occupé ou injoignable : 503.",
     "Pour les trois refus de la tâche 15.3, le corps est du JSON `{\"error_code\":\"worker_unreachable|worker_full|snapshot_incompatible\",\"message\":\"...\"}` avec `Retry-After: 30`, la valeur déjà utilisée pour le cluster plein (http.go:236). Le reste de l'API garde ses erreurs en texte : une tâche de l'étape 17 les uniformise, ne l'étends pas ici.",
@@ -1025,11 +1025,11 @@
    "minutes": 90,
    "piece": "w.mgr",
    "but": "Le worker répond à `KeepSnapshot` : il garde un snapshot avec mémoire d'une sandbox en marche ou suspendue, qui repart dans l'état où elle était. Un second appel avec le même `snapshot_id` ne refait rien.",
-   "pourquoi": "L'étape 14 garde un snapshot par des fonctions que seul l'hôte appelle : `worker.proto` ne sait pas en garder un. Sans cet appel, la route de 15.15 n'a rien à demander au worker.",
+   "pourquoi": "L'étape 14 garde un snapshot par des fonctions que seul l'hôte appelle : `worker.proto` ne sait pas en garder un. Sans cet appel, la route de 15.13 n'a rien à demander au worker.",
    "pas": [
     "Écris d'abord `TestKeepSnapshotRPC` dans `internal/packages/worker/keep_grpc_test.go` (modèle : `pause_grpc_test.go` de 15.5, avec `sandboxManagerStub`). Il journalise `rpc <cas> -> <code>` : `keep_running` `OK`, `keep_paused` `OK`, `keep_twice` `OK` (et `keep_effets=1`), `keep_unknown` `NotFound`, `keep_bad_id` `InvalidArgument`, puis `origine_apres_keep_running=<état>` et `origine_apres_keep_paused=<état>` : l'état de la sandbox après l'appel doit être celui d'avant.",
     "Dans `worker.proto`, ajoute `KeepSnapshot` (sandbox, snapshot) dont la réponse porte `snapshot_id`, `size_bytes`, `fc_version`, `state_format`, `cpu_model`, `host_kernel` et `xsave`, comme `PauseSandbox`. Régénère avec `make proto`, puis ajoute la méthode à `SandboxManager`, `WorkerService` et `WorkerGRPCServer`, avec `checkSandboxID` et les mêmes codes qu'en 15.5.",
-    "Dans le gestionnaire, écris la méthode qui l'exécute : sur une sandbox suspendue, l'opération qui garde un snapshot de 14.3 ; sur une sandbox en marche, `Pause` (13.2), la même opération, puis `Resume`. Un échec ne laisse jamais la sandbox suspendue. Écris dans `docs/pause-orchestrateur.md` ce que voit un `exec` pendant ce gel, et décide si le snapshot gardé reste utilisable quand la reprise de l'origine échoue après la garde. Cette opération passe par le balayage de 14.11 : un snapshot qu'il refuse rend `FailedPrecondition` et laisse la sandbox dans son état d'avant (non couvert par la preuve).",
+    "Dans le gestionnaire, écris la méthode qui l'exécute : sur une sandbox suspendue, l'opération qui garde un snapshot de 14.2 ; sur une sandbox en marche, `Pause` (13.1), la même opération, puis `Resume`. Un échec ne laisse jamais la sandbox suspendue. Écris dans `docs/pause-orchestrateur.md` ce que voit un `exec` pendant ce gel, et décide si le snapshot gardé reste utilisable quand la reprise de l'origine échoue après la garde. Cette opération passe par le balayage de 14.9 : un snapshot qu'il refuse rend `FailedPrecondition` et laisse la sandbox dans son état d'avant (non couvert par la preuve).",
     "Mets à jour `sandboxManagerStub`, `FakeVMs`, `SimWorker` et `FakeWorkerServer` (des compteurs d'appels et d'effets par `snapshot_id`), puis vérifie que `go vet -tags integration ./...` compile."
    ],
    "ou": [
@@ -1056,7 +1056,7 @@
    ],
    "deps": [
     "15.10",
-    "14.11"
+    "14.9"
    ],
    "notions": [
     "idempotence"
@@ -1107,16 +1107,16 @@
    "exemple_rate": "== garder un snapshot avec mémoire\n    keep_grpc_test.go:63: rpc keep_running -> OK\n    keep_grpc_test.go:64: origine_apres_keep_running=paused\n    keep_grpc_test.go:81: rpc keep_twice -> OK\n    keep_grpc_test.go:82: keep_effets=2\n--- FAIL: TestKeepSnapshotRPC (0.01s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/worker\t0.09s\n== tout ce qui simule le worker compile\nvet_integration=casse"
   },
   {
-   "id": "15.17",
+   "id": "15.12",
    "titre": "Retirer et lister les snapshots gardés",
    "minutes": 75,
    "piece": "w.mgr",
    "but": "`RemoveCheckpoint` retire aussi les fichiers d'un snapshot gardé, et le heartbeat liste ces snapshots avec `kind = memory` et leur taille.",
-   "pourquoi": "Sans l'inventaire de 15.6, la règle « perdus » de 15.7 déclarerait perdue chaque ligne `memory` que 15.15 écrit. Et sans retrait, un snapshot gardé garde sa mémoire sur le disque du worker pour toujours.",
+   "pourquoi": "Sans l'inventaire de 15.6, la règle « perdus » de 15.7 déclarerait perdue chaque ligne `memory` que 15.13 écrit. Et sans retrait, un snapshot gardé garde sa mémoire sur le disque du worker pour toujours.",
    "pas": [
     "Écris d'abord `TestRemoveCheckpointRemovesKeptFiles` (`keep_remove_test.go`, journalise `fichiers_restants_apres_retrait=<n>`) et `TestHeartbeatListsKeptSnapshots` (`monitoring_snapshots_test.go`, journalise `snapshots_gardes_dans_heartbeat=<n>`), dans le paquet `worker`. Ils sont rouges.",
     "`RemoveCheckpoint` (12.9) retire aussi les fichiers d'un snapshot gardé, `NotFound` toujours compté comme retrait confirmé.",
-    "`Snapshots()` (15.6) liste aussi les snapshots gardés, avec `kind = memory` et leur taille. Un snapshot gardé à la main à l'étape 14 n'a pas de ligne en base : une fois listé, 15.7 le retire comme orphelin. Retire tes essais avant, ou garde-les hors du worker d'essai (non vérifié ici : où 14.3 les range).",
+    "`Snapshots()` (15.6) liste aussi les snapshots gardés, avec `kind = memory` et leur taille. Un snapshot gardé à la main à l'étape 14 n'a pas de ligne en base : une fois listé, 15.7 le retire comme orphelin. Retire tes essais avant, ou garde-les hors du worker d'essai (non vérifié ici : où 14.2 les range).",
     "Vérifie que `TestKeepSnapshotRPC` (15.11) reste vert et que `go vet -tags integration ./...` compile."
    ],
    "ou": [
@@ -1170,7 +1170,7 @@
    "question": {
     "q": "Pourquoi le heartbeat doit-il distinguer une pause d'un snapshot gardé ?",
     "points": [
-     "Une pause se consomme à la reprise (13.8) : ses fichiers disparaissent et sa ligne `pause` aussi.",
+     "Une pause se consomme à la reprise (13.9) : ses fichiers disparaissent et sa ligne `pause` aussi.",
      "Un snapshot gardé sert à plusieurs clones : il ne doit partir que sur ordre ou à l'échéance.",
      "Le genre listé dans le heartbeat est ce qui permet à l'orchestrateur et au job d'orphelin d'appliquer la bonne règle."
     ]
@@ -1184,7 +1184,7 @@
    "exemple_rate": "== retirer et lister\n    keep_remove_test.go:44: fichiers_restants_apres_retrait=1\n    monitoring_snapshots_test.go:77: snapshots_gardes_dans_heartbeat=0\n--- FAIL: TestRemoveCheckpointRemovesKeptFiles (0.02s)\n--- FAIL: TestHeartbeatListsKeptSnapshots (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/worker\t0.06s\n== tout ce qui simule le worker compile\nvet_integration=casse"
   },
   {
-   "id": "15.15",
+   "id": "15.13",
    "titre": "Garder l'état d'une sandbox avec sa mémoire par l'API",
    "minutes": 105,
    "piece": "o.place",
@@ -1193,8 +1193,8 @@
    "pas": [
     "Écris d'abord `TestMemoryCheckpointRoutes` dans `http_snapshot_test.go` (tag `integration`, même montage que `TestPauseResumeRoutes`). Il journalise `route <cas> -> <code>` : `memory_running` 200, `memory_paused` 200, `memory_busy` 503 (une capture déjà `creating` pour la sandbox) et `pause_during_capture` 503. Les 200 sont ceux de ton checkpoint disque de 12.7 : adapte-les s'il rend 201. Le test échoue avant la tâche : la route ignore `memory` et les captures se chevauchent.",
     "Migration : index unique partiel sur `snapshots(sandbox_id) WHERE state = 'creating'`, une seule capture en cours par sandbox, tous `kind` confondus. Le conflit d'unicité devient 503 avec `Retry-After` dans la route de checkpoint et dans `startPause` (15.10) : « occupé », jamais 409. Ajoute `kind` et `size_bytes` à la réponse de `GET /api/snapshots/{id}`.",
-    "Dans la route de checkpoint (12.7), accepte `{\"memory\":true}` : le nom `memory` est imposé par la preuve de cette tâche, par celle de 15.16 et par la démo de 15.14 ; sans lui le checkpoint reste disque seul. La sandbox doit être `running` ou `paused` (409 sinon) et son worker actif (503 `worker_unreachable`). Comme en 12.7, l'appel est synchrone : ligne `creating` (`kind = 'memory'`, `expires_at` à maintenant plus 7 jours), `KeepSnapshot` (15.11) avec un délai de 45 s, puis `ready` avec les métadonnées. Un `FailedPrecondition` du worker (secret trouvé par 14.11) passe la ligne `failed` et rend 422. Une réponse perdue laisse la ligne `creating`, que le balayage de 12.9 rejoue.",
-    "Déploie l'orchestrateur et le worker d'essai, puis joue la preuve. `DELETE /api/snapshots/{id}` (12.9) retire un snapshot `memory` par `RemoveCheckpoint`, qui connaît ses fichiers depuis 15.17."
+    "Dans la route de checkpoint (12.7), accepte `{\"memory\":true}` : le nom `memory` est imposé par la preuve de cette tâche, par celle de 15.14 et par la démo de 15.17 ; sans lui le checkpoint reste disque seul. La sandbox doit être `running` ou `paused` (409 sinon) et son worker actif (503 `worker_unreachable`). Comme en 12.7, l'appel est synchrone : ligne `creating` (`kind = 'memory'`, `expires_at` à maintenant plus 7 jours), `KeepSnapshot` (15.11) avec un délai de 45 s, puis `ready` avec les métadonnées. Un `FailedPrecondition` du worker (secret trouvé par 14.9) passe la ligne `failed` et rend 422. Une réponse perdue laisse la ligne `creating`, que le balayage de 12.9 rejoue.",
+    "Déploie l'orchestrateur et le worker d'essai, puis joue la preuve. `DELETE /api/snapshots/{id}` (12.9) retire un snapshot `memory` par `RemoveCheckpoint`, qui connaît ses fichiers depuis 15.12."
    ],
    "ou": [
     {
@@ -1210,7 +1210,7 @@
    ],
    "deps": [
     "15.11",
-    "15.17"
+    "15.12"
    ],
    "notions": [
     "garde"
@@ -1218,7 +1218,7 @@
    "apres": "Un agent garde l'état d'une sandbox, mémoire comprise, par l'API, et deux captures en même temps ne se marchent pas dessus.",
    "preuve": {
     "commandes": "echo \"== contrats HTTP\"\ngo test -count=1 -v -tags integration -run '^TestMemoryCheckpointRoutes$' ./internal/packages/orchestrator/ 2>&1 | grep -E '^(--- |ok|FAIL|panic)| route '\necho \"== garder la mémoire\"\nID=$(f2 new '{\"runtime\":\"node\",\"ttl\":900}')\nR=$(f2 api POST /api/sandboxes/$ID/checkpoints '{\"memory\":true}')\necho \"garde_http=$(tail -1 <<<\"$R\" | sed 's/^http=//')\"\nSNAP=$(head -1 <<<\"$R\" | jq -r '.snapshot_id // empty')\necho \"snapshot=$(f2 api GET /api/snapshots/$SNAP | head -1 | jq -r '\"\\(.state // .status) \\(.kind)\"')\"\necho \"taille_ok=$(f2 api GET /api/snapshots/$SNAP | head -1 | jq -r 'if (.size_bytes // 0) > 0 then \"oui\" else \"non\" end')\"\necho \"== le cas qui doit échouer\"\nR=$(f2 api POST /api/sandboxes/00000000-0000-0000-0000-000000000000/checkpoints '{\"memory\":true}')\necho \"checkpoint_inconnu=$(tail -1 <<<\"$R\" | sed 's/^http=//')\"\nf2 api DELETE /api/snapshots/$SNAP | tail -1\nf2 clean",
-    "avant": "Docker doit tourner pour le test de routes. Le vrai worker n'est nécessaire que pour la suite : un orchestrateur d'essai et un worker KVM avec les étapes 12 à 14 et les tâches 15.11 et 15.17, sur un processeur avec `xsave` (`grep -c -w xsave /proc/cpuinfo` rend au moins 1). Non vérifié ici : le code rendu par ton checkpoint de 12.7 pour une sandbox inconnue (404 attendu).",
+    "avant": "Docker doit tourner pour le test de routes. Le vrai worker n'est nécessaire que pour la suite : un orchestrateur d'essai et un worker KVM avec les étapes 12 à 14 et les tâches 15.11 et 15.12, sur un processeur avec `xsave` (`grep -c -w xsave /proc/cpuinfo` rend au moins 1). Non vérifié ici : le code rendu par ton checkpoint de 12.7 pour une sandbox inconnue (404 attendu).",
     "attendu": "Le test des routes passe. Sur le vrai worker, la capture rend un snapshot `ready` de genre `memory` et de taille non nulle. Un checkpoint demandé pour une sandbox inconnue rend 404.",
     "controles": [
      {
@@ -1265,7 +1265,7 @@
    "exemple_rate": "== contrats HTTP\n    http_snapshot_test.go:92: route memory_running -> 200\n    http_snapshot_test.go:92: route memory_busy -> 200\n--- FAIL: TestMemoryCheckpointRoutes (3.10s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/orchestrator\t3.7s\n== garder la mémoire\ngarde_http=200\nsnapshot=ready checkpoint\ntaille_ok=non\n== le cas qui doit échouer\ncheckpoint_inconnu=500\nhttp=202\nsuppression http=202"
   },
   {
-   "id": "15.16",
+   "id": "15.14",
    "titre": "Lancer un clone depuis un snapshot avec mémoire",
    "minutes": 105,
    "piece": "o.place",
@@ -1274,7 +1274,7 @@
    "pas": [
     "Écris d'abord `TestMemoryCloneRoutes` dans `http_snapshot_test.go` (même montage que `TestMemoryCheckpointRoutes`). Il journalise `route <cas> -> <code>` : `clone_unknown` 404, `clone_not_ready` 409, `clone_holder_inactive` 503, `clone_holder_full` 503 et `clone_incompatible` 503 avec `error_code`. Le test échoue avant la tâche : un clone refusé rend 502.",
     "`from` vers un snapshot `memory` : dans `createSandbox` (http.go:101), lis le snapshot avant d'insérer la ligne (404 inconnu ou étranger, 409 s'il n'est pas `ready`), puis appelle `PlaceResume` (15.3) sur les candidats (`buildCandidates`) : un détenteur inactif, plein ou incompatible rend 503 avec `error_code` et `Retry-After`, sans ligne à nettoyer. Garde `source_snapshot_id` et le `worker_id` de 12.8 : `stepAssign` appelle `AssignWorker` sur ce seul worker, donc la place est comptée sous verrou.",
-    "Côté worker, le champ de `CreateSandboxRequest` qui porte l'identifiant du snapshot depuis 12.8 sert aussi ici ; ajoute-lui le `kind`. `Create` rouvre le disque pour un `checkpoint` (12.8) et passe par la restauration d'un clone de 14.4 pour un `memory` (uid neuf, netns de l'étape 6, remise à l'heure de 13.11). Le snapshot reste après le clone et peut servir plusieurs fois.",
+    "Côté worker, le champ de `CreateSandboxRequest` qui porte l'identifiant du snapshot depuis 12.8 sert aussi ici ; ajoute-lui le `kind`. `Create` rouvre le disque pour un `checkpoint` (12.8) et passe par la restauration d'un clone de 14.3 pour un `memory` (uid neuf, netns de l'étape 6, remise à l'heure de 13.12). Le snapshot reste après le clone et peut servir plusieurs fois.",
     "Déploie l'orchestrateur et le worker d'essai, puis joue la preuve : garde l'état d'une sandbox qui a un compteur en marche, lance le clone et compare."
    ],
    "ou": [
@@ -1305,7 +1305,7 @@
     }
    ],
    "deps": [
-    "15.15"
+    "15.13"
    ],
    "notions": [
     "affinite",
@@ -1314,7 +1314,7 @@
    "apres": "Un agent lance autant de clones qu'il veut d'un état gardé, chacun repartant de la mémoire gardée, sur le worker qui la détient.",
    "preuve": {
     "commandes": "echo \"== contrats HTTP\"\ngo test -count=1 -v -tags integration -run '^TestMemoryCloneRoutes$' ./internal/packages/orchestrator/ 2>&1 | grep -E '^(--- |ok|FAIL|panic)| route '\necho \"== garder puis cloner, mémoire comprise\"\nvu() { f2 run \"$1\" 'curl -s --retry 15 --retry-delay 1 --retry-connrefused http://127.0.0.1:8080/' | head -1; }\nm() { sed 's/.*motif=//' <<<\"$1\"; }\nn() { sed -n 's/^compteur=\\([0-9]*\\) .*/\\1/p' <<<\"$1\"; }\nID=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":900}')\nf2 run \"$ID\" \"echo $(base64 -w0 test/pause/motif.py) | base64 -d > /tmp/motif.py\" >/dev/null\nf2 api POST /api/sandboxes/$ID/processes '{\"command\":[\"python3\",\"/tmp/motif.py\"],\"tag\":\"web\"}' | tail -1\na=$(vu \"$ID\"); echo \"avant $a\"\nR=$(f2 api POST /api/sandboxes/$ID/checkpoints '{\"memory\":true}')\necho \"garde_http=$(tail -1 <<<\"$R\" | sed 's/^http=//')\"\nSNAP=$(head -1 <<<\"$R\" | jq -r '.snapshot_id // empty')\necho \"snapshot=$(f2 api GET /api/snapshots/$SNAP | head -1 | jq -r '\"\\(.state // .status) \\(.kind)\"')\"\nCLONE=$(f2 new \"{\\\"runtime\\\":\\\"node\\\",\\\"image\\\":\\\"dev\\\",\\\"ttl\\\":600,\\\"from\\\":\\\"$SNAP\\\"}\")\nc=$(vu \"$CLONE\"); echo \"clone $c\"\no=$(vu \"$ID\"); echo \"origine $o\"\necho \"motif_clone_identique=$([ -n \"$(m \"$a\")\" ] && [ \"$(m \"$a\")\" = \"$(m \"$c\")\" ] && echo oui || echo non)\"\necho \"compteur_clone_continue=$([ -n \"$(n \"$a\")\" ] && [ \"$(n \"$c\")\" -ge \"$(n \"$a\")\" ] && [ \"$(n \"$o\")\" -gt \"$(n \"$c\")\" ] && echo oui || echo non)\"\necho \"== le cas qui doit échouer\"\nR=$(f2 api POST /api/sandboxes '{\"runtime\":\"node\",\"from\":\"00000000-0000-0000-0000-000000000000\"}')\necho \"clone_sans_snapshot=$(tail -1 <<<\"$R\" | sed 's/^http=//')\"\nX=$(head -1 <<<\"$R\" | jq -r '.id // empty'); [ -n \"$X\" ] && f2 rm \"$X\"\nf2 api DELETE /api/snapshots/$SNAP | tail -1\nf2 clean",
-    "avant": "Docker doit tourner pour le test de routes. Le vrai worker n'est nécessaire que pour la suite : un orchestrateur d'essai et un worker KVM avec les étapes 12 à 14 et les tâches 15.11, 15.15 et 15.17, sur un processeur avec `xsave` (`grep -c -w xsave /proc/cpuinfo` rend au moins 1), sinon la restauration échoue (lecture du code, non essayée ici sans KVM). Les étapes 8 et 9 fournissent les processus de fond et l'image `dev`.",
+    "avant": "Docker doit tourner pour le test de routes. Le vrai worker n'est nécessaire que pour la suite : un orchestrateur d'essai et un worker KVM avec les étapes 12 à 14 et les tâches 15.11, 15.13 et 15.12, sur un processeur avec `xsave` (`grep -c -w xsave /proc/cpuinfo` rend au moins 1), sinon la restauration échoue (lecture du code, non essayée ici sans KVM). Les étapes 8 et 9 fournissent les processus de fond et l'image `dev`.",
     "attendu": "Le test des routes passe. Sur le vrai worker, le clone relit le même `motif` que l'origine (la mémoire est restaurée, pas relue d'un disque) et son compteur continue sans repartir de zéro, pendant que l'origine continue. Un clone depuis un snapshot inconnu rend 404.",
     "controles": [
      {
@@ -1347,9 +1347,9 @@
    "question": {
     "q": "Pourquoi un snapshot `memory` peut-il servir à plusieurs clones, alors qu'une pause ne se reprend qu'une fois ?",
     "points": [
-     "Une reprise consomme les fichiers de pause (13.8) : la mémoire est chargée dans un Firecracker neuf qui l'utilise telle quelle.",
-     "Un snapshot gardé (14.3) est une copie à part : chaque clone en part sans la modifier, il reste jusqu'au `DELETE` ou à l'expiration.",
-     "Il occupe donc le disque du worker tant qu'on ne l'efface pas : c'est le rôle de l'échéance de 15.12."
+     "Une reprise consomme les fichiers de pause (13.9) : la mémoire est chargée dans un Firecracker neuf qui l'utilise telle quelle.",
+     "Un snapshot gardé (14.2) est une copie à part : chaque clone en part sans la modifier, il reste jusqu'au `DELETE` ou à l'expiration.",
+     "Il occupe donc le disque du worker tant qu'on ne l'efface pas : c'est le rôle de l'échéance de 15.15."
     ]
    },
    "indices": [
@@ -1361,7 +1361,7 @@
    "exemple_rate": "== contrats HTTP\n    http_snapshot_test.go:92: route clone_holder_inactive -> 502\n--- FAIL: TestMemoryCloneRoutes (4.20s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/orchestrator\t4.9s\n== garder puis cloner, mémoire comprise\nhttp=202\navant compteur=212 motif=9f2c41b7a0d83e6c5b1d7f4a2e90c8365d1ab47f0e2c9d3816a5b7c4e0f1d2a3\ngarde_http=200\nsnapshot=ready checkpoint\nclone compteur=1 motif=c01a77be2d94f5183a6e0b9d47c2f850e13d6a9b7f40c2e85d19a3b6f07e4c28\norigine compteur=236 motif=9f2c41b7a0d83e6c5b1d7f4a2e90c8365d1ab47f0e2c9d3816a5b7c4e0f1d2a3\nmotif_clone_identique=non\ncompteur_clone_continue=non\n== le cas qui doit échouer\nclone_sans_snapshot=201\nhttp=202\nsuppression http=202\nsuppression http=202\nsuppression http=202"
   },
   {
-   "id": "15.12",
+   "id": "15.15",
    "titre": "Faire expirer les snapshots",
    "minutes": 75,
    "piece": "o.file",
@@ -1369,7 +1369,7 @@
    "pourquoi": "Un snapshot occupe un volume thin et un fichier de mémoire sur le disque d'un worker, et `AssignWorker` ne compte que des sandboxes (repository_postgres.go:205). Sans échéance, des pauses oubliées remplissent le pool, et créer une sandbox échoue sans raison visible. L'échéance borne la durée, pas le nombre par compte : ce plafond n'est pas posé ici.",
    "pas": [
     "Écris d'abord trois tests dans `internal/packages/orchestrator/snapshot_expiry_test.go` : `TestExpiredPauseIsRemovedOnce` (échéance passée : le worker reçoit un seul `RemoveSandbox`, journalise `expiration_retraits_worker=<n>`, la sandbox finit `stopped` sans ligne `pause`), `TestResumeRacesExpiry` (une reprise et le job d'expiration lancés ensemble, vingt fois : exactement un gagne à chaque fois, journalise `course_reprise_expiration=un_gagnant`) et `TestExpiredSnapshotsAreErased` (un checkpoint échu, un snapshot `memory` échu et une ligne `pause` `deleting` disparaissent en une passe, journalise `lignes_apres_passe=<n>`).",
-    "Deux réglages dans `internal/app/config.go`, à côté de `SandboxReaperInterval` : `SNAPSHOT_RETENTION` (7 jours, elle remplace la constante de 15.8 et de 15.15) et `SNAPSHOT_SWEEP_INTERVAL` (1 minute). Aucun n'a de valeur qui désactive ou rend infini : un job éteint par défaut garde tout pour toujours. Une ligne `checkpoint` de 12.7 n'a pas d'`expires_at` : pose-le dans la route de checkpoint, et remplis les lignes existantes dans une migration.",
+    "Deux réglages dans `internal/app/config.go`, à côté de `SandboxReaperInterval` : `SNAPSHOT_RETENTION` (7 jours, elle remplace la constante de 15.8 et de 15.13) et `SNAPSHOT_SWEEP_INTERVAL` (1 minute). Aucun n'a de valeur qui désactive ou rend infini : un job éteint par défaut garde tout pour toujours. Une ligne `checkpoint` de 12.7 n'a pas d'`expires_at` : pose-le dans la route de checkpoint, et remplis les lignes existantes dans une migration.",
     "Job périodique `expire_snapshots`, comme `ReapSandboxWorker` (reap_sandbox.go:58) : sur sa propre file à `MaxWorkers` 1 comme `ReapSandboxQueue`, enregistré dans `NewRiverClient` (`river.AddWorker` et `PeriodicJobs`, internal/app/orchestrator.go:33 et :58) à `SNAPSHOT_SWEEP_INTERVAL`. Dans une transaction, pour une pause échue : `UPDATE sandboxes SET status = 'cleanup_pending' WHERE status = 'paused' AND id IN (...)` ; cette garde arbitre la course avec `BeginResume`, et le nettoyage de 15.2 retire la sandbox et sa ligne.",
     "Pour un checkpoint ou un snapshot `memory` échu : `ready -> deleting` sauf si une sandbox en cours de création le référence encore, puis la fonction de suppression de `DELETE /api/snapshots/{id}` (12.9 : `RemoveCheckpoint` sur le worker, `NotFound` compté comme confirmé, puis la ligne). Un worker injoignable laisse la ligne `deleting` : le balayage de 12.9 la rejoue. Le même job supprime les lignes `pause` `deleting` laissées par 15.8, et les lignes `pause` `ready` dont la sandbox est terminale (`stopped`, `failed`, `cleaned_up`) : ce sont des lignes que le nettoyage de 15.2 aurait dû retirer avec leur sandbox."
    ],
@@ -1396,7 +1396,7 @@
     }
    ],
    "deps": [
-    "15.15"
+    "15.13"
    ],
    "notions": [
     "retention",
@@ -1455,7 +1455,7 @@
    "exemple_rate": "== expiration et course\n    snapshot_expiry_test.go:52: expiration_retraits_worker=2\n    snapshot_expiry_test.go:109: course_reprise_expiration=deux_gagnants\n    snapshot_expiry_test.go:141: lignes_apres_passe=3\n--- FAIL: TestExpiredPauseIsRemovedOnce (2.40s)\n--- FAIL: TestResumeRacesExpiry (6.12s)\n--- FAIL: TestExpiredSnapshotsAreErased (2.05s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/orchestrator\t10.9s"
   },
   {
-   "id": "15.13",
+   "id": "15.16",
    "titre": "Mettre en pause à l'échéance du TTL",
    "minutes": 90,
    "piece": "o.file",
@@ -1467,7 +1467,7 @@
     "`ClaimTTLExpired` ignore désormais les `running` dont `on_expire = 'pause'`. Écris `ClaimTTLExpiredForPause` : les ids de ces sandboxes échues, sans les changer, avec `FOR UPDATE SKIP LOCKED`. Dans la transaction du reaper (reap_sandbox.go:59-99), appelle `startPause` (tâche 15.10) pour chacune : la même fonction que la route, donc les mêmes lignes. Les autres statuts, et `on_expire = 'stop'`, gardent le chemin actuel. Une sandbox pas encore `running` n'a rien à sauver : elle s'arrête.",
     "Si `startPause` rend `ErrWorkerUnreachable`, le reaper suit le chemin `stop` (`running -> cleanup_pending`, nettoyage vers `stopped`) et un `slog.Warn` dit pourquoi. Choisis l'autre solution (laisser `running` jusqu'à ce que le détenteur revienne) seulement si tu acceptes qu'une sandbox dépasse son TTL sans borne.",
     "Vérifie la reprise d'une pause d'échéance : `POST /resume` avec `{\"ttl\":300}` repart de maintenant (`BeginResume`, 15.4) et le reaper ne la reprend pas.",
-    "Si tu as déjà fait 15.14, ajoute `on_expire` à `create_sandbox` du serveur MCP, à `pause` quand l'agent n'en dit rien : c'est ce défaut qui sauve le travail d'une session fermée à l'heure."
+    "Si tu as déjà fait 15.17, ajoute `on_expire` à `create_sandbox` du serveur MCP, à `pause` quand l'agent n'en dit rien : c'est ce défaut qui sauve le travail d'une session fermée à l'heure."
    ],
    "ou": [
     {
@@ -1492,7 +1492,7 @@
     }
    ],
    "deps": [
-    "15.12"
+    "15.15"
    ],
    "option": true,
    "notions": [
@@ -1545,14 +1545,14 @@
    "exemple_rate": "== TTL : pause ou arrêt selon on_expire\necrit\nexit=0\npause_a_lecheance=stopped\nstop_par_defaut=stopped\nhttp=409\nfichier_apres_pause_auto=perdu\nreprise_non_reclamee=paused\nsuppression http=204\nsuppression http=204"
   },
   {
-   "id": "15.14",
+   "id": "15.17",
    "titre": "Exposer pause, reprise et clone dans le serveur MCP",
    "minutes": 105,
    "piece": "c.agent",
    "but": "Le serveur MCP expose `pause_sandbox`, `resume_sandbox` et `checkpoint_sandbox` (avec `memory` pour garder la mémoire) ; `create_sandbox` accepte `from` ; `list_sandboxes` montre les pauses. Un agent met en pause, ferme sa session, reprend plus tard, et lance un clone de l'état gardé.",
    "pourquoi": "Le serveur MCP est un client mince de l'API (`cmd/mcp/client.go`) qui ne connaît que créer, lire, lister, supprimer et exécuter (tools.go:66-127) : sans outil de pause, un agent ne profite de rien de ce qui précède. Et la description de `list_sandboxes` dit « running on a worker » (tools.go:68).",
    "pas": [
-    "Écris d'abord `TestPauseResumeTools` dans `cmd/mcp/main_test.go` (modèle : `TestTools`, ligne 115) avec un faux serveur HTTP : `pause_sandbox` attend `paused` (60 s au plus) avant de répondre ; une 503 avec `Retry-After` devient une erreur d'outil qui dit de réessayer ; `resume_sandbox` sur une sandbox `running` répond sans erreur ; `checkpoint_sandbox` avec `memory` envoie `{\"memory\":true}` et rend le `snapshot_id`. Ajoute aussi `pause_sandbox`, `resume_sandbox` et `checkpoint_sandbox` à la liste de noms de `TestTools` (10.9) : il compare des noms et journalise `tools=N`, sans nombre en dur.",
+    "Écris d'abord `TestPauseResumeTools` dans `cmd/mcp/main_test.go` (modèle : `TestTools`, ligne 115) avec un faux serveur HTTP : `pause_sandbox` attend `paused` (60 s au plus) avant de répondre ; une 503 avec `Retry-After` devient une erreur d'outil qui dit de réessayer ; `resume_sandbox` sur une sandbox `running` répond sans erreur ; `checkpoint_sandbox` avec `memory` envoie `{\"memory\":true}` et rend le `snapshot_id`. Ajoute aussi `pause_sandbox`, `resume_sandbox` et `checkpoint_sandbox` à la liste de noms de `TestTools` (10.10) : il compare des noms et journalise `tools=N`, sans nombre en dur.",
     "Dans `client.go`, ajoute `Pause`, `Resume` et `Checkpoint` ; dans `tools.go`, trois outils sur le modèle de `delete_sandbox`, avec `IdempotentHint` vrai pour la pause et la reprise, pas pour le checkpoint (chaque appel crée un snapshot). La pause et la reprise attendent l'état final comme `create_sandbox` attend `running`, avec une borne.",
     "`create_sandbox` : champ `from`, l'identifiant d'un snapshot gardé. Mets à jour `Instructions` : une sandbox en pause garde sa mémoire et ses fichiers, `exec_command` sur une pause dit de la reprendre, `list_sandboxes` liste aussi les pauses, et un snapshot gardé avec `memory` lance autant de clones qu'on veut. Ajoute `pausing`, `paused` et `resuming` à la description de `get_sandbox` (tools.go:83) et corrige celle de `list_sandboxes`.",
     "Lance la démo ci-dessous : une session MCP par appel d'outil (le processus `cmd/mcp` meurt après chaque appel, c'est la session fermée), un `SIGKILL` du worker pendant la pause, puis une session neuve qui reprend, garde l'état et en lance un clone. Les `exec` qui écrivent et relisent le fichier sont rejoués jusqu'à 5 fois : le premier peut recevoir 503 avant que l'agent réponde. Relis `f2 inv apres` : `residu=0`."
@@ -1586,12 +1586,12 @@
     {
      "nom": "cmd/mcp/main_test.go:124",
      "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/cmd/mcp/main_test.go#L124",
-     "note": "TestTools : à l'origine, il exige exactement 5 outils (10.9 le remplace par une liste de noms)"
+     "note": "TestTools : à l'origine, il exige exactement 5 outils (10.10 le remplace par une liste de noms)"
     }
    ],
    "deps": [
-    "15.12",
-    "15.16"
+    "15.15",
+    "15.14"
    ],
    "notions": [
     "fencing",
@@ -1603,7 +1603,7 @@
    "demo": "Scène de 60 secondes depuis une session MCP : créer une sandbox, y écrire un fichier, la mettre en pause, fermer la session, en ouvrir une neuve qui reprend et relit le fichier, garde un snapshot avec mémoire et en lance un clone qui relit le fichier. La preuve ajoute ce qui est plus long que la scène : un SIGKILL du worker pendant la pause, puis la suppression de tout et le contrôle qu'il ne reste rien sur le worker.",
    "preuve": {
     "commandes": "f2 inv avant\nexport FIRE2_API_URL=\"http://$API_HOST\"\nexport FIRE2_TOKEN=\"${FIRE2_TOKEN:-$(cat .sandbox/token-local)}\"\ngo build -o /tmp/fire2-mcp-demo ./cmd/mcp\nINIT='{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"demo\",\"version\":\"0\"}}}'\nmcp() {\n  local f; f=$(mktemp)\n  { printf '%s\\n' \"$INIT\" '{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}' \"$(jq -nc --arg n \"$1\" --argjson a \"$2\" '{jsonrpc:\"2.0\",id:2,method:\"tools/call\",params:{name:$n,arguments:$a}}')\"\n    for _ in $(seq 240); do grep -q '\"id\":2' \"$f\" && break; sleep 0.5; done\n  } | /tmp/fire2-mcp-demo 2>/dev/null >\"$f\"\n  jq -c 'select(.id==2) | (.result.structuredContent // (.result.content[0].text | try fromjson catch {}))' \"$f\"\n  rm -f \"$f\"\n}\nstatut() { f2 api GET /api/sandboxes/$1 | head -1 | jq -r .status; }\nattendre() { for _ in $(seq 60); do [ \"$(statut $1)\" = \"$2\" ] && return 0; sleep 2; done; return 1; }\nlire() { local i R; for i in 1 2 3 4 5; do R=$(mcp exec_command \"$1\" | jq -r '.stdout // empty' | head -1); [ -n \"$R\" ] && { echo \"$R\"; return 0; }; sleep 2; done; return 1; }\nDIR=$(f2h 'f=$(systemctl show -p EnvironmentFiles --value fire2-worker.service | cut -d\" \" -f1); for v in FIRECRACKER_SANDBOX_DIR FIRE2_JAILER_CHROOT_BASE; do grep -h \"^$v=\" \"$f\" | cut -d= -f2 | tail -1; done | paste -sd\" \"')\ncompter() { [ -n \"$DIR\" ] || { echo 0; return; }; f2h \"find $DIR -mindepth 1 2>/dev/null | wc -l\"; }\nAVANT=$(compter)\necho \"== session 1 : créer, écrire, mettre en pause\"\nID=$(mcp create_sandbox '{\"runtime\":\"node\",\"ttl\":900}' | jq -r .id)\necho \"$ID\" >> \"$F2_LISTE\"\nlire \"$(jq -nc --arg id \"$ID\" '{id:$id,command:[\"sh\",\"-c\",\"echo garde-par-la-pause > /home/user/session.txt; echo ecrit\"]}')\" >/dev/null\nmcp pause_sandbox \"$(jq -nc --arg id \"$ID\" '{id:$id}')\" >/dev/null\nattendre \"$ID\" paused\necho \"pause_via_mcp=$(statut \"$ID\")\"\necho \"== le worker est tué pendant la pause\"\nPID1=$(f2h 'systemctl show -p MainPID --value fire2-worker.service')\nf2h 'systemctl kill --signal=SIGKILL --kill-whom=main fire2-worker.service; sleep 1'\nfor _ in $(seq 30); do [ \"$(f2h 'systemctl is-active fire2-worker.service')\" = active ] && [ \"$(f2h 'systemctl show -p MainPID --value fire2-worker.service')\" != \"$PID1\" ] && break; sleep 2; done\nsleep 20\necho \"worker_redemarre=$([ \"$(f2h 'systemctl show -p MainPID --value fire2-worker.service')\" != \"$PID1\" ] && echo oui || echo non)\"\necho \"statut_apres_kill=$(statut \"$ID\") worker=$(f2h 'systemctl is-active fire2-worker.service')\"\necho \"== session 2 : reprendre et relire\"\nmcp resume_sandbox \"$(jq -nc --arg id \"$ID\" '{id:$id}')\" >/dev/null\nattendre \"$ID\" running\nR=$(lire \"$(jq -nc --arg id \"$ID\" '{id:$id,command:[\"cat\",\"/home/user/session.txt\"]}')\")\n[ \"$R\" = garde-par-la-pause ] && echo \"reprise_et_fichier=$(statut \"$ID\")_intact\" || echo \"reprise_et_fichier=perdu\"\necho \"== session 3 : garder l'état, cloner\"\nSNAP=$(mcp checkpoint_sandbox \"$(jq -nc --arg id \"$ID\" '{id:$id,memory:true}')\" | jq -r '.snapshot_id // empty')\nCL=$(mcp create_sandbox \"$(jq -nc --arg s \"$SNAP\" '{runtime:\"node\",ttl:900,from:$s}')\" | jq -r '.id // empty')\n[ -n \"$CL\" ] && echo \"$CL\" >> \"$F2_LISTE\"\nattendre \"$CL\" running\nR=$(lire \"$(jq -nc --arg id \"$CL\" '{id:$id,command:[\"cat\",\"/home/user/session.txt\"]}')\")\n[ \"$R\" = garde-par-la-pause ] && echo \"clone_et_fichier=$(statut \"$CL\")_intact\" || echo \"clone_et_fichier=perdu\"\necho \"== nettoyage\"\nf2 api DELETE /api/snapshots/$SNAP | tail -1\nf2 clean\nfor _ in $(seq 45); do [ \"$(compter)\" -le \"$AVANT\" ] && break; sleep 2; done\nif [ -n \"$DIR\" ]; then echo \"snapshots_restants=$(( $(compter) - AVANT ))\"; else echo \"snapshots_restants=dossier_inconnu\"; fi\nf2 inv apres",
-    "avant": "Un orchestrateur d'essai et un worker KVM d'essai avec toutes les tâches précédentes, sur un processeur avec `xsave` (sinon la reprise et le clone échouent : lecture du code, non essayée ici sans KVM), `FIRE2_HOTE` pointant sur ce worker (l'utilisateur doit pouvoir lancer `systemctl` en root par `f2h`). Le jeton de `.sandbox/token-local` sert au serveur MCP ; il n'est pas affiché. `FIRE2_HOTE` doit nommer une machine déjà déclarée par `f2 essai`, sinon `f2h` refuse. Non vérifié ici : `FIRECRACKER_SANDBOX_DIR` et `FIRE2_JAILER_CHROOT_BASE` sont lus dans le fichier d'environnement du service ; si les deux manquent, la preuve écrit `snapshots_restants=dossier_inconnu` et échoue. Le contrôle compte tout ce qui est sous ces deux dossiers, fichiers de pause compris ; si ton snapshot gardé de 14.3 vit ailleurs (relis `docs/clones.md`), ajoute ce dossier à `DIR`. Compte une dizaine de minutes (non mesuré ici).",
+    "avant": "Un orchestrateur d'essai et un worker KVM d'essai avec toutes les tâches précédentes, sur un processeur avec `xsave` (sinon la reprise et le clone échouent : lecture du code, non essayée ici sans KVM), `FIRE2_HOTE` pointant sur ce worker (l'utilisateur doit pouvoir lancer `systemctl` en root par `f2h`). Le jeton de `.sandbox/token-local` sert au serveur MCP ; il n'est pas affiché. `FIRE2_HOTE` doit nommer une machine déjà déclarée par `f2 essai`, sinon `f2h` refuse. Non vérifié ici : `FIRECRACKER_SANDBOX_DIR` et `FIRE2_JAILER_CHROOT_BASE` sont lus dans le fichier d'environnement du service ; si les deux manquent, la preuve écrit `snapshots_restants=dossier_inconnu` et échoue. Le contrôle compte tout ce qui est sous ces deux dossiers, fichiers de pause compris ; si ton snapshot gardé de 14.2 vit ailleurs (relis `docs/clones.md`), ajoute ce dossier à `DIR`. Compte une dizaine de minutes (non mesuré ici).",
     "attendu": "La sandbox est `paused` après l'appel MCP, le worker a redémarré (nouveau PID) et la sandbox est toujours `paused`, elle est `running` avec son fichier après la reprise par une session neuve, un clone du snapshot gardé relit le même fichier, et après la suppression le worker n'a gardé ni fichier sous ses dossiers de sandboxes et de jails ni reste (`residu=0`).",
     "controles": [
      {

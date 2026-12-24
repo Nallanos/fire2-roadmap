@@ -5,7 +5,7 @@
  "scene": "requete",
  "pourquoi": "Aujourd'hui un `exec` attend la fin de la commande, plafonnée à 4 minutes (`execTimeout`, `client.go:82`), garde toute sa sortie en mémoire et tue la commande quand le client part (`grpc_server.go:53`). Un serveur de dev ne peut donc pas vivre pendant que l'agent de dev travaille, et les fichiers (étape 10) comme la pause (étape 13) supposent un processus qui survit au client.",
  "capacite": "fire2 lance un processus de fond dans une sandbox et rend son identifiant, laisse relire sa sortie par curseur après une coupure du client, la suit en direct par lectures longues et tue tout le groupe du processus, sans le plafond de 4 minutes.",
- "arret": "Après 8.8, l'API lance, relit par curseur et tue un processus de fond avec curl ; les outils MCP viennent avec 8.12 et le client en ligne de commande avec 8.13.",
+ "arret": "Après 8.8, l'API lance, relit par curseur et tue un processus de fond avec curl ; les outils MCP viennent avec 8.13 et le client en ligne de commande avec 8.14.",
  "taches": [
   {
    "id": "8.1",
@@ -18,7 +18,7 @@
    "but": "`proto/agent/v1/agent.proto` décrit les appels de processus de fond et `GetInfo`, le code généré compile, et l'agent annonce son niveau d'API et ses capacités. Les autres appels répondent `Unimplemented` pour l'instant.",
    "pourquoi": "L'agent vit dans l'image disque : un worker récent peut parler à une VM dont l'agent est ancien, et rien ne le dit avant l'appel (le proto n'a qu'un appel, `Exec`, à la ligne 8). Écrire le contrat d'abord fixe les noms que le worker, l'API et le client reprendront tels quels.",
    "pas": [
-    "Dans `proto/agent/v1/agent.proto`, ajoute les messages et les appels : `GetInfo`, `StartProcess`, `ListProcesses`, `SignalProcess` et `ReadLog`. Un processus a un `id` (texte, choisi par le client sinon généré), une `tag`, un `state` (`running` ou `exited`), un `exit_code` et un `signal`. Ne déclare ni flux, ni entrée, ni état `lost` : les tâches en option 8.5, 8.6 et 8.9 les ajoutent avec leurs appels.",
+    "Dans `proto/agent/v1/agent.proto`, ajoute les messages et les appels : `GetInfo`, `StartProcess`, `ListProcesses`, `SignalProcess` et `ReadLog`. Un processus a un `id` (texte, choisi par le client sinon généré), une `tag`, un `state` (`running` ou `exited`), un `exit_code` et un `signal`. Ne déclare ni flux, ni entrée, ni état `lost` : les tâches en option 8.5, 8.6 et 8.10 les ajoutent avec leurs appels.",
     "Fixe dans le contrat les choix de la suite : le curseur est un nombre d'octets (`uint64`) et chaque réponse de `ReadLog` rend `next` ; `StartProcess` porte `args`, `env`, `cwd`, `user` et `timeout_s` ; `SignalProcess` signale le groupe sauf si `only_leader` est vrai ; `GetInfo` rend `agent_version`, `api_level` et `capabilities`.",
     "Règles du fichier : jamais de numéro de champ réutilisé, `reserved 1;` dans `ExecStart` (le champ 1 manque déjà), aucun champ obligatoire, et le défaut de chaque champ ajouté garde l'ancien comportement. Écris au-dessus de chaque appel un commentaire : qui l'appelle, et ce qui arrive si le client part.",
     "Lance `make proto` (il installe protoc et les greffons sous `.tools/`, versions épinglées dans le `Makefile`), puis `go build ./...`. Seuls les fichiers de `gen/agent/v1` changent.",
@@ -298,7 +298,7 @@
     "`ReadLog` lit `out.log` depuis `cursor`, au plus `max_bytes` (défaut 64 Kio, maximum 1 Mio), et rend `next = cursor + len(data)`. Sans donnée et processus vivant, il attend : relis la taille du fichier toutes les 50 ms jusqu'à `wait_ms` (maximum 25 s : un proxy ou un client coupe souvent une requête muette vers 30 s ; chiffre de la recherche, non mesuré). Pas de boucle sans pause, et le contexte de l'appel arrête l'attente. Écris `TestReadLogWaitsForNewOutput` : la lecture rend la main dès que la donnée arrive, bien avant `wait_ms`.",
     "Processus fini et curseur au bout du fichier : réponse vide avec l'état, le code et le signal. Curseur au-delà de la taille : `OutOfRange`.",
     "Plafond : `FIRE2_AGENT_LOG_MAX` (défaut 16 Mio). N'utilise pas `RLIMIT_FSIZE` : il plafonnerait tous les fichiers de la commande et de ses enfants, et un `git clone`, un build ou une base SQLite de plus de 16 Mio échoueraient en `EFBIG`. L'agent surveille à la place la taille de `out.log` toutes les 100 ms. Au plafond, il envoie TERM au groupe puis KILL deux secondes plus tard (le chemin de `timeout_s`, tâche 8.3), et `ReadLog` met `truncated` à vrai tant que la taille du fichier a atteint le plafond. La tête du journal reste lisible. Le plafond est approximatif : la commande peut dépasser entre deux mesures. Écris `TestLogIsCappedAndTheReaderIsTold` (plafond 1 Mio, la commande est `yes` : elle est tuée, `truncated` est vrai, le fichier cesse de grandir) et `TestBigFilesOutsideTheJournalAreNotCapped` (même plafond, la commande écrit 8 Mio dans un autre fichier et finit avec le code 0).",
-    "Ajoute `process.log` à `GetInfo`. Dans le commentaire du proto de `ReadLog`, écris ce que l'agent perd quand l'init le relance : sa table des processus (`ListProcesses` rend une liste vide, `ReadLog` rend `NotFound`), le délai `timeout_s` et la surveillance du plafond, alors que les processus vivent encore et que leurs journaux restent sur le disque (l'option 8.5 les retrouve). Non vérifié ici : la taille du disque de ta VM. Les 64 derniers journaux terminés (la borne sur leur nombre vient en 8.11, `FIRE2_AGENT_MAX_FINISHED`) à 16 Mio font 1 Gio au pire : baisse `FIRE2_AGENT_LOG_MAX` si le disque est plus petit."
+    "Ajoute `process.log` à `GetInfo`. Dans le commentaire du proto de `ReadLog`, écris ce que l'agent perd quand l'init le relance : sa table des processus (`ListProcesses` rend une liste vide, `ReadLog` rend `NotFound`), le délai `timeout_s` et la surveillance du plafond, alors que les processus vivent encore et que leurs journaux restent sur le disque (l'option 8.5 les retrouve). Non vérifié ici : la taille du disque de ta VM. Les 64 derniers journaux terminés (la borne sur leur nombre vient en 8.12, `FIRE2_AGENT_MAX_FINISHED`) à 16 Mio font 1 Gio au pire : baisse `FIRE2_AGENT_LOG_MAX` si le disque est plus petit."
    ],
    "ou": [
     {
@@ -480,7 +480,7 @@
     "8.4"
    ],
    "option": true,
-   "but": "Avec `open_stdin`, un processus de fond reçoit dans l'agent ce que `WriteStdin` lui envoie, et voit la fin de fichier quand l'entrée est fermée. Sans `open_stdin`, son entrée est `/dev/null`. Utile quand une commande pose une question (un installeur) ou qu'un REPL doit être piloté, avec l'option 8.14 pour y arriver par l'API ; l'entrée ne survit pas à un redémarrage de l'agent.",
+   "but": "Avec `open_stdin`, un processus de fond reçoit dans l'agent ce que `WriteStdin` lui envoie, et voit la fin de fichier quand l'entrée est fermée. Sans `open_stdin`, son entrée est `/dev/null`. Utile quand une commande pose une question (un installeur) ou qu'un REPL doit être piloté, avec l'option 8.9 pour y arriver par l'API ; l'entrée ne survit pas à un redémarrage de l'agent.",
    "pourquoi": "Aujourd'hui le worker ferme l'entrée de toute commande juste après `start` (`stream.CloseSend()`, `client.go:382`) : un installeur qui pose une question ou un REPL ne peut pas être piloté.",
    "pas": [
     "Écris d'abord les trois tests de l'agent. `TestWriteStdinFeedsABackgroundProcess` : `cat` démarré avec `open_stdin`, `WriteStdin` de `hello\\n`, `ReadLog` rend `hello\\n`, puis `WriteStdin` avec `close` : `cat` finit avec le code 0. `TestStdinIsDevNullUnlessAsked` : `cat` sans `open_stdin` finit tout seul avec 0. `TestWriteStdinToAnExitedProcessIsRefused` : `FailedPrecondition`.",
@@ -547,7 +547,7 @@
     "Un tube ou un FIFO donnent la fin de fichier quand le dernier écrivain disparaît : qui est l'écrivain ici ?",
     "Quel descripteur donnes-tu à la commande, lequel gardes-tu dans l'agent, lequel fermes-tu dans l'agent après `Start` ?"
    ],
-   "apres": "L'agent sait alimenter un processus de fond ; seule l'entrée ne survit pas à un redémarrage de l'agent, et aucun client n'y accède avant 8.14.",
+   "apres": "L'agent sait alimenter un processus de fond ; seule l'entrée ne survit pas à un redémarrage de l'agent, et aucun client n'y accède avant 8.9.",
    "exemple_sortie": "== entrée standard\n--- PASS: TestWriteStdinFeedsABackgroundProcess (0.08s)\n--- PASS: TestStdinIsDevNullUnlessAsked (0.03s)\n--- PASS: TestWriteStdinToAnExitedProcessIsRefused (0.02s)\nok  \tgithub/nallanos/fire2/internal/packages/agent\t0.412s",
    "exemple_rate": "== entrée standard\n--- FAIL: TestWriteStdinFeedsABackgroundProcess (10.01s)\n--- PASS: TestStdinIsDevNullUnlessAsked (0.03s)\n--- PASS: TestWriteStdinToAnExitedProcessIsRefused (0.02s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/agent\t10.2s"
   },
@@ -776,7 +776,7 @@
    "exemple_rate": "== lancer\nhttp=201\n== première lecture\n{\"data\":\"un\\n\",\"next\":3,\"state\":\"running\"}\n== suite depuis le curseur, processus fini\n{\"data\":\"un\\ndeux\\n\",\"next\":8,\"state\":\"exited\",\"exit_code\":0}\n== relecture depuis le début, et liste\nrejeu_complet=oui\nliste=essai\n== signal\nhttp=404\nsignal=:\n== refus\ninconnu_http=500\nchemin_http=500\ndoublon_http=201"
   },
   {
-   "id": "8.14",
+   "id": "8.9",
    "titre": "Relayer l'entrée par le worker et l'API",
    "minutes": 90,
    "piece": "o.api",
@@ -856,7 +856,7 @@
    "exemple_rate": "== la route d'entrée\n--- FAIL: TestProcessStdinRouteForwardsToTheWorker (0.01s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/orchestrator\t0.5s\n== le banc de divergence compile encore\nvet_exit=1"
   },
   {
-   "id": "8.9",
+   "id": "8.10",
    "titre": "Relayer le flux de l'agent jusqu'au worker",
    "minutes": 90,
    "piece": "w.mgr",
@@ -864,13 +864,13 @@
     "8.7"
    ],
    "option": true,
-   "but": "L'agent expose `FollowLog` (flux du serveur) et le worker le relaie par `FollowProcessLog`, sans le plafond de 4 minutes. Le serveur gRPC du worker chronomètre aussi les appels en flux. Utile quand un client veut chaque octet dès qu'il est écrit, sans relancer une lecture longue ; 8.10 en dépend.",
+   "but": "L'agent expose `FollowLog` (flux du serveur) et le worker le relaie par `FollowProcessLog`, sans le plafond de 4 minutes. Le serveur gRPC du worker chronomètre aussi les appels en flux. Utile quand un client veut chaque octet dès qu'il est écrit, sans relancer une lecture longue ; 8.11 en dépend.",
    "pourquoi": "L'appel d'exec du worker est unaire et plafonné à 4 minutes (`execTimeout`, `client.go:82`). Le serveur gRPC du worker n'a qu'un intercepteur unaire (`grpc_client.go:216`) : un appel en flux passerait à côté du chronométrage.",
    "pas": [
     "Écris d'abord, avec `newTestClient`, `TestFollowLogStreamsUntilTheProcessEnds` (`sh -c 'echo un; sleep 1; echo deux'` : `FollowLog` depuis 0 rend des messages dont la concaténation est `un\\ndeux\\n`, le dernier porte l'état `exited` et le code 0, puis le flux se ferme) et `TestFollowLogStopsWhenTheClientLeaves` (le client annule : la boucle de l'agent s'arrête, le processus vit encore).",
     "Agent : ajoute `FollowLog` (flux du serveur vers le client, mêmes champs que `ReadLog`) au proto, puis implémente-le en boucle sur la même lecture que `ReadLog`, jusqu'à la fin du processus (curseur au bout du fichier) ou jusqu'à l'annulation de `stream.Context()`. Ajoute `process.follow` à `GetInfo`.",
     "Worker : ajoute `FollowProcessLog` (flux du serveur) dans `proto/worker/v1/worker.proto`, puis `make proto`. Relaie les messages sans les modifier. Ajoute l'appel à `runtime.Client` (connexion neuve, durée donnée par le contexte de l'appelant, pas par `execTimeout`), à `vm`, `Manager`, `WorkerService` (`sandbox.go`), à l'interface `SandboxManager`, à `grpc_client.go` (avec `checkSandboxID`) et à `FakeVMs`.",
-    "Ajoute `grpc.ChainStreamInterceptor` à côté de `ChainUnaryInterceptor(TimingInterceptor)` (`grpc_client.go:216`), avec le même chronométrage que `timing.go`. Les options d'authentification que l'étape 3 passe à `ServeGRPC` (`controlauth.WorkerServerOptions`, écrites en 3.6, passées à `ServeGRPC` en 3.13) contiennent déjà un intercepteur de flux : chaîne-le avec le chronométrage, sans le remplacer.",
+    "Ajoute `grpc.ChainStreamInterceptor` à côté de `ChainUnaryInterceptor(TimingInterceptor)` (`grpc_client.go:216`), avec le même chronométrage que `timing.go`. Les options d'authentification que l'étape 3 passe à `ServeGRPC` (`controlauth.WorkerServerOptions`, écrites en 3.6, passées à `ServeGRPC` en 3.11) contiennent déjà un intercepteur de flux : chaîne-le avec le chronométrage, sans le remplacer.",
     "Écris `TestFollowProcessLogRelaysTheAgentStream` (runtime, avec `newFakeExecSocket` : les curseurs et l'état arrivent tels que l'agent les rend), `TestStreamTimingInterceptorRecordsTheCall` (worker, modèle : `timing_test.go`) et `TestFollowProcessLogRefusesACallWithoutAToken` (worker : vrai serveur gRPC avec `controlauth.WorkerServerOptions`, un client sans jeton reçoit `Unauthenticated`). Vérifie que `go vet -tags integration ./test/divergence/` compile."
    ],
    "ou": [
@@ -954,22 +954,22 @@
    "exemple_rate": "== flux : agent, runtime, worker\n--- FAIL: TestFollowLogStreamsUntilTheProcessEnds (5.01s)\n--- PASS: TestFollowLogStopsWhenTheClientLeaves (0.12s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/agent\t5.4s\n--- PASS: TestFollowProcessLogRelaysTheAgentStream (1.20s)\nok  \tgithub/nallanos/fire2/internal/packages/runtime\t1.5s\n--- PASS: TestStreamTimingInterceptorRecordsTheCall (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.3s\n== le banc de divergence compile encore\nvet_exit=0"
   },
   {
-   "id": "8.10",
+   "id": "8.11",
    "titre": "Servir le flux en SSE avec reprise",
    "minutes": 90,
    "piece": "w.porte",
    "deps": [
     "8.8",
-    "8.9"
+    "8.10"
    ],
    "option": true,
    "but": "`GET .../logs?cursor=N&follow=1` rend un flux SSE : un événement par morceau (`id:` est le curseur suivant), un commentaire de signe de vie toutes les 15 secondes, un événement `exit` à la fin. Se reconnecter avec le dernier `id` redonne la suite exacte, y compris pour une commande de plus de 4 minutes. Utile pour une console web, ou pour suivre sans scruter la sortie d'un processus qui dure plus de quelques minutes.",
-   "pourquoi": "Le flux du worker (tâche 8.9) n'arrive pas encore au client. Le serveur HTTP n'a pas de `WriteTimeout` (`cmd/api/main.go:62`), mais `timingWriter` n'expose que `Unwrap` (`timing_http.go:44`) : sans `Flush` qui traverse, rien ne part avant la fin.",
+   "pourquoi": "Le flux du worker (tâche 8.10) n'arrive pas encore au client. Le serveur HTTP n'a pas de `WriteTimeout` (`cmd/api/main.go:62`), mais `timingWriter` n'expose que `Unwrap` (`timing_http.go:44`) : sans `Flush` qui traverse, rien ne part avant la fin.",
    "pas": [
     "Écris d'abord `TestFollowRouteResumesWithLastEventID` avec un faux worker (modèle : `ExecFunc`, `fakeworker.go:43` ; ajoute une fonction pour `FollowProcessLog`) : coupe après le 2e événement, reconnecte avec `Last-Event-ID`, les événements suivent sans doublon.",
     "Avec `follow=1`, réponds en `text/event-stream`, appelle `FollowProcessLog` du worker, vide les tampons (`http.NewResponseController(w).Flush()` marche à travers `timingWriter` par `Unwrap`, d'après la recherche, mesuré en local ; `w.(http.Flusher)` échoue), et lis `Last-Event-ID` si `cursor` est absent. Ajoute `Last-Event-ID` à `AllowedHeaders` (`app.go:38`) pour qu'un navigateur d'un autre domaine puisse le renvoyer à la reconnexion (non vérifié ici : le comportement d'un vrai navigateur). `Idempotency-Key` y entre avec l'étape 17. Chaque morceau donne `id: <next>` et `data: {...}`.",
     "Signe de vie : écris `: ka` toutes les 15 secondes sans donnée. Fin : événement `exit` avec l'état et le code, puis ferme. Une erreur après l'envoi de l'en-tête 200 devient un événement `error`, pas un statut. `Server-Timing` est écrit avec l'en-tête : il ne mesure plus la commande, note-le dans le commentaire de la route.",
-    "Reconstruis l'image comme au pas 5 de 8.8, import dans le pool compris (l'agent a changé en 8.9), relance worker et orchestrateur d'essai, puis lance la preuve (le second bloc dure environ 4 min 20 s)."
+    "Reconstruis l'image comme au pas 5 de 8.8, import dans le pool compris (l'agent a changé en 8.10), relance worker et orchestrateur d'essai, puis lance la preuve (le second bloc dure environ 4 min 20 s)."
    ],
    "ou": [
     {
@@ -1048,7 +1048,7 @@
    "exemple_rate": "== test de reprise\n--- PASS: TestFollowRouteResumesWithLastEventID (0.05s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.6s\n== flux coupé après 2 secondes\navant_coupure=0\nreconnexion_au_curseur=\nreprise_milieu=non\nlignes=6 distinctes=6\nevenement_exit=1\n== commande de 4 min 20\nfini=1 ka=17\nhttp=200\nsuppression http=202"
   },
   {
-   "id": "8.11",
+   "id": "8.12",
    "titre": "Lancer en utilisateur normal, avec des bornes",
    "minutes": 105,
    "piece": "v.exec",
@@ -1152,7 +1152,7 @@
    "exemple_rate": "== bornes, utilisateur inconnu et 429, en local\n--- PASS: TestStartRefusesWhenTooManyProcessesRun (0.03s)\n--- PASS: TestStartAsAnUnknownUserIsRefused (0.03s)\n--- PASS: TestFinishedProcessesAreTrimmed (0.15s)\nok  \tgithub/nallanos/fire2/internal/packages/agent\t0.412s\n--- PASS: TestProcessRouteMapsResourceExhaustedTo429 (0.01s)\nok  \tgithub/nallanos/fire2/internal/packages/orchestrator\t0.3s\n== sur une VM\nuid_defaut=0\nuid_root=0\necriture_home=ok\necriture_etc=ok\nhttp=400"
   },
   {
-   "id": "8.12",
+   "id": "8.13",
    "titre": "Ajouter les outils MCP de processus",
    "minutes": 90,
    "piece": "c.agent",
@@ -1230,13 +1230,13 @@
    "exemple_rate": "== outils MCP\n--- FAIL: TestTools (0.02s)\n--- PASS: TestProcessTools (0.02s)\nFAIL\nFAIL\tgithub/nallanos/fire2/cmd/mcp\t0.5s"
   },
   {
-   "id": "8.13",
+   "id": "8.14",
    "titre": "Un client en ligne de commande et la démo",
    "minutes": 105,
    "piece": "c.agent",
    "deps": [
     "8.8",
-    "8.11"
+    "8.12"
    ],
    "but": "`fire2 exec`, `fire2 logs` et `fire2 kill` pilotent les processus de fond. Deux boucles `sh` écrivent en fond sous un `sh` chef, leur sortie se relit par curseur après avoir coupé le client, tuer le chef seul les laisse écrire et tuer le groupe n'en laisse aucune.",
    "pourquoi": "Sans client en ligne de commande, chaque essai de processus de fond passe par `curl` et `jq`. Et rien ne montre encore de bout en bout que le kill du groupe atteint les enfants d'un `sh`, ce que la tâche 8.3 ne teste qu'en local.",

@@ -5,7 +5,7 @@
   "scene": "requete",
   "pourquoi": "fire2 est public mais n'a pas de licence (`licenseInfo: null` le 23/12/2026), pas de dossier `.github` donc aucune CI (intégration continue : un service qui compile et teste chaque PR), et un README dont l'état est faux. `make sandbox-list` vise l'adresse de production tant qu'on ne passe pas `API_HOST` (`make/sandbox.mk:17-18`). Les 21 scénarios de `test/divergence` ne tournent que quand tu les lances, et rien ne dit comment monter la pile d'essai que les preuves suivantes utilisent. Les étapes suivantes touchent l'exec, le protocole et le réseau : mieux vaut qu'un test rouge te prévienne.",
   "capacite": "fire2 a une licence reconnue, un README qui dit ce qui marche, aucune adresse de production dans le dépôt, une CI qui passe au rouge quand un build, un test ou un scénario de divergence casse, et une pile d'essai à toi (Postgres, API, worker) sur une machine KVM, avec la fiche de ce que cette machine sait faire.",
-  "arret": "un dépôt qu'on peut lire, cloner et réutiliser légalement (1.1, 1.2), sans adresse de production par défaut (1.3, 1.4), dont chaque PR est jugée par la CI (1.5, 1.7), et une pile d'essai à toi avec la fiche de ta machine (1.8, 1.9). Pas d'annonce publique avant l'étape 3.",
+  "arret": "un dépôt qu'on peut lire, cloner et réutiliser légalement (1.1, 1.2), sans adresse de production par défaut (1.3, 1.4), dont chaque PR est jugée par la CI (1.5, 1.9), et une pile d'essai à toi avec la fiche de ta machine (1.7, 1.8). Pas d'annonce publique avant l'étape 3.",
   "taches": [
     {
       "id": "1.1",
@@ -368,7 +368,7 @@
         "Étapes : `actions/checkout`, `actions/setup-go` avec `go-version-file: go.mod` (le fichier demande `go 1.26.0`, `go.mod:3`), puis `go build ./...`, `go vet ./...`, `go vet -tags integration ./...`, `go vet -tags jailer_e2e ./internal/packages/sandboxmgr/` et `go test -count=1 ./...`. Les deux `vet` avec tag font compiler des fichiers que `go test ./...` ignore (essai à blanc du 24/12/2026 : les deux `vet` passent sans variable d'environnement).",
         "Pousse la branche `ci-essai`, ouvre une PR en brouillon (`gh pr create --draft`) et vérifie que le run est vert. S'il est rouge pour une raison d'environnement, corrige ou saute le test avec un commentaire qui dit pourquoi ; ne baisse pas la barre. Un paquet dont tous les tests sont sautés imprime quand même `ok` (`internal/packages/thin/dm_test.go:104-111`).",
         "Ajoute `test/ci_essai_test.go` (`package tests`, comme `test/minimal_config_test.go`) avec un test `TestCIEssai` qui appelle `t.Fatal`. Pousse : le run doit passer au rouge. Retire le fichier, pousse : le run repasse au vert.",
-        "Garde la branche `ci-essai` (la preuve lit ses runs), repasse la PR en prête (`gh pr ready`), fusionne-la sur `main` et vérifie que `ci.yml` y est : sans cela, `main` n'a pas de CI et les tâches 1.6 et 1.7 n'ont rien à compléter."
+        "Garde la branche `ci-essai` (la preuve lit ses runs), repasse la PR en prête (`gh pr ready`), fusionne-la sur `main` et vérifie que `ci.yml` y est : sans cela, `main` n'a pas de CI et les tâches 1.6 et 1.9 n'ont rien à compléter."
       ],
       "ou": [
         {
@@ -553,7 +553,7 @@
       "exemple_rate": "== lignes PROBE du journal\nPROBE cgroup=cgroup2fs\nPROBE echec_force=oui\nPROBE hyperviseur=Microsoft\nPROBE kvm_api=12\nPROBE kvm_rw=oui\nPROBE noyau=7.0.0-1020-azure\nPROBE verdict=ok\nPROBE vmx_svm=4\nPROBE xsave=oui\n== conclusion du run et de l'étape qui échoue\nconclusion_du_run=failure\netapes_en_echec=1"
     },
     {
-      "id": "1.8",
+      "id": "1.7",
       "titre": "Monter Postgres, l'API d'essai et lire ta machine",
       "minutes": 90,
       "piece": "f.kvm",
@@ -648,18 +648,18 @@
       "exemple_rate": "== API d'essai\nhttp=000\n== ta machine\ncpu=AMD EPYC 7452 32-Core Processor\nxsave=oui\nnoyau=6.8.0-52-generic\npage=4096\ncgroup2=oui\ndm_thin=oui\nmemoire=15921\ndisque=212\n== ta page de machine\nhote_md faits=0 decision=0"
     },
     {
-      "id": "1.9",
+      "id": "1.8",
       "titre": "Installer le worker d'essai et créer une sandbox",
       "minutes": 105,
       "piece": "f.kvm",
-      "but": "Un worker à toi, installé par le rôle Ansible `fire2_worker` sur la machine KVM de 1.8 et enregistré auprès de ton API d'essai, tourne : une sandbox créée répond à un calcul fait dans la VM.",
+      "but": "Un worker à toi, installé par le rôle Ansible `fire2_worker` sur la machine KVM de 1.7 et enregistré auprès de ton API d'essai, tourne : une sandbox créée répond à un calcul fait dans la VM.",
       "pourquoi": "Les preuves des étapes suivantes créent des sandboxes sur un worker d'essai, et rien dans le dépôt ne dit comment l'installer sans toucher à la production : `ansible/group_vars/workers.yml:5` pointe vers l'orchestrateur en ligne (avant 1.4), et sans `-e` ton worker s'y enregistrerait.",
       "pas": [
         "Prérequis de cette partie : `python3-virtualenv` (`make ansible-install` lance `python3 -m virtualenv`, `Makefile:57`), `sudo` sans mot de passe et une machine Debian ou Ubuntu (le rôle installe ses paquets avec `apt`, `tasks/thinpool.yml:15`). Le rôle installe aussi Tailscale sur la machine s'il manque, par `curl | sh` (`tasks/tailscale.yml`), et ne la fait rejoindre ton réseau que si `TAILSCALE_AUTHKEY` est défini : décide avant de continuer si tu l'acceptes sur cette machine.",
         "Prépare : `make ansible-install`, `make ansible-build` (le rôle copie `dist/worker` et `dist/fire2-shim`, `ansible/roles/fire2_worker/tasks/binary.yml`), puis pose `vmlinux` et `rootfs.ext4` (télécharge-les depuis les adresses `FIRECRACKER_KERNEL_URL` et `FIRECRACKER_ROOTFS_URL` de ton `.env`, le stockage des images et non une machine en ligne, avec un simple `curl -O` en lecture ; le rootfs se refait aussi avec `make rootfs ROOTFS_BASE=<rootfs de base>`, `Makefile:122-128`) dans un dossier que tu sers avec `python3 -m http.server 8000 --bind 127.0.0.1`.",
-        "Installe le worker avec le rôle `fire2_worker` seul : un playbook de trois lignes, `ansible/essai.yml` (`hosts: workers`, `become: true`, `roles: [fire2_worker]`), et un inventaire de deux lignes, `ansible/inventaire-essai.ini` (`[workers]` puis `localhost ansible_connection=local`). Ajoute les deux chemins à `.git/info/exclude` : git ne les suit pas. Passe `-e orchestrator_grpc_addr=127.0.0.1:7001 -e orchestrator_ts_ip=127.0.0.1 -e worker_advertised_host=127.0.0.1 -e firecracker_kernel_url=http://127.0.0.1:8000/vmlinux -e firecracker_rootfs_url=http://127.0.0.1:8000/rootfs.ext4` : `orchestrator_ts_ip` est exigée depuis 1.4 et sans effet avant, et sans les autres `-e` ton worker s'enregistrerait auprès de l'orchestrateur en ligne. Écris `make ansible-build` et cette commande `.venv/bin/ansible-playbook ansible/essai.yml -i ansible/inventaire-essai.ini -e …` (avec tous tes `-e`) dans `~/fire2-essai.sh`, hors du dépôt : les tâches 2.6, 3.14, 4.3, 6.9 et 6.12 redéploient en le lançant.",
-        "Sur une machine `xsave=non` (fiche de 1.8) : ajoute à `~/fire2-essai.sh` `-e firecracker_jailer_bin=<ton script de lancement>` (variable du rôle, `defaults/main.yml:77`, lue par `worker.env.j2:14`). Le script doit finir par `exec` sur le vrai jailer installé par le rôle (`docs/ARCHITECTURE.md:90`). Non vérifié ici : ton contournement peut aussi devoir passer `FIRECRACKER_BIN` par ton script de lancement.",
-        "Crée une sandbox : `f2 new`, puis `f2 run <id> 'echo ok'`. Si la création rend 502, lis `journalctl -u fire2-worker` et `/tmp/api.log` : le message d'origine du worker n'est que dans le journal de l'API (`recherche/12-fire2-exploitation.md` §2.1.2). Si la machine n'est pas encore déclarée (1.8), lance `f2 essai` : il affiche aussi l'état de `fire2-worker`."
+        "Installe le worker avec le rôle `fire2_worker` seul : un playbook de trois lignes, `ansible/essai.yml` (`hosts: workers`, `become: true`, `roles: [fire2_worker]`), et un inventaire de deux lignes, `ansible/inventaire-essai.ini` (`[workers]` puis `localhost ansible_connection=local`). Ajoute les deux chemins à `.git/info/exclude` : git ne les suit pas. Passe `-e orchestrator_grpc_addr=127.0.0.1:7001 -e orchestrator_ts_ip=127.0.0.1 -e worker_advertised_host=127.0.0.1 -e firecracker_kernel_url=http://127.0.0.1:8000/vmlinux -e firecracker_rootfs_url=http://127.0.0.1:8000/rootfs.ext4` : `orchestrator_ts_ip` est exigée depuis 1.4 et sans effet avant, et sans les autres `-e` ton worker s'enregistrerait auprès de l'orchestrateur en ligne. Écris `make ansible-build` et cette commande `.venv/bin/ansible-playbook ansible/essai.yml -i ansible/inventaire-essai.ini -e …` (avec tous tes `-e`) dans `~/fire2-essai.sh`, hors du dépôt : les tâches 2.5, 3.12, 4.3, 6.8 et 6.11 redéploient en le lançant.",
+        "Sur une machine `xsave=non` (fiche de 1.7) : ajoute à `~/fire2-essai.sh` `-e firecracker_jailer_bin=<ton script de lancement>` (variable du rôle, `defaults/main.yml:77`, lue par `worker.env.j2:14`). Le script doit finir par `exec` sur le vrai jailer installé par le rôle (`docs/ARCHITECTURE.md:90`). Non vérifié ici : ton contournement peut aussi devoir passer `FIRECRACKER_BIN` par ton script de lancement.",
+        "Crée une sandbox : `f2 new`, puis `f2 run <id> 'echo ok'`. Si la création rend 502, lis `journalctl -u fire2-worker` et `/tmp/api.log` : le message d'origine du worker n'est que dans le journal de l'API (`recherche/12-fire2-exploitation.md` §2.1.2). Si la machine n'est pas encore déclarée (1.7), lance `f2 essai` : il affiche aussi l'état de `fire2-worker`."
       ],
       "ou": [
         {
@@ -689,7 +689,7 @@
         }
       ],
       "deps": [
-        "1.8"
+        "1.7"
       ],
       "notions": [
         "jailer",
@@ -698,7 +698,7 @@
       "apres": "Un worker à toi crée des sandboxes sur ta machine : chaque preuve suivante peut lancer `f2` et `f2h`.",
       "preuve": {
         "commandes": "echo \"== une sandbox répond\"\nid=$(f2 new)\nf2 run \"$id\" 'echo reponse-$((6*7))'\nf2 clean",
-        "avant": "Postgres et l'API de 1.8 tournent, le worker est installé ; `export API_HOST=localhost:8081 FIRE2_HOTE=local` et `source ../fire2-roadmap/outils/f2.sh` dans ce terminal.",
+        "avant": "Postgres et l'API de 1.7 tournent, le worker est installé ; `export API_HOST=localhost:8081 FIRE2_HOTE=local` et `source ../fire2-roadmap/outils/f2.sh` dans ce terminal.",
         "attendu": "Une sandbox est créée, répond à un calcul fait dans la VM, puis est supprimée.",
         "controles": [
           {
@@ -731,7 +731,7 @@
       "exemple_rate": "== une sandbox répond\ncurl: (7) Failed to connect to localhost port 8081 after 0 ms: Couldn't connect to server\ncurl: (7) Failed to connect to localhost port 8081 after 0 ms: Couldn't connect to server"
     },
     {
-      "id": "1.7",
+      "id": "1.9",
       "titre": "Lancer les 21 scénarios de divergence en CI",
       "minutes": 90,
       "piece": "f.ci",
@@ -776,7 +776,7 @@
       "deps": [
         "1.5",
         "1.4",
-        "1.9"
+        "1.8"
       ],
       "apres": "Une PR qui casse la réconciliation d'inventaire est rouge sur un scénario nommé, et chaque PR rejoue les 21 scénarios sans que tu y penses.",
       "preuve": {

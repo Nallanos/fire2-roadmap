@@ -5,7 +5,7 @@
   "scene": "entrant",
   "pourquoi": "Aujourd'hui rien ne sert un port : `port` est tiré au hasard entre 10000 et 59999 (`defaultSandboxPort`, `http.go:635`), `preview_url` est recopié tel que le client l'envoie (`http.go:193`) et aucun code ne route du trafic vers la VM. Un agent qui lance `npm run dev` dans la sandbox ne peut donc pas montrer le résultat à un humain. L'étape vient après la sortie sur Internet (étape 7) et les processus de fond (étape 8), car un aperçu suppose un serveur qui tourne en fond. Elle est à la carte : l'agent de dev s'en passe avec `curl localhost:3000` dans la VM.",
   "capacite": "fire2 sert le port d'un serveur lancé dans une sandbox à une adresse `<port>-<id>.<domaine>`, derrière un jeton, même avec `network: off`, avec un plafond de tunnels par sandbox, et la console l'affiche.",
-  "arret": "Après la tâche 18.7 (qui suit 18.11, le plafond de tunnels), un aperçu marche par `curl` avec un jeton, pour une page ou une API, et le worker borne les tunnels par sandbox ; la tâche 18.8 durcit le jeton, 18.10 affiche l'aperçu dans la console ; 18.9 (en option) ajoute le WebSocket et rend le plafond réglable.",
+  "arret": "Après la tâche 18.8 (qui suit 18.7, le plafond de tunnels), un aperçu marche par `curl` avec un jeton, pour une page ou une API, et le worker borne les tunnels par sandbox ; la tâche 18.9 durcit le jeton, 18.11 affiche l'aperçu dans la console ; 18.10 (en option) ajoute le WebSocket et rend le plafond réglable.",
   "taches": [
     {
       "id": "18.1",
@@ -107,7 +107,7 @@
         "Écris d'abord `internal/packages/agent/tunnel_test.go`, sur le modèle de `newTestClient` (`grpc_server_test.go:24`) : un listener en mémoire et un faux serveur TCP sur `127.0.0.1:0`. `TestTunnelCopiesBytes` (un écho dans les deux sens, dont un cas où la requête arrive dans le même envoi que la ligne `PORT`), `TestTunnelServerCloseEndsAll` (le serveur de la VM ferme : l'agent ferme toute la connexion vers l'hôte et les deux copies s'arrêtent), `TestTunnelClosedPort` (réponse `ERR`, connexion fermée), `TestTunnelRefusesBadHeader` (en table : `PORT 0`, `PORT 70000`, `PORT 3000 10.0.0.1`, `HOST x`, 64 octets sans fin de ligne). Lance-les : ils ne compilent pas encore.",
         "Écris `internal/packages/agent/tunnel.go` : `ServeTunnel(l net.Listener)` accepte les connexions, une goroutine chacune. La connexion envoie une ligne `PORT <n>` (5 s pour l'envoyer, 64 octets au plus ; la requête HTTP peut arriver dans le même paquet que cette ligne : lis la ligne octet par octet jusqu'à `\\n`, ou passe le reste du tampon à la copie, sinon un `bufio.Reader` avale le début de la requête). L'agent refuse tout ce qui n'est pas un entier de 1 à 65535, ne lit jamais d'adresse (la cible est toujours `127.0.0.1`), ouvre la connexion (3 s), répond `OK` ou `ERR <raison>` sur une ligne, puis copie dans les deux sens. Quand le serveur de la VM ferme, l'agent ferme la connexion vsock ; quand l'hôte ferme, il ferme la connexion TCP. Firecracker n'a pas de demi-fermeture côté hôte (`connection.rs:229-243`) : l'agent ne s'en sert pas.",
         "Dans `cmd/agent/main.go`, ajoute `tunnelVsockPort = 1025` à côté de `vsockPort` (`main.go:13`), une seconde écoute `vsock.Listen` et un `go agent.ServeTunnel(...)` avant le serveur gRPC. Si l'écoute échoue, journalise et continue : l'`exec` ne doit pas dépendre du tunnel.",
-        "Reconstruis l'image dev avec `make image NAME=dev` (9.14) : l'agent vit dans l'image, un agent ancien répond par une connexion fermée. Copie `dist/images/dev.ext4` sur le worker d'essai à `/opt/fire2/firecracker/images/dev.ext4` (comme en 9.5), puis lance `f2h '/usr/local/sbin/fire2-thinpool-import-base dev /opt/fire2/firecracker/images/dev.ext4'` : il doit afficher `imported`, sinon les VM gardent l'ancien agent. Redéploie le worker par `~/fire2-essai.sh` (1.9) : les sandboxes déjà créées gardent l'ancien agent, crée-en une neuve. Sur l'hôte, installe `netcat-openbsd` s'il manque (`nc -U`) : demande d'abord, c'est un changement du système de la machine.",
+        "Reconstruis l'image dev avec `make image NAME=dev` (9.3) : l'agent vit dans l'image, un agent ancien répond par une connexion fermée. Copie `dist/images/dev.ext4` sur le worker d'essai à `/opt/fire2/firecracker/images/dev.ext4` (comme en 9.6), puis lance `f2h '/usr/local/sbin/fire2-thinpool-import-base dev /opt/fire2/firecracker/images/dev.ext4'` : il doit afficher `imported`, sinon les VM gardent l'ancien agent. Redéploie le worker par `~/fire2-essai.sh` (1.8) : les sandboxes déjà créées gardent l'ancien agent, crée-en une neuve. Sur l'hôte, installe `netcat-openbsd` s'il manque (`nc -U`) : demande d'abord, c'est un changement du système de la machine.",
         "Lance la preuve : elle ouvre la même connexion que fera le worker (18.4) sur `exec.sock` du jail, à la main."
       ],
       "ou": [
@@ -150,7 +150,7 @@
       "apres": "Un serveur qui n'écoute que sur `127.0.0.1` dans la VM répond à l'hôte par vsock, sans carte réseau.",
       "preuve": {
         "commandes": "tunnel() {  # tunnel ID 'PORT 3000' 'requête brute'\n  f2h \"s=\\$(find /srv/jailer -path '*/firecracker/$1/root/exec.sock' -print -quit 2>/dev/null); printf 'CONNECT 1025\\n$2\\n$3' | nc -U -w 3 \\\"\\$s\\\"\" | tr -d '\\r'\n}\necho \"== tests de l'agent\"\ngo test -count=1 -v -run 'TestTunnel' ./internal/packages/agent/ 2>&1 | grep -E '^(--- |FAIL|panic)'\nid=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":600}')\nf2 api POST \"/api/sandboxes/$id/processes\" '{\"command\":[\"/bin/sh\",\"-c\",\"cd /tmp && echo fire2-tunnel-ok > index.html && exec python3 -m http.server 3000 --bind 127.0.0.1\"],\"tag\":\"web\"}' >/dev/null\nsleep 2\necho \"== serveur lié à 127.0.0.1:3000 dans la VM\"\necho \"tunnel_corps_vu=$(tunnel \"$id\" 'PORT 3000' 'GET / HTTP/1.0\\r\\n\\r\\n' | grep -c 'fire2-tunnel-ok')\"\necho \"== port fermé\"\necho \"tunnel_port_ferme_refuse=$(tunnel \"$id\" 'PORT 3001' '' | grep -c '^ERR')\"\necho \"== cible hors de la boucle locale\"\necho \"tunnel_cible_externe_refusee=$(tunnel \"$id\" 'PORT 3000 10.0.0.1' '' | grep -c '^ERR')\"\nf2 clean",
-        "avant": "L'orchestrateur et le worker d'essai tournent, `FIRE2_HOTE` est posé pour `f2h`, et l'image `dev` est reconstruite avec le nouvel agent et réimportée dans le pool (9.5). Le chemin du socket suit le code (le jail porte l'id de la sandbox, `jail.go:41` ; base `FIRE2_JAILER_CHROOT_BASE`, `/srv/jailer` par défaut ; dossier du binaire `firecracker` d'après `FIRECRACKER_BIN`) : si ta machine change l'un des deux, adapte le `find`. Chaque appel dure environ 3 s (`nc -w 3`) ; sur un faux socket Unix, `nc` n'a pas coupé la réponse à la fin de son entrée. Non vérifié contre un vrai Firecracker.",
+        "avant": "L'orchestrateur et le worker d'essai tournent, `FIRE2_HOTE` est posé pour `f2h`, et l'image `dev` est reconstruite avec le nouvel agent et réimportée dans le pool (9.6). Le chemin du socket suit le code (le jail porte l'id de la sandbox, `jail.go:41` ; base `FIRE2_JAILER_CHROOT_BASE`, `/srv/jailer` par défaut ; dossier du binaire `firecracker` d'après `FIRECRACKER_BIN`) : si ta machine change l'un des deux, adapte le `find`. Chaque appel dure environ 3 s (`nc -w 3`) ; sur un faux socket Unix, `nc` n'a pas coupé la réponse à la fin de son entrée. Non vérifié contre un vrai Firecracker.",
         "attendu": "Les quatre tests de l'agent passent, la page de la VM arrive par le tunnel, un port fermé et une cible hors de la boucle locale reçoivent `ERR`.",
         "controles": [
           {
@@ -301,7 +301,7 @@
         "Écris d'abord les tests, dans `internal/packages/worker`, sur `bufconn`. `TestTunnelPortRPC` : un aller-retour de 1 Mio dont le sha256 est identique, les trois erreurs, l'annulation du contexte qui ferme la connexion côté VM, et une fin de flux côté client qui ne coupe pas la réponse en cours. `TestTunnelPortRequiresToken` : un appel en flux sans jeton, ou avec le jeton d'un autre worker, rend `codes.Unauthenticated` et n'appelle pas `WorkerService`.",
         "`proto/worker/v1/worker.proto` : `rpc TunnelPort(stream TunnelPortRequest) returns (stream TunnelPortResponse)`. Le premier message de l'appelant dit sandbox et port, les suivants portent des blocs d'octets ; le premier message de réponse dit `ouvert` ou `port fermé`, les suivants portent des octets. Firecracker n'a pas de demi-fermeture côté hôte (`connection.rs:229-243`) : la fin d'envoi du client n'a aucun effet sur la connexion vsock, qui se ferme quand la réponse finit, que le client part ou que le contexte finit. Régénère avec `make proto` (il télécharge `protoc` 21.12 : le premier passage demande du réseau, avec `curl` et `unzip` installés).",
         "`WorkerGRPCServer.TunnelPort` (`grpc_client.go`) : vérifie l'id avec `checkSandboxID`, appelle `s.service.DialPort` (18.3), copie dans les deux sens par blocs de 32 Kio, ferme tout quand le contexte finit. Les erreurs suivent `execError` (`grpc_client.go:155`) : inconnue `NotFound`, pas en marche `FailedPrecondition`, agent injoignable `Unavailable` avec un message fixe (l'original nomme des chemins de l'hôte).",
-        "Vérifie que `TunnelPort` passe par l'intercepteur de flux de jeton : `WorkerServerOptions` de 3.6 en porte un et 3.13 l'installe sur le worker et sur les serveurs des bancs de test (`grpc_client.go:216`, `test/divergence/simworker.go:127`). S'il manque à l'un de ces endroits, ajoute-le (`grpc.ChainStreamInterceptor`).",
+        "Vérifie que `TunnelPort` passe par l'intercepteur de flux de jeton : `WorkerServerOptions` de 3.6 en porte un et 3.11 l'installe sur le worker et sur les serveurs des bancs de test (`grpc_client.go:216`, `test/divergence/simworker.go:127`). S'il manque à l'un de ces endroits, ajoute-le (`grpc.ChainStreamInterceptor`).",
         "Lance les tests, puis `go build ./...`, `go vet ./...` et `go vet -tags integration ./test/divergence/` : le code généré doit compiler avec le reste, banc de divergence compris."
       ],
       "ou": [
@@ -494,13 +494,13 @@
         "Écris `internal/packages/preview/proxy.go` : `NewHandler(cfg, resolver, dialer, next http.Handler) http.Handler`. Si `ParseHost` reconnaît un aperçu (`<port>-<32 hexadécimaux>.<domaine>`), la requête est traitée ici et ne retombe jamais dans `/api`. Si l'hôte n'est pas sous le domaine, ou est le domaine lui-même (l'API d'essai se joint par `localhost:8081` quand `PREVIEW_DOMAIN=localhost`), elle passe à `next`. Un sous-domaine du domaine mal formé reçoit le même `401` que les autres refus. Le relais est un `httputil.ReverseProxy` dont le `Transport` appelle le `Dialer` dans `DialContext`, avec `DisableKeepAlives` (un tunnel inactif garderait une des 1023 places vsock de la VM) et `FlushInterval: -1` (les flux ne sont pas retardés).",
         "Réécris `Host` en `localhost:<port>` avant le relais : Vite et webpack-dev-server refusent un nom qu'ils ne connaissent pas, et `3000-<id>.<domaine>` est de ceux-là. Ajoute `X-Forwarded-Host` et `X-Forwarded-Proto`. Ne réécris pas `Location` : à noter dans les limites (non géré ici).",
         "Écris `preview.NewStreamConn(s Stream) net.Conn`, avec une petite interface `Stream` (`Send([]byte) error`, `Recv() ([]byte, error)`, `Cancel()`). `Read` lit les messages reçus, `Write` en envoie, `Close` annule. `CloseWrite` ne fait rien côté hôte : Firecracker ferme les deux sens sur un EOF (`connection.rs:229-243`), la connexion ne se ferme qu'à la fin de la réponse.",
-        "Version simple du jeton : accepte `?fire2_preview=<jeton>` ou l'en-tête `X-Fire2-Preview`, vérifie avec `preview.Verify` (port lu dans l'hôte) avant de lire la base. Le reste (cookie, retrait avant la VM) vient en 18.8."
+        "Version simple du jeton : accepte `?fire2_preview=<jeton>` ou l'en-tête `X-Fire2-Preview`, vérifie avec `preview.Verify` (port lu dans l'hôte) avant de lire la base. Le reste (cookie, retrait avant la VM) vient en 18.9."
       ],
       "ou": [
         {
           "nom": "internal/app/app.go:68",
           "url": "https://github.com/Nallanos/fire2/blob/3ab2f4563f625a3d7630ce2b7c2c72d8a011a8c7/internal/app/app.go#L68",
-          "note": "`Router()` : où le handler d'aperçu se posera en 18.7"
+          "note": "`Router()` : où le handler d'aperçu se posera en 18.8"
         },
         {
           "nom": "e2b orchestrator/pkg/proxy/proxy.go:105-125",
@@ -575,7 +575,7 @@
       "exemple_rate": "== proxy d'aperçu et adaptateur de flux\n--- PASS: TestProxyForwards (0.01s)\n--- PASS: TestProxyStatusMapping (0.01s)\n--- FAIL: TestProxyHostRewrite (0.00s)\n--- FAIL: TestStreamConnCloseWrite (0.00s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/preview\t0.052s"
     },
     {
-      "id": "18.11",
+      "id": "18.7",
       "titre": "Plafonner les tunnels par sandbox",
       "minutes": 60,
       "piece": "o.routeur",
@@ -583,7 +583,7 @@
       "pourquoi": "Les connexions d'aperçu et l'`exec` partagent les 1023 connexions vsock d'une VM (`vsock.md:71-76`) : sans plafond, une page qui boucle sur des requêtes empêche l'`exec` d'ouvrir la sienne.",
       "pas": [
         "Écris d'abord deux tests. `TestTunnelLimit` dans `worker` : le plafond est un champ du serveur (64 posé par le constructeur) que le test abaisse à 2 ; le troisième appel reçoit `ResourceExhausted` et fermer un tunnel libère sa place. `TestProxyTooManyTunnels` dans `preview` : un `Dialer` qui rend `preview.ErrTooManyTunnels` donne un `429` avec `Retry-After: 1`. Lance-les : ils ne compilent pas encore (`preview.ErrTooManyTunnels` n'existe pas).",
-        "Plafond fixe dans `TunnelPort` du worker : constante `maxTunnelsPerSandbox = 64`, sans variable d'environnement (18.9 la rend réglable). Compteur par sandbox, place rendue sur toute sortie (`defer`), `ResourceExhausted` au-delà. Le plafond vit dans le worker, car c'est lui qui tient les vsock de la VM. Le `Dialer` réel, écrit en 18.7, traduira ce code en `preview.ErrTooManyTunnels` ; le proxy de 18.6 rend cette erreur en `429`.",
+        "Plafond fixe dans `TunnelPort` du worker : constante `maxTunnelsPerSandbox = 64`, sans variable d'environnement (18.10 la rend réglable). Compteur par sandbox, place rendue sur toute sortie (`defer`), `ResourceExhausted` au-delà. Le plafond vit dans le worker, car c'est lui qui tient les vsock de la VM. Le `Dialer` réel, écrit en 18.8, traduira ce code en `preview.ErrTooManyTunnels` ; le proxy de 18.6 rend cette erreur en `429`.",
         "Lance les tests, puis `go build ./...`."
       ],
       "ou": [
@@ -644,16 +644,16 @@
       ]
     },
     {
-      "id": "18.7",
+      "id": "18.8",
       "titre": "Brancher le proxy sur le worker",
       "minutes": 90,
       "piece": "o.routeur",
       "but": "Une requête dont l'hôte est `<port>-<id>.<domaine>` arrive à l'API, est reconnue par son jeton, suit `sandboxes.worker_id` jusqu'au worker, traverse le tunnel et rend la réponse du serveur de la VM.",
       "pourquoi": "La base sait déjà où est chaque VM (`sandboxes.worker_id`, puis l'adresse du worker, comme `exec` à `http.go:555`) : un seul écouteur public suffit, sans Redis ni second proxy. Sans ce relais, le jeton de 18.5 ne sert à rien et la page de la VM reste invisible.",
       "pas": [
-        "Dans `internal/packages/orchestrator/preview.go`, écris le `Resolver` (lit `sandboxRepo.GetByID` et `workerRepo.Get`, comme `exec`) et le `Dialer` : il ouvre `TunnelPort` par `WorkerClient` (`worker_pool.go:56`) et enveloppe le flux dans `preview.NewStreamConn` (18.6). Il traduit `ResourceExhausted` en `preview.ErrTooManyTunnels` (18.11).",
+        "Dans `internal/packages/orchestrator/preview.go`, écris le `Resolver` (lit `sandboxRepo.GetByID` et `workerRepo.Get`, comme `exec`) et le `Dialer` : il ouvre `TunnelPort` par `WorkerClient` (`worker_pool.go:56`) et enveloppe le flux dans `preview.NewStreamConn` (18.6). Il traduit `ResourceExhausted` en `preview.ErrTooManyTunnels` (18.7).",
         "Dans `internal/app/app.go`, fais que `Router()` (`app.go:68`) rende le handler d'aperçu devant le routeur chi : un hôte d'aperçu ne passe ni par le CORS ni par `RequireAuth`. Passe-lui le domaine et le secret de 18.5 ; mets à jour les tests qui construisent l'application.",
-        "Redéploie le worker d'essai par `~/fire2-essai.sh` (1.9) : il porte `TunnelPort` (18.4) et le plafond (18.11). Relance l'API d'essai avec les variables de 18.5.",
+        "Redéploie le worker d'essai par `~/fire2-essai.sh` (1.8) : il porte `TunnelPort` (18.4) et le plafond (18.7). Relance l'API d'essai avec les variables de 18.5.",
         "Lance la preuve : le serveur de la VM est lié à `127.0.0.1`, la sandbox n'a pas Internet."
       ],
       "ou": [
@@ -684,7 +684,7 @@
       "apres": "Un serveur de la VM, même lié à `127.0.0.1` et sans Internet, répond à une requête d'aperçu qui porte un jeton.",
       "preuve": {
         "commandes": "id=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":600}')\nf2 api POST \"/api/sandboxes/$id/processes\" '{\"command\":[\"/bin/sh\",\"-c\",\"cd /tmp && echo fire2-apercu-ok > index.html && exec python3 -m http.server 3000 --bind 127.0.0.1\"],\"tag\":\"web\"}' >/dev/null\nsleep 2\nurl=$(f2 api GET \"/api/sandboxes/$id/preview?port=3000\" | sed '/^http=/d' | jq -r .url)\nhost=${url#*://}; host=${host%%/*}\njeton=${url##*fire2_preview=}\napercu() { curl -sS -m 10 -H \"Host: $1\" -w '\\nhttp=%{http_code}\\n' \"http://$API_HOST/$2\"; }\necho \"== avec jeton, serveur lié à 127.0.0.1\"\napercu \"$host\" \"?fire2_preview=$jeton\" | grep -E '^(fire2-apercu-ok|http=)'\necho \"== sans jeton\"\napercu \"$host\" \"\" | grep -E '^http='\necho \"== rien n'écoute sur 3001\"\nurl1=$(f2 api GET \"/api/sandboxes/$id/preview?port=3001\" | sed '/^http=/d' | jq -r .url)\napercu \"${host/#3000-/3001-}\" \"?fire2_preview=${url1##*fire2_preview=}\" | grep -E '^(nothing listens|http=)'\necho \"== la sandbox n'a pas Internet\"\nf2 run \"$id\" 'command -v curl >/dev/null && { curl -sS -m 3 -o /dev/null https://example.com; echo rc=$?; }' | grep -qE '^rc=(6|7|28)$' && echo sans_internet=oui\nf2 clean",
-        "avant": "L'orchestrateur d'essai tourne avec `PREVIEW_DOMAIN=localhost`, `PREVIEW_URL_SCHEME=http` et un `PREVIEW_SECRET` (18.5), et le worker d'essai avec l'agent de 18.2, `TunnelPort` (18.4) et le plafond de 18.11.",
+        "avant": "L'orchestrateur d'essai tourne avec `PREVIEW_DOMAIN=localhost`, `PREVIEW_URL_SCHEME=http` et un `PREVIEW_SECRET` (18.5), et le worker d'essai avec l'agent de 18.2, `TunnelPort` (18.4) et le plafond de 18.7.",
         "attendu": "La page de la VM arrive avec `200` quand le jeton est là, la même adresse sans jeton reçoit `401`, un port fermé reçoit `502` avec une phrase claire, et la sandbox n'a pas Internet.",
         "controles": [
           {
@@ -728,11 +728,11 @@
         "18.4",
         "18.5",
         "18.6",
-        "18.11"
+        "18.7"
       ]
     },
     {
-      "id": "18.8",
+      "id": "18.9",
       "titre": "Exiger le jeton sur chaque aperçu",
       "minutes": 90,
       "piece": "n.mur",
@@ -769,7 +769,7 @@
       "apres": "Sans jeton valide aucune requête n'atteint la VM, un hôte inconnu ne se distingue pas d'un jeton faux, et le serveur de la VM ne voit jamais le jeton.",
       "preuve": {
         "commandes": "echo \"== tests du jeton\"\ngo test -count=1 -v -run 'TestTokenRequired|TestTokenNotForwarded|TestCookieRedirect' ./internal/packages/preview/ 2>&1 | grep -E '^(--- |FAIL|panic)'\nid=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":600}')\nf2 run \"$id\" \"cat > /tmp/echo.py <<'PY'\nimport http.server as h\nclass E(h.BaseHTTPRequestHandler):\n    def do_GET(s):\n        b = (s.requestline + '\\n' + str(s.headers)).encode()\n        s.send_response(200); s.send_header('Content-Length', str(len(b))); s.end_headers(); s.wfile.write(b)\nh.ThreadingHTTPServer(('127.0.0.1', 3000), E).serve_forever()\nPY\" >/dev/null\nf2 api POST \"/api/sandboxes/$id/processes\" '{\"command\":[\"python3\",\"/tmp/echo.py\"],\"tag\":\"echo\"}' >/dev/null\nid2=$(f2 new '{\"runtime\":\"node\",\"ttl\":600}')\nlien() { f2 api GET \"/api/sandboxes/$1/preview?port=$2\" | sed '/^http=/d' | jq -r .url; }\nurl=$(lien \"$id\" 3000); host=${url#*://}; host=${host%%/*}; jeton=${url##*fire2_preview=}\nurl2=$(lien \"$id2\" 3000); jeton2=${url2##*fire2_preview=}\nurl3=$(lien \"$id\" 3001); jeton3=${url3##*fire2_preview=}\nsleep 2\nrefus() { curl -s -m 10 -w '%{http_code}' -H \"Host: $1\" \"http://$API_HOST/?fire2_preview=$2\"; }\nr1=$(curl -s -m 10 -w '%{http_code}' -H \"Host: $host\" \"http://$API_HOST/\")\nr2=$(refus \"$host\" \"$jeton2\")\nr3=$(refus \"${host%%-*}-$(printf '%032x' 1).${host#*.}\" \"$jeton\")\nr4=$(refus \"$host\" \"${jeton}x\")\nr5=$(refus \"$host\" \"$jeton3\")\necho \"== jeton absent, d'une autre sandbox, d'un autre port, pour un hôte inconnu, altéré\"\n[ \"${r1: -3}\" = 401 ] && [ \"$r1\" = \"$r2\" ] && [ \"$r1\" = \"$r3\" ] && [ \"$r1\" = \"$r4\" ] && [ \"$r1\" = \"$r5\" ] && echo \"refus_uniformes=oui\"\necho \"== avec jeton dans l'URL : redirection et cookie\"\nent=$(curl -s -m 10 -D - -o /dev/null -H \"Host: $host\" \"http://$API_HOST/x?a=1&fire2_preview=$jeton\" | tr -d '\\r')\nval=$(printf %s \"$ent\" | sed -n 's/^[Ss]et-[Cc]ookie: fire2_preview=\\([^;]*\\).*/\\1/p')\nprintf %s \"$ent\" | grep -qi '^location: /x?a=1$' && printf %s \"$ent\" | grep -qi '^set-cookie: fire2_preview=.*httponly' && echo \"redirection_cookie=oui\"\necho \"== ce que voit le serveur de la VM\"\ncorps=$(curl -s -m 10 -H \"Host: $host\" -H \"Cookie: theme=dark; fire2_preview=$val\" -H \"X-Fire2-Preview: $jeton\" \"http://$API_HOST/x?a=1\")\n[ -n \"$corps\" ] && echo \"jeton_vu_par_invite=$(printf %s \"$corps\" | grep -ciE 'fire2_preview|x-fire2-preview')\" || echo \"jeton_vu_par_invite=aucune_reponse\"\necho \"cookie_appli_garde=$(printf %s \"$corps\" | grep -ci '^cookie: theme=dark$')\"\nf2 clean",
-        "avant": "Même orchestrateur et même worker que 18.7, avec `PREVIEW_URL_SCHEME=http` : le cookie n'a pas `Secure`, et `curl` le renvoie en http.",
+        "avant": "Même orchestrateur et même worker que 18.8, avec `PREVIEW_URL_SCHEME=http` : le cookie n'a pas `Secure`, et `curl` le renvoie en http.",
         "attendu": "Les trois tests passent, les cinq refus donnent la même réponse, le jeton de l'adresse devient un cookie `HttpOnly`, et le serveur de la VM ne voit jamais le jeton mais voit son propre cookie.",
         "controles": [
           {
@@ -816,20 +816,20 @@
       "exemple_sortie": "== tests du jeton\n--- PASS: TestTokenRequired (0.01s)\n--- PASS: TestTokenNotForwarded (0.00s)\n--- PASS: TestCookieRedirect (0.00s)\n== jeton absent, d'une autre sandbox, d'un autre port, pour un hôte inconnu, altéré\nrefus_uniformes=oui\n== avec jeton dans l'URL : redirection et cookie\nredirection_cookie=oui\n== ce que voit le serveur de la VM\njeton_vu_par_invite=0\ncookie_appli_garde=1\nsuppression http=202\nsuppression http=202",
       "exemple_rate": "== tests du jeton\n--- PASS: TestTokenRequired (0.01s)\n--- FAIL: TestTokenNotForwarded (0.00s)\nFAIL\n== jeton absent, d'une autre sandbox, d'un autre port, pour un hôte inconnu, altéré\n== avec jeton dans l'URL : redirection et cookie\nredirection_cookie=oui\n== ce que voit le serveur de la VM\njeton_vu_par_invite=1\ncookie_appli_garde=0\nsuppression http=202\nsuppression http=202",
       "deps": [
-        "18.7"
+        "18.8"
       ]
     },
     {
-      "id": "18.9",
+      "id": "18.10",
       "titre": "WebSocket et plafond réglable",
       "minutes": 90,
       "piece": "n.entree",
-      "but": "L'aperçu laisse passer un WebSocket et un flux d'événements sans les retarder, et le plafond de tunnels de 18.11 se règle par `FIRE2_TUNNEL_MAX` (utile quand un serveur de développement recharge sa page à chaud, ou quand 64 tunnels par sandbox ne suffisent pas).",
-      "pourquoi": "Un serveur de développement ouvre un WebSocket pour recharger la page à chaud : sans lui, un `npm run dev` se charge mais ne se met jamais à jour. Le plafond fixe de 18.11 (64) convient à un aperçu simple ; une page de gros projet qui ouvre plus de 64 connexions d'un coup reçoit des `429`. Le total d'une VM reste à 1023 (`vsock.md:71-76`), `exec` compris : le plafond réglable garde une borne haute.",
+      "but": "L'aperçu laisse passer un WebSocket et un flux d'événements sans les retarder, et le plafond de tunnels de 18.7 se règle par `FIRE2_TUNNEL_MAX` (utile quand un serveur de développement recharge sa page à chaud, ou quand 64 tunnels par sandbox ne suffisent pas).",
+      "pourquoi": "Un serveur de développement ouvre un WebSocket pour recharger la page à chaud : sans lui, un `npm run dev` se charge mais ne se met jamais à jour. Le plafond fixe de 18.7 (64) convient à un aperçu simple ; une page de gros projet qui ouvre plus de 64 connexions d'un coup reçoit des `429`. Le total d'une VM reste à 1023 (`vsock.md:71-76`), `exec` compris : le plafond réglable garde une borne haute.",
       "pas": [
         "Écris d'abord les tests. Dans `preview` : `TestProxyWebSocket` (un faux serveur accepte `Upgrade: websocket` par `Hijack`, répond `101`, renvoie en écho trois messages ; le client les relit ; tout se ferme quand le client part) et `TestProxyStreaming` (un serveur qui écrit une ligne toutes les 100 ms : le client reçoit la première avant la fin de la réponse). Dans `worker` : `TestTunnelMaxFromEnv` (variable absente, vide, `0`, `-1` ou `abc` : 64 ; `5` : 5 ; `5000` : ramené à 900). Lance-les : le dernier ne compile pas encore.",
-        "Fais passer `TestProxyWebSocket`. `ReverseProxy` gère `Upgrade` si la connexion rendue par ton `Dialer` sait écrire et lire des deux côtés ; si ce n'est pas le cas, le défaut est dans `preview.NewStreamConn` de 18.6, ou dans le `Dialer` de 18.7.",
-        "Dans `cmd/worker/main.go`, lis `FIRE2_TUNNEL_MAX` comme les autres variables du worker et passe-la au serveur à la place de la constante `maxTunnelsPerSandbox` de 18.11. Une valeur invalide donne 64 ; au-dessus de 900, la valeur est ramenée à 900 pour laisser de la place à l'`exec` sous les 1023 connexions d'une VM.",
+        "Fais passer `TestProxyWebSocket`. `ReverseProxy` gère `Upgrade` si la connexion rendue par ton `Dialer` sait écrire et lire des deux côtés ; si ce n'est pas le cas, le défaut est dans `preview.NewStreamConn` de 18.6, ou dans le `Dialer` de 18.8.",
+        "Dans `cmd/worker/main.go`, lis `FIRE2_TUNNEL_MAX` comme les autres variables du worker et passe-la au serveur à la place de la constante `maxTunnelsPerSandbox` de 18.7. Une valeur invalide donne 64 ; au-dessus de 900, la valeur est ramenée à 900 pour laisser de la place à l'`exec` sous les 1023 connexions d'une VM.",
         "Vérifie qu'un client qui part au milieu d'un transfert ferme la connexion côté VM : lance un `curl` lent, coupe-le, regarde `ss -tn` dans la VM avec `f2 run` (ou `cat /proc/net/tcp` si `ss` manque dans l'image). Un tunnel orphelin occuperait une place pour toujours."
       ],
       "ou": [
@@ -907,13 +907,13 @@
       "exemple_sortie": "== WebSocket, flux, plafond réglable\n--- PASS: TestProxyWebSocket (0.03s)\n--- PASS: TestProxyStreaming (0.41s)\nok  \tgithub/nallanos/fire2/internal/packages/preview\t0.502s\n--- PASS: TestTunnelMaxFromEnv (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.047s",
       "exemple_rate": "== WebSocket, flux, plafond réglable\n--- PASS: TestProxyStreaming (0.41s)\n--- FAIL: TestProxyWebSocket (0.03s)\nFAIL\nFAIL\tgithub/nallanos/fire2/internal/packages/preview\t0.502s\n--- PASS: TestTunnelMaxFromEnv (0.00s)\nok  \tgithub/nallanos/fire2/internal/packages/worker\t0.047s",
       "deps": [
-        "18.7",
-        "18.11"
+        "18.8",
+        "18.7"
       ],
       "option": true
     },
     {
-      "id": "18.10",
+      "id": "18.11",
       "titre": "Afficher l'aperçu dans la console",
       "minutes": 105,
       "piece": "o.console",
@@ -951,18 +951,18 @@
       "apres": "Une sandbox sans réseau montre le résultat d'un `npm run dev` derrière un jeton, suit la modification du fichier, et la console fabrique l'adresse.",
       "preuve": {
         "commandes": "f2 inv avant >/dev/null\nid=$(f2 new '{\"runtime\":\"node\",\"image\":\"dev\",\"ttl\":600}')\nf2 run \"$id\" 'mkdir -p /tmp/app && cd /tmp/app && cat > package.json <<\\J\n{\"scripts\":{\"dev\":\"node --watch server.js\"}}\nJ\ncat > server.js <<\\JS\nrequire(\"http\").createServer((q, r) => r.end(\"fire2-demo-ok \" + q.url + \"\\n\")).listen(3000, \"127.0.0.1\")\nJS' >/dev/null\nf2 api POST \"/api/sandboxes/$id/processes\" '{\"command\":[\"/bin/sh\",\"-c\",\"cd /tmp/app && NO_UPDATE_NOTIFIER=1 exec npm run dev\"],\"tag\":\"dev\"}' >/dev/null\nsleep 3\nurl=$(f2 api GET \"/api/sandboxes/$id/preview?port=3000\" | sed '/^http=/d' | jq -r .url)\nhost=${url#*://}; host=${host%%/*}\nchemin=\"demo?${url#*\\?}\"\njar=$(mktemp)\necho \"== npm run dev dans la VM, page ouverte avec le jeton\"\ncurl -s -m 10 -L -c \"$jar\" -b \"$jar\" -H \"Host: $host\" \"http://$API_HOST/$chemin\" | head -n 1\necho \"== server.js modifié : --watch relance le serveur\"\nf2 run \"$id\" \"sed -i 's/fire2-demo-ok/fire2-demo-v2/' /tmp/app/server.js\" >/dev/null\nsleep 3\ncurl -s -m 10 -b \"$jar\" -H \"Host: $host\" \"http://$API_HOST/demo\" | head -n 1\necho \"== la même adresse sans jeton\"\necho \"sans_jeton=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -H \"Host: $host\" \"http://$API_HOST/\")\"\necho \"== console\"\n(cd web && npm ci --silent >/dev/null 2>&1; npm run build >/dev/null 2>&1; echo \"console_build=$?\")\necho \"console_preview=$(grep -q 'previewLink' web/src/api/client.ts && grep -q 'window.open' web/src/pages/Dashboard.tsx && echo oui || echo non)\"\nf2 clean\nf2 inv apres | tail -n 1",
-        "avant": "Même orchestrateur et même worker que 18.7. `node` et `npm` sont dans l'image `dev` (étape 9). Les dépendances du front s'installent dans la commande (`npm ci`).",
+        "avant": "Même orchestrateur et même worker que 18.8. `node` et `npm` sont dans l'image `dev` (étape 9). Les dépendances du front s'installent dans la commande (`npm ci`).",
         "attendu": "La page lancée par `npm run dev` répond par l'aperçu, la même page change après modification de `server.js`, la même adresse sans jeton reçoit `401`, la console se construit sans erreur de type et porte `previewLink` et `window.open` et rien ne reste sur l'hôte. La colonne Preview et le cadre ne se prouvent pas par commande : ouvre la console et clique « Open » (non vérifié ici). Non vérifié sur une VM : `node --watch` demande Node 18.11 ou plus, et l'image `dev` prend le LTS en cours (étape 9).",
         "controles": [
           {
             "libelle": "La page de `npm run dev` répond par l'aperçu, après la redirection du jeton",
             "motif": "^fire2-demo-ok /demo$",
-            "aide": "Pas de page : le serveur ne tourne pas (`f2 run \"$id\" 'ss -ltn'`), ou la redirection avec cookie échoue (voir 18.8)."
+            "aide": "Pas de page : le serveur ne tourne pas (`f2 run \"$id\" 'ss -ltn'`), ou la redirection avec cookie échoue (voir 18.9)."
           },
           {
             "libelle": "Après modification de `server.js`, `node --watch` a relancé le serveur et l'aperçu montre la nouvelle page (le cookie du jeton suffit)",
             "motif": "^fire2-demo-v2 /demo$",
-            "aide": "Toujours l'ancienne page ou rien : `--watch` n'a pas relancé le serveur (`f2 run \"$id\" 'node --version'`, 18.11 au moins), ou le cookie n'est pas accepté (voir 18.8)."
+            "aide": "Toujours l'ancienne page ou rien : `--watch` n'a pas relancé le serveur (`f2 run \"$id\" 'node --version'`, 18.7 au moins), ou le cookie n'est pas accepté (voir 18.9)."
           },
           {
             "libelle": "La même adresse sans jeton reçoit `401`",
@@ -998,7 +998,7 @@
       "exemple_sortie": "== npm run dev dans la VM, page ouverte avec le jeton\nfire2-demo-ok /demo\n== server.js modifié : --watch relance le serveur\nfire2-demo-v2 /demo\n== la même adresse sans jeton\nsans_jeton=401\n== console\nconsole_build=0\nconsole_preview=oui\nsuppression http=202\nresidu=0",
       "exemple_rate": "== npm run dev dans la VM, page ouverte avec le jeton\n== server.js modifié : --watch relance le serveur\n== la même adresse sans jeton\nsans_jeton=200\n== console\nconsole_build=2\nconsole_preview=non\nsuppression http=202\nresidu=1",
       "deps": [
-        "18.8"
+        "18.9"
       ]
     }
   ],
